@@ -4,8 +4,6 @@ using System.Threading;
 using Cysharp.Threading.Tasks;
 using HCGF.Assets;
 using HCGF.Core;
-using VContainer;
-using VContainer.Unity;
 using Object = UnityEngine.Object;
 
 namespace HCGF.UI
@@ -44,7 +42,6 @@ namespace HCGF.UI
             UILayer.Loading, UILayer.Toast, UILayer.Overlay, UILayer.Popup, UILayer.Screen, UILayer.Background,
         };
 
-        private readonly IObjectResolver _resolver;
         private readonly IAssetService _assets;
         private readonly UIRegistry _registry;
         private readonly UIRoot _root;
@@ -55,9 +52,8 @@ namespace HCGF.UI
         private bool _disposed;
 
         [UnityEngine.Scripting.Preserve]
-        public UIService(IObjectResolver resolver, IAssetService assets, UIRegistry registry, UIRoot root)
+        public UIService(IAssetService assets, UIRegistry registry, UIRoot root)
         {
-            _resolver = resolver;
             _assets = assets;
             _registry = registry;
             _root = root;
@@ -241,7 +237,8 @@ namespace HCGF.UI
         {
             try
             {
-                var config = _registry.Get(type);
+                var registration = _registry.GetRegistration(type);
+                var config = registration.Config;
                 // Passive View MVP: View prefabs hold serialized UI widgets only; never run recursive InjectGameObject scans.
                 var go = await _assets.InstantiateAsync(config.Location, _root.GetLayer(config.Layer), CancellationToken.None);
                 if (_disposed)
@@ -256,7 +253,7 @@ namespace HCGF.UI
                     throw new InvalidOperationException($"Prefab '{config.Location}' has no IView component.");
                 }
 
-                var presenter = (IPresenter)_resolver.Resolve(type);
+                var presenter = registration.Factory();
                 presenter.Initialize(view, this);
 
                 var window = new Window(type, config, presenter, view);

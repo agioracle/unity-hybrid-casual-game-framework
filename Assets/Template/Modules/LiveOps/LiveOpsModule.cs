@@ -8,8 +8,6 @@ using HCGF.Template.Economy;
 using HCGF.UI;
 using R3;
 using UnityEngine;
-using VContainer;
-using VContainer.Unity;
 
 namespace HCGF.Template.LiveOps
 {
@@ -84,7 +82,7 @@ namespace HCGF.Template.LiveOps
         private readonly ReactiveProperty<int> _winStreak = new ReactiveProperty<int>(0);
         private readonly ReactiveProperty<int> _checkInDay = new ReactiveProperty<int>(0);
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public ProgressionModel(ITimeService time, IRedDotService redDots, LiveOpsSettings settings)
         {
             _time = time;
@@ -211,7 +209,7 @@ namespace HCGF.Template.LiveOps
         private readonly List<IDisposable> _subs = new List<IDisposable>(2);
         private readonly ReactiveProperty<int> _claimableCount = new ReactiveProperty<int>(0);
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public QuestModel(ITimeService time, IEventBus bus, IRedDotService redDots, LiveOpsSettings settings)
         {
             _time = time;
@@ -333,7 +331,7 @@ namespace HCGF.Template.LiveOps
         private readonly IAnalyticsService _analytics;
         private readonly ISaveService _save;
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public LiveOpsService(
             ProgressionModel progression,
             QuestModel quests,
@@ -396,21 +394,6 @@ namespace HCGF.Template.LiveOps
             _economy.Grant(ItemIds.Coin, total, "offline_earnings");
             _save.SaveDirty();
             return total;
-        }
-    }
-
-    public sealed class LiveOpsInstaller : IInstaller
-    {
-        private readonly LiveOpsSettings _settings;
-
-        public LiveOpsInstaller(LiveOpsSettings settings = null) => _settings = settings ?? new LiveOpsSettings();
-
-        public void Install(IContainerBuilder builder)
-        {
-            builder.RegisterInstance(_settings);
-            builder.RegisterSaveable<ProgressionModel>();
-            builder.RegisterSaveable<QuestModel>();
-            builder.Register<LiveOpsService>(Lifetime.Singleton).As<ILiveOpsService>().AsSelf();
         }
     }
 }

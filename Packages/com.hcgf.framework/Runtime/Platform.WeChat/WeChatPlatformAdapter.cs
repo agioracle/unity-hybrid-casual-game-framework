@@ -6,8 +6,6 @@ using HCGF.Core;
 using HCGF.Core.Events;
 using HCGF.Core.Storage;
 using UnityEngine;
-using VContainer;
-using VContainer.Unity;
 using WeChatWASM;
 
 namespace HCGF.Platform.WeChat
@@ -392,17 +390,6 @@ namespace HCGF.Platform.WeChat
                     });
                 return tcs.Task.AttachExternalCancellation(ct);
             }
-        }
-    }
-
-    public sealed class WeChatPlatformInstaller : IInstaller
-    {
-        public void Install(IContainerBuilder builder)
-        {
-            builder.Register<WeChatStorage>(Lifetime.Singleton).As<IKeyValueStorage>();
-            builder.Register<WeChatPlatformService>(Lifetime.Singleton).As<IPlatformService>();
-            builder.Register<WeChatHapticsService>(Lifetime.Singleton).As<IHapticsService>();
-            builder.Register<WeChatAdProvider>(Lifetime.Singleton).As<IAdProvider>();
         }
     }
 }

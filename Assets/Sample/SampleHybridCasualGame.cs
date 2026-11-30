@@ -33,7 +33,7 @@ namespace HCGF.Sample
         public int powerLevel = 1;
     }
 
-    [Preserve]
+    [UnityEngine.Scripting.Preserve]
     public sealed class HeroUpgradeModel : SaveableModel<HeroUpgradeDto>, IDisposable
     {
         private readonly ReactiveProperty<int> _powerLevel = new ReactiveProperty<int>(1);
@@ -60,7 +60,7 @@ namespace HCGF.Sample
     // 2. CORE GAMEPLAY SESSION + UNDOABLE COMMAND (Where GoF Command Pattern Truly Shines: Undo/Redo)
     // ============================================================================================
 
-    [Preserve]
+    [UnityEngine.Scripting.Preserve]
     public sealed class CombatSession
     {
         public readonly ReactiveProperty<int> BossHp = new ReactiveProperty<int>(100);
@@ -132,7 +132,7 @@ namespace HCGF.Sample
         private readonly IGameStateMachine _fsm;
         private readonly IHapticsService _haptics;
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public HomePresenter(
             InventoryModel inventory,
             IEconomyService economy,
@@ -245,7 +245,7 @@ namespace HCGF.Sample
         private readonly HeroUpgradeModel _hero;
         private readonly IHapticsService _haptics;
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public GameplayHudPresenter(CombatSession session, HeroUpgradeModel hero, IHapticsService haptics)
         {
             _session = session;
@@ -307,7 +307,7 @@ namespace HCGF.Sample
         private readonly IGameStateMachine _fsm;
         private LevelOutcomeArgs _args;
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public ResultPopupPresenter(IMonetizationService monetization, IGameStateMachine fsm)
         {
             _monetization = monetization;
@@ -356,7 +356,7 @@ namespace HCGF.Sample
         private readonly IPreloadService _preload;
         private readonly IPlatformService _platform;
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public HomeState(IUIService ui, IPreloadService preload, IPlatformService platform)
         {
             _ui = ui;
@@ -384,7 +384,7 @@ namespace HCGF.Sample
         private readonly IGameStateMachine _fsm;
         private bool _finished;
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public GameplayState(
             CombatSession session,
             ProgressionModel progression,
@@ -444,7 +444,7 @@ namespace HCGF.Sample
         private readonly ILiveOpsService _liveOps;
         private readonly IUIService _ui;
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public ResultState(ILiveOpsService liveOps, IUIService ui)
         {
             _liveOps = liveOps;
@@ -469,7 +469,7 @@ namespace HCGF.Sample
     {
         private readonly IGameStateMachine _fsm;
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public SampleGameEntry(IGameStateMachine fsm) => _fsm = fsm;
 
         public UniTask OnBootCompletedAsync(CancellationToken cancellationToken) => _fsm.ChangeStateAsync<HomeState>(cancellationToken);

@@ -1,0 +1,19 @@
+using VContainer;
+using VContainer.Unity;
+
+namespace HCGF.Template.UI
+{
+    public sealed class TemplateUIInstaller : IInstaller
+    {
+        private readonly TemplateUISettings _settings;
+
+        public TemplateUIInstaller(TemplateUISettings settings = null) => _settings = settings ?? new TemplateUISettings();
+
+        public void Install(IContainerBuilder builder)
+        {
+            builder.RegisterInstance(_settings);
+            builder.Register<ToastService>(Lifetime.Singleton).As<IToastService>();
+            builder.RegisterEntryPoint<FlyingRewardService>().As<IFlyingRewardService>();
+        }
+    }
+}

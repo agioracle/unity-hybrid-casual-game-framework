@@ -9,8 +9,6 @@ using HCGF.Core.Storage;
 using TTSDK;
 using TTSDK.UNBridgeLib.LitJson;
 using UnityEngine;
-using VContainer;
-using VContainer.Unity;
 
 namespace HCGF.Platform.Douyin
 {
@@ -321,18 +319,6 @@ namespace HCGF.Platform.Douyin
                     tcs.TrySetResult(false);
                 });
             return tcs.Task.AttachExternalCancellation(cancellationToken);
-        }
-    }
-
-    public sealed class DouyinPlatformInstaller : IInstaller
-    {
-        public void Install(IContainerBuilder builder)
-        {
-            builder.Register<DouyinStorage>(Lifetime.Singleton).As<IKeyValueStorage>();
-            builder.Register<DouyinPlatformService>(Lifetime.Singleton).As<IPlatformService>();
-            builder.Register<DouyinAdProvider>(Lifetime.Singleton).As<IAdProvider>();
-            builder.Register<DouyinGameRecorderService>(Lifetime.Singleton).As<IGameRecorderService>();
-            builder.Register<DouyinSidebarService>(Lifetime.Singleton).As<ISidebarService>();
         }
     }
 }

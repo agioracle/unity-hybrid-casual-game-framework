@@ -3,28 +3,46 @@ using System.Collections.Generic;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using UnityEngine;
-using VContainer;
 using VContainer.Unity;
 
 namespace HCGF.Core.FSM
 {
+    /// <summary>State type -> factory registry. Populated at composition time via RegisterState or directly in unit tests.</summary>
+    [UnityEngine.Scripting.Preserve]
+    public sealed class GameStateRegistry
+    {
+        private readonly Dictionary<Type, Func<IExitableState>> _factories = new Dictionary<Type, Func<IExitableState>>();
+
+        public void Register<TState>(Func<TState> factory) where TState : class, IExitableState
+        {
+            if (factory == null) throw new ArgumentNullException(nameof(factory));
+            _factories[typeof(TState)] = factory;
+        }
+
+        public TState Resolve<TState>() where TState : class, IExitableState
+        {
+            if (_factories.TryGetValue(typeof(TState), out var factory)) return (TState)factory();
+            throw new KeyNotFoundException($"State {typeof(TState).Name} is not registered. Use builder.RegisterState<{typeof(TState).Name}>().");
+        }
+    }
+
     /// <summary>
-    /// Async, DI-aware state machine. States are resolved from the container (constructor injection),
+    /// Async, container-agnostic state machine. States are created via <see cref="GameStateRegistry"/>,
     /// transitions are queued so overlapping requests (double-tap on "Play") are handled deterministically.
     /// </summary>
     [UnityEngine.Scripting.Preserve]
     public sealed class GameStateMachine : IGameStateMachine, ITickable, IDisposable
     {
-        private readonly IObjectResolver _resolver;
+        private readonly GameStateRegistry _registry;
         private readonly Queue<Transition> _queue = new Queue<Transition>();
         private readonly CancellationTokenSource _lifetime = new CancellationTokenSource();
         private ITickableState _tickable;
         private bool _processing;
 
         [UnityEngine.Scripting.Preserve]
-        public GameStateMachine(IObjectResolver resolver)
+        public GameStateMachine(GameStateRegistry registry)
         {
-            _resolver = resolver;
+            _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         }
 
         public IExitableState Current { get; private set; }
@@ -67,7 +85,7 @@ namespace HCGF.Core.FSM
                 await Current.ExitAsync(ct);
             }
 
-            var next = _resolver.Resolve<TState>();
+            var next = _registry.Resolve<TState>();
             Current = next;
             _tickable = next as ITickableState;
             Log.Info("FSM", $"-> {typeof(TState).Name}");

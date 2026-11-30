@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using HCGF.Core.Commands;
 using HCGF.Core.Events;
 using HCGF.Core.FSM;
@@ -16,8 +17,13 @@ namespace HCGF.Core
             builder.Register<SystemTimeService>(Lifetime.Singleton).As<ITimeService>();
             builder.RegisterEntryPoint<TimerService>();
             // Optional CQRS bus kept lightweight (no default generic logging interceptor to avoid IL2CPP generic bloat).
-            builder.Register<CommandBus>(Lifetime.Scoped).As<ICommandBus>();
+            builder.Register<ICommandBus>(
+                r => new CommandBus(
+                    t => r.TryResolve(t, out var handler) ? handler : null,
+                    r.Resolve<IEnumerable<ICommandInterceptor>>()),
+                Lifetime.Scoped);
             // RegisterEntryPoint exposes all implemented interfaces (ITickable, IGameStateMachine, IDisposable).
+            builder.Register<GameStateRegistry>(Lifetime.Singleton);
             builder.RegisterEntryPoint<GameStateMachine>();
             builder.RegisterEntryPoint<ApplicationLifecycle>();
         }

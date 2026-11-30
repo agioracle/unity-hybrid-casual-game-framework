@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using HCGF.Bootstrap;
 using HCGF.Core.FSM;
@@ -11,6 +12,7 @@ using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
+using VContainer;
 using VContainer.Unity;
 
 namespace HCGF.Editor
@@ -85,9 +87,12 @@ namespace HCGF.Editor
             // 5. IL2CPP High-stripping DI constructor check across runtime assemblies
             ScanRuntimeAssembliesForIl2CppDi(errors);
 
+            // 6. DI composition-root boundary check (no IObjectResolver / IContainerBuilder leakage outside Installers/LifetimeScopes)
+            ScanRuntimeAssembliesForDiBoundary(errors);
+
             if (errors.Count == 0 && warnings.Count == 0)
             {
-                Debug.Log("[HCGF Validator] All asset, save-salt, and IL2CPP DI constructor checks passed! 0 issues found.");
+                Debug.Log("[HCGF Validator] All asset, save-salt, IL2CPP DI, and DI-boundary checks passed! 0 issues found.");
                 return;
             }
 
@@ -145,6 +150,66 @@ namespace HCGF.Editor
         }
 
         /// <summary>
+        /// Enforces composition-root isolation: forbids runtime classes outside <see cref="IInstaller"/>,
+        /// <see cref="LifetimeScope"/>, or <c>*ContainerBuilderExtensions</c> from holding or constructor-injecting
+        /// <see cref="IObjectResolver"/> or <see cref="IContainerBuilder"/> (Service Locator anti-pattern).
+        /// </summary>
+        public static bool AuditTypeForDiBoundary(Type type, out string reason)
+        {
+            reason = null;
+            if (type == null || !type.IsClass || type.IsDefined(typeof(CompilerGeneratedAttribute), false) ||
+                type.Name.StartsWith("<", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (typeof(IInstaller).IsAssignableFrom(type) ||
+                typeof(LifetimeScope).IsAssignableFrom(type) ||
+                type.Name.EndsWith("ContainerBuilderExtensions", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+            foreach (var field in type.GetFields(flags))
+            {
+                if (IsContainerBoundaryType(field.FieldType))
+                {
+                    reason = $"[DI Boundary] '{type.FullName}' has field '{field.Name}' of type '{field.FieldType.Name}'. " +
+                             "Isolate VContainer to *Installer / LifetimeScope and inject explicit Func/Registry factories instead of IObjectResolver.";
+                    return false;
+                }
+            }
+
+            foreach (var ctor in type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            {
+                foreach (var param in ctor.GetParameters())
+                {
+                    if (IsContainerBoundaryType(param.ParameterType))
+                    {
+                        reason = $"[DI Boundary] '{type.FullName}' constructor takes '{param.ParameterType.Name} {param.Name}'. " +
+                                 "Isolate VContainer to *Installer / LifetimeScope and inject explicit Func/Registry factories instead of IObjectResolver.";
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        public static void ScanRuntimeAssembliesForDiBoundary(List<string> errors)
+        {
+            foreach (var type in EnumerateProjectRuntimeTypes())
+            {
+                if (!AuditTypeForDiBoundary(type, out var reason))
+                    errors.Add(reason);
+            }
+        }
+
+        private static bool IsContainerBoundaryType(Type t)
+            => t != null && (typeof(IObjectResolver).IsAssignableFrom(t) || typeof(IContainerBuilder).IsAssignableFrom(t));
+
+        /// <summary>
         /// Validates a <see cref="FrameworkSettings"/> instance for production readiness (e.g., unchanged default save HMAC salt).
         /// </summary>
         public static bool AuditFrameworkSettings(FrameworkSettings settings, bool isReleaseBuild, out string warning, string assetPath = null)
@@ -180,6 +245,15 @@ namespace HCGF.Editor
 
         public static void ScanRuntimeAssembliesForIl2CppDi(List<string> errors)
         {
+            foreach (var type in EnumerateProjectRuntimeTypes())
+            {
+                if (!AuditTypeForIl2CppDi(type, out var reason))
+                    errors.Add(reason);
+            }
+        }
+
+        private static IEnumerable<Type> EnumerateProjectRuntimeTypes()
+        {
             var editorAsmNames = new HashSet<string>(StringComparer.Ordinal);
             foreach (var editorAsm in UnityEditor.Compilation.CompilationPipeline.GetAssemblies(UnityEditor.Compilation.AssembliesType.Editor))
             {
@@ -214,8 +288,8 @@ namespace HCGF.Editor
                 if (types == null) continue;
                 for (var i = 0; i < types.Length; i++)
                 {
-                    if (types[i] != null && !AuditTypeForIl2CppDi(types[i], out var reason))
-                        errors.Add(reason);
+                    if (types[i] != null)
+                        yield return types[i];
                 }
             }
         }
@@ -297,6 +371,7 @@ namespace HCGF.Editor
 
             MiniGameAssetValidator.AuditAllProjectFrameworkSettings(isRelease, warnings);
             MiniGameAssetValidator.ScanRuntimeAssembliesForIl2CppDi(errors);
+            MiniGameAssetValidator.ScanRuntimeAssembliesForDiBoundary(errors);
 
             for (var i = 0; i < warnings.Count; i++)
                 Debug.LogWarning($"[HCGF Build Guardrail] {warnings[i]}");

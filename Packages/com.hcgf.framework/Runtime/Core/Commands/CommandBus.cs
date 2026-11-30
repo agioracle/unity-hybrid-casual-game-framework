@@ -2,25 +2,24 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using Cysharp.Threading.Tasks;
-using VContainer;
 
 namespace HCGF.Core.Commands
 {
     /// <summary>
-    /// Default <see cref="ICommandBus"/>. Handlers are resolved lazily from the container once and cached,
+    /// Default <see cref="ICommandBus"/>. Handlers are resolved lazily via a supplied delegate once and cached,
     /// so steady-state dispatch is a dictionary lookup + interface call (no allocations).
     /// </summary>
     [UnityEngine.Scripting.Preserve]
     public sealed class CommandBus : ICommandBus
     {
-        private readonly IObjectResolver _resolver;
+        private readonly Func<Type, object> _resolveHandler;
         private readonly Dictionary<Type, object> _handlerCache = new Dictionary<Type, object>(64);
         private readonly List<ICommandInterceptor> _interceptors = new List<ICommandInterceptor>(4);
 
         [UnityEngine.Scripting.Preserve]
-        public CommandBus(IObjectResolver resolver, IEnumerable<ICommandInterceptor> interceptors = null)
+        public CommandBus(Func<Type, object> resolveHandler, IEnumerable<ICommandInterceptor> interceptors = null)
         {
-            _resolver = resolver;
+            _resolveHandler = resolveHandler ?? throw new ArgumentNullException(nameof(resolveHandler));
             if (interceptors != null)
             {
                 foreach (var interceptor in interceptors) AddInterceptor(interceptor);
@@ -102,15 +101,11 @@ namespace HCGF.Core.Commands
         {
             if (_handlerCache.TryGetValue(typeof(THandler), out var cached)) return (THandler)cached;
 
-            THandler handler;
-            try
-            {
-                handler = _resolver.Resolve<THandler>();
-            }
-            catch (VContainerException e)
+            var resolved = _resolveHandler(typeof(THandler));
+            if (!(resolved is THandler handler))
             {
                 throw new InvalidOperationException(
-                    $"No handler registered for {typeof(THandler)}. Use builder.RegisterCommandHandlers<THandler>().", e);
+                    $"No handler registered for {typeof(THandler)}. Use builder.RegisterCommandHandlers<THandler>().");
             }
 
             _handlerCache[typeof(THandler)] = handler;

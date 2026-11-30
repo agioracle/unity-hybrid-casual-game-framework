@@ -6,8 +6,6 @@ using Cysharp.Threading.Tasks;
 using HCGF.Core;
 using UnityEngine;
 using UnityEngine.Networking;
-using VContainer;
-using VContainer.Unity;
 
 namespace HCGF.Network
 {
@@ -167,19 +165,6 @@ namespace HCGF.Network
             var baseTrimmed = (_settings.baseUrl ?? string.Empty).TrimEnd('/');
             var pathTrimmed = urlOrPath.TrimStart('/');
             return string.IsNullOrEmpty(baseTrimmed) ? pathTrimmed : $"{baseTrimmed}/{pathTrimmed}";
-        }
-    }
-
-    public sealed class NetworkInstaller : IInstaller
-    {
-        private readonly NetworkSettings _settings;
-
-        public NetworkInstaller(NetworkSettings settings = null) => _settings = settings ?? new NetworkSettings();
-
-        public void Install(IContainerBuilder builder)
-        {
-            builder.RegisterInstance(_settings);
-            builder.Register<UnityWebRequestHttpService>(Lifetime.Singleton).As<IHttpService>();
         }
     }
 }

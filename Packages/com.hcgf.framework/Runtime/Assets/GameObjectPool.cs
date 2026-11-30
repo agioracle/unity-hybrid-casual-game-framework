@@ -57,7 +57,7 @@ namespace HCGF.Assets
 
         private const float PrewarmFrameBudgetSeconds = 0.0025f; // 2.5 ms max per frame during async prewarm
 
-        [VContainer.Inject]
+        [UnityEngine.Scripting.Preserve]
         public GameObjectPool(IAssetService assets)
         {
             _assets = assets;

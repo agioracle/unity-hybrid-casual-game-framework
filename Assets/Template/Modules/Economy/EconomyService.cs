@@ -1,7 +1,6 @@
 using HCGF.Core.Events;
 using HCGF.Save;
 using UnityEngine;
-using VContainer;
 using VContainer.Unity;
 
 namespace HCGF.Template.Economy
@@ -41,7 +40,7 @@ namespace HCGF.Template.Economy
         private readonly IEventBus _bus;
         private readonly ISaveService _save;
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public EconomyService(InventoryModel inventory, IEventBus bus, ISaveService save)
         {
             _inventory = inventory;
@@ -80,7 +79,7 @@ namespace HCGF.Template.Economy
         private readonly InventoryModel _inventory;
         private float _accum;
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public EnergyRegenTicker(InventoryModel inventory) => _inventory = inventory;
 
         public void Tick()
@@ -89,21 +88,6 @@ namespace HCGF.Template.Economy
             if (_accum < 1f) return;
             _accum = 0f;
             _inventory.TickEnergyRegen();
-        }
-    }
-
-    public sealed class EconomyInstaller : IInstaller
-    {
-        private readonly EconomySettings _settings;
-
-        public EconomyInstaller(EconomySettings settings = null) => _settings = settings ?? new EconomySettings();
-
-        public void Install(IContainerBuilder builder)
-        {
-            builder.RegisterInstance(_settings);
-            builder.RegisterSaveable<InventoryModel>();
-            builder.Register<EconomyService>(Lifetime.Singleton).As<IEconomyService>().AsSelf();
-            builder.RegisterEntryPoint<EnergyRegenTicker>();
         }
     }
 }

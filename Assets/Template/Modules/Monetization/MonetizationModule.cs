@@ -8,7 +8,6 @@ using HCGF.Platform;
 using HCGF.Save;
 using HCGF.Template.Economy;
 using R3;
-using VContainer;
 using VContainer.Unity;
 
 namespace HCGF.Template.Monetization
@@ -22,7 +21,7 @@ namespace HCGF.Template.Monetization
         public int totalPurchases;
     }
 
-    [Preserve]
+    [UnityEngine.Scripting.Preserve]
     public sealed class MonetizationModel : SaveableModel<MonetizationSaveDto>, IDisposable
     {
         private readonly ReactiveProperty<bool> _hasNoAds = new ReactiveProperty<bool>(false);
@@ -103,7 +102,7 @@ namespace HCGF.Template.Monetization
         private readonly IAnalyticsService _analytics;
         private readonly ISaveService _save;
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public MonetizationService(
             IAdsService ads,
             IIapService iap,
@@ -178,7 +177,7 @@ namespace HCGF.Template.Monetization
         private readonly IAnalyticsService _analytics;
         private IDisposable _itemSub;
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public EconomyAnalyticsBridge(IEventBus bus, IAnalyticsService analytics)
         {
             _bus = bus;
@@ -200,15 +199,5 @@ namespace HCGF.Template.Monetization
         }
 
         public void Dispose() => _itemSub?.Dispose();
-    }
-
-    public sealed class MonetizationInstaller : IInstaller
-    {
-        public void Install(IContainerBuilder builder)
-        {
-            builder.RegisterSaveable<MonetizationModel>();
-            builder.Register<MonetizationService>(Lifetime.Singleton).As<IMonetizationService>().AsSelf();
-            builder.RegisterEntryPoint<EconomyAnalyticsBridge>();
-        }
     }
 }

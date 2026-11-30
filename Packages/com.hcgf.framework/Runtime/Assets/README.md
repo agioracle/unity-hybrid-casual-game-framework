@@ -10,7 +10,7 @@ Reference-counted asset loading, scene management, GameObject pooling, backgroun
   - Supports `EditorSimulate`, `Offline` (StreamingAssets), `Host` (App CDN hot-update), and `Web` (WeChat / Douyin CDN streaming).
   - Returns RAII `AssetLease<T>` handles (`using var lease = await _assets.LoadAsync<TextAsset>(loc);`) and attaches `AssetReleaseOnDestroy` on instantiated prefabs.
 - **`ISceneService` / `YooSceneService`**: Async single/additive scene loading with automatic `UnloadUnusedAsync()` cleanup.
-- **`IGameObjectPool` / `GameObjectPool`**: Registered as `Lifetime.Scoped` so child scene scopes can pool scene-injected prefabs; `PrewarmAsync` uses a `2.5 ms/frame` budget to avoid WebGL frame hitches.
+- **`IGameObjectPool` / `GameObjectPool`**: Registered as `Lifetime.Singleton` with explicit `PrewarmAsync` / `TrimInactive` lifecycle control; `PrewarmAsync` uses a `2.5 ms/frame` budget to avoid WebGL frame hitches.
 - **`IMemoryPressureService` / `MemoryPressureService`**: Listens to `Application.lowMemory` and `MemoryWarningEvent` (e.g. `WX.OnMemoryWarning`) to shed caches and prevent iOS mini-game Jetsam OOM crashes.
 - **`IPreloadService` / `PreloadService`**: Background YooAsset tag pre-downloader with `Pause()` / `Resume()` during active gameplay.
 - **`IYooInitParametersFactory`**: Override in `FrameworkLifetimeScope.CreateYooParametersFactory()` to plug in YooAsset's WeChat/Douyin MiniGame FileSystem.

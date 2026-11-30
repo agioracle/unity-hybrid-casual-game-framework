@@ -338,6 +338,7 @@ namespace HCGF.Tests
             var log = new List<string>();
             var builder = new ContainerBuilder();
             builder.RegisterInstance(log);
+            builder.Register<GameStateRegistry>(Lifetime.Singleton);
             builder.Register<GameStateMachine>(Lifetime.Singleton).As<IGameStateMachine>();
             builder.RegisterState<StateA>();
             builder.RegisterState<StateB>();
@@ -348,6 +349,25 @@ namespace HCGF.Tests
             fsm.ChangeStateAsync<StateB>().GetAwaiter().GetResult();
 
             Assert.AreEqual(new[] { "EnterA", "ExitA", "EnterB" }, log);
+        }
+
+        [Test]
+        public void CoreServices_RunWithoutVContainer_ViaPureCSharpFactories()
+        {
+            var log = new List<string>();
+            var stateRegistry = new GameStateRegistry();
+            stateRegistry.Register(() => new StateA(log));
+            stateRegistry.Register(() => new StateB(log));
+
+            using var fsm = new GameStateMachine(stateRegistry);
+            fsm.ChangeStateAsync<StateA>().GetAwaiter().GetResult();
+            fsm.ChangeStateAsync<StateB>().GetAwaiter().GetResult();
+            Assert.AreEqual(new[] { "EnterA", "ExitA", "EnterB" }, log);
+
+            var rootHandler = new RootHandler();
+            var bus = new CommandBus(t => t == typeof(ICommandHandler<RootCommand, int>) ? rootHandler : null);
+            Assert.AreEqual(10, bus.Send<RootCommand, int>(new RootCommand(5)));
+            Assert.Throws<InvalidOperationException>(() => bus.Send<ScopedCommand, int>(new ScopedCommand(1)));
         }
 
         private sealed class StateA : IState
@@ -445,6 +465,24 @@ namespace HCGF.Tests
             var runtimeErrors = new List<string>();
             MiniGameAssetValidator.ScanRuntimeAssembliesForIl2CppDi(runtimeErrors);
             Assert.IsEmpty(runtimeErrors, string.Join("\n", runtimeErrors));
+        }
+
+        private sealed class BadServiceLocatorUser
+        {
+            public BadServiceLocatorUser(IObjectResolver resolver) { _ = resolver; }
+        }
+
+        [Test]
+        public void DiBoundaryValidator_DetectsResolverLeak_AndAllRuntimeAssembliesPass()
+        {
+            Assert.IsFalse(MiniGameAssetValidator.AuditTypeForDiBoundary(typeof(BadServiceLocatorUser), out var reason));
+            StringAssert.Contains("IObjectResolver", reason);
+
+            Assert.IsTrue(MiniGameAssetValidator.AuditTypeForDiBoundary(typeof(CoreInstaller), out _));
+
+            var boundaryErrors = new List<string>();
+            MiniGameAssetValidator.ScanRuntimeAssembliesForDiBoundary(boundaryErrors);
+            Assert.IsEmpty(boundaryErrors, string.Join("\n", boundaryErrors));
         }
 
         [Test]

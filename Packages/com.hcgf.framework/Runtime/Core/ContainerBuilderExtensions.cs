@@ -19,6 +19,7 @@ namespace HCGF.Core
         public static void RegisterState<TState>(this IContainerBuilder builder) where TState : class, IExitableState
         {
             builder.Register<TState>(Lifetime.Singleton).AsSelf();
+            builder.RegisterBuildCallback(r => r.Resolve<GameStateRegistry>().Register(() => r.Resolve<TState>()));
         }
     }
 }

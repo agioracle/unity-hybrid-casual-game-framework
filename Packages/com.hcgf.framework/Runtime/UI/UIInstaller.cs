@@ -52,7 +52,7 @@ namespace HCGF.UI
         public static void RegisterWindow<TPresenter>(this IContainerBuilder builder, UIWindowConfig config) where TPresenter : class, IPresenter
         {
             builder.Register<TPresenter>(Lifetime.Transient);
-            builder.RegisterBuildCallback(r => r.Resolve<UIRegistry>().Register(typeof(TPresenter), config));
+            builder.RegisterBuildCallback(r => r.Resolve<UIRegistry>().Register(config, () => r.Resolve<TPresenter>()));
         }
     }
 }

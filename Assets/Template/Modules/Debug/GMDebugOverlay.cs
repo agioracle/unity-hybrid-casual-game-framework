@@ -1,22 +1,7 @@
-using VContainer;
 using VContainer.Unity;
 
 namespace HCGF.Template.DebugTools
 {
-    /// <summary>
-    /// Installs the in-game GM / FPS / Memory debug overlay ONLY in Editor and Development Builds.
-    /// Compiles to a zero-overhead no-op in Release / Mini-Game production builds.
-    /// </summary>
-    public sealed class DebugToolsInstaller : IInstaller
-    {
-        public void Install(IContainerBuilder builder)
-        {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-            builder.RegisterEntryPoint<GMDebugOverlay>();
-#endif
-        }
-    }
-
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
     [UnityEngine.Scripting.Preserve]
     internal sealed class GMDebugOverlay : IInitializable, System.IDisposable
@@ -27,7 +12,7 @@ namespace HCGF.Template.DebugTools
         private readonly HCGF.Assets.IMemoryPressureService _memory;
         private UnityEngine.GameObject _go;
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public GMDebugOverlay(
             HCGF.Template.Economy.IEconomyService economy,
             HCGF.Template.LiveOps.ILiveOpsService liveOps,

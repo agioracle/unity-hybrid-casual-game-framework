@@ -7,7 +7,6 @@ using HCGF.Core;
 using HCGF.Core.Events;
 using HCGF.Core.Storage;
 using UnityEngine;
-using VContainer;
 using VContainer.Unity;
 using Object = UnityEngine.Object;
 
@@ -272,15 +271,6 @@ namespace HCGF.Audio
                 await UniTask.Yield(PlayerLoopTiming.Update, ct);
             }
             source.volume = to;
-        }
-    }
-
-    public sealed class AudioInstaller : IInstaller
-    {
-        public void Install(IContainerBuilder builder)
-        {
-            // Entry-point registration exposes IAudioService, IInitializable and IDisposable.
-            builder.RegisterEntryPoint<AudioService>();
         }
     }
 }

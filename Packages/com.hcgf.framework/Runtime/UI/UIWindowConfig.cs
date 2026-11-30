@@ -49,17 +49,37 @@ namespace HCGF.UI
         public bool applySafeArea = true;
     }
 
-    /// <summary>Presenter type -> window config. Filled at container build time via RegisterWindow.</summary>
+    /// <summary>Window config paired with a strongly-typed presenter factory supplied by the composition root.</summary>
+    public readonly struct UIWindowRegistration
+    {
+        public readonly UIWindowConfig Config;
+        public readonly Func<IPresenter> Factory;
+
+        public UIWindowRegistration(UIWindowConfig config, Func<IPresenter> factory)
+        {
+            Config = config ?? throw new ArgumentNullException(nameof(config));
+            Factory = factory ?? throw new ArgumentNullException(nameof(factory));
+        }
+    }
+
+    /// <summary>Presenter type -> window registration (config + factory). Filled at composition time via RegisterWindow.</summary>
     [UnityEngine.Scripting.Preserve]
     public sealed class UIRegistry
     {
-        private readonly Dictionary<Type, UIWindowConfig> _configs = new Dictionary<Type, UIWindowConfig>();
+        private readonly Dictionary<Type, UIWindowRegistration> _registrations = new Dictionary<Type, UIWindowRegistration>();
 
-        public void Register(Type presenterType, UIWindowConfig config) => _configs[presenterType] = config;
+        public void Register(Type presenterType, UIWindowConfig config, Func<IPresenter> factory)
+            => _registrations[presenterType] = new UIWindowRegistration(config, factory);
 
-        public UIWindowConfig Get(Type presenterType)
+        public void Register<TPresenter>(UIWindowConfig config, Func<TPresenter> factory)
+            where TPresenter : class, IPresenter
+            => Register(typeof(TPresenter), config, factory);
+
+        public UIWindowConfig Get(Type presenterType) => GetRegistration(presenterType).Config;
+
+        public UIWindowRegistration GetRegistration(Type presenterType)
         {
-            if (_configs.TryGetValue(presenterType, out var config)) return config;
+            if (_registrations.TryGetValue(presenterType, out var registration)) return registration;
             throw new KeyNotFoundException($"Window {presenterType.Name} is not registered. Use builder.RegisterWindow<{presenterType.Name}>(...).");
         }
     }

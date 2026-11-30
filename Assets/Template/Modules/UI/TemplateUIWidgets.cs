@@ -8,7 +8,6 @@ using HCGF.UI;
 using R3;
 using UnityEngine;
 using UnityEngine.UI;
-using VContainer;
 using VContainer.Unity;
 using Object = UnityEngine.Object;
 
@@ -197,7 +196,7 @@ namespace HCGF.Template.UI
         private readonly Stack<Image> _pool = new Stack<Image>(16);
         private readonly List<ActiveFlight> _active = new List<ActiveFlight>(24);
 
-        [Inject]
+        [UnityEngine.Scripting.Preserve]
         public FlyingRewardService(UIRoot root) => _root = root;
 
         public void PlayBurst(Vector2 fromAnchoredPos, Vector2 toAnchoredPos, Color color, int count = 8)
@@ -309,20 +308,6 @@ namespace HCGF.Template.UI
             public Vector2 To;
             public float Delay;
             public float Elapsed;
-        }
-    }
-
-    public sealed class TemplateUIInstaller : IInstaller
-    {
-        private readonly TemplateUISettings _settings;
-
-        public TemplateUIInstaller(TemplateUISettings settings = null) => _settings = settings ?? new TemplateUISettings();
-
-        public void Install(IContainerBuilder builder)
-        {
-            builder.RegisterInstance(_settings);
-            builder.Register<ToastService>(Lifetime.Singleton).As<IToastService>();
-            builder.RegisterEntryPoint<FlyingRewardService>().As<IFlyingRewardService>();
         }
     }
 }

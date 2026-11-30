@@ -77,6 +77,9 @@ Follow [Docs/PROJECT_STRUCTURE.md](Docs/PROJECT_STRUCTURE.md) strictly when crea
   - High-frequency gameplay entities (bullets, enemies, VFX, coins, floating damage) — use `IGameObjectPool` + plain `IPoolable` / `Init(...)` methods.
   - Passive UI `ViewBase` prefabs or child widgets — `UIService` deliberately does NOT run recursive `InjectGameObject`.
   - Pure value/helper objects or local undoable commands (`new StrikeBossUndoableCommand(...)`).
+- **Composition-Root Isolation**:
+  - **Never inject or store `IObjectResolver` or `IContainerBuilder` in framework core services or game business logic** (enforced by `MiniGameAssetValidator`). Use explicit `Func<...>` / registry factories (`UIRegistry`, `GameStateRegistry`) bound inside `*Installer.cs` instead.
+  - Keep `*Installer` classes in dedicated `*Installer.cs` files separated from domain services, and prefer `[UnityEngine.Scripting.Preserve]` over `[VContainer.Inject]` on single-constructor services.
 - **Root Composition**: Override `ConfigureGame(IContainerBuilder)` in your `FrameworkLifetimeScope` subclass (`Configure` is `sealed`). Always register an `IGameEntry` (`builder.Register<MyGameEntry>(Lifetime.Singleton).As<IGameEntry>()`), otherwise container build fails fast with an actionable error.
 
 ### 4.2 Command Pattern — Avoid Unnecessary Complexity
