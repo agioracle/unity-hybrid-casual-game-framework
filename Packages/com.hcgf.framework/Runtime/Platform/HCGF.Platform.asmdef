@@ -1,0 +1,14 @@
+{
+  "name": "HCGF.Platform",
+  "rootNamespace": "HCGF.Platform",
+  "references": ["HCGF.Core", "UniTask", "VContainer"],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

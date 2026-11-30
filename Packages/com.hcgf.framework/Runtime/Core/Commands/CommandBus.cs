@@ -1,0 +1,141 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using VContainer;
+
+namespace HCGF.Core.Commands
+{
+    /// <summary>
+    /// Default <see cref="ICommandBus"/>. Handlers are resolved lazily from the container once and cached,
+    /// so steady-state dispatch is a dictionary lookup + interface call (no allocations).
+    /// </summary>
+    [UnityEngine.Scripting.Preserve]
+    public sealed class CommandBus : ICommandBus
+    {
+        private readonly IObjectResolver _resolver;
+        private readonly Dictionary<Type, object> _handlerCache = new Dictionary<Type, object>(64);
+        private readonly List<ICommandInterceptor> _interceptors = new List<ICommandInterceptor>(4);
+
+        [UnityEngine.Scripting.Preserve]
+        public CommandBus(IObjectResolver resolver, IEnumerable<ICommandInterceptor> interceptors = null)
+        {
+            _resolver = resolver;
+            if (interceptors != null)
+            {
+                foreach (var interceptor in interceptors) AddInterceptor(interceptor);
+            }
+        }
+
+        public void AddInterceptor(ICommandInterceptor interceptor)
+        {
+            if (interceptor != null && !_interceptors.Contains(interceptor)) _interceptors.Add(interceptor);
+        }
+
+        public void Send<TCommand>(in TCommand command)
+        {
+            var handler = GetHandler<ICommandHandler<TCommand>>();
+            Before(command);
+            try
+            {
+                handler.Handle(command);
+                After(command, null);
+            }
+            catch (Exception e)
+            {
+                After(command, e);
+                throw;
+            }
+        }
+
+        public TResult Send<TCommand, TResult>(in TCommand command)
+        {
+            var handler = GetHandler<ICommandHandler<TCommand, TResult>>();
+            Before(command);
+            try
+            {
+                var result = handler.Handle(command);
+                After(command, null);
+                return result;
+            }
+            catch (Exception e)
+            {
+                After(command, e);
+                throw;
+            }
+        }
+
+        public async UniTask SendAsync<TCommand>(TCommand command, CancellationToken cancellationToken = default)
+        {
+            var handler = GetHandler<IAsyncCommandHandler<TCommand>>();
+            Before(command);
+            try
+            {
+                await handler.HandleAsync(command, cancellationToken);
+                After(command, null);
+            }
+            catch (Exception e)
+            {
+                After(command, e);
+                throw;
+            }
+        }
+
+        public async UniTask<TResult> SendAsync<TCommand, TResult>(TCommand command, CancellationToken cancellationToken = default)
+        {
+            var handler = GetHandler<IAsyncCommandHandler<TCommand, TResult>>();
+            Before(command);
+            try
+            {
+                var result = await handler.HandleAsync(command, cancellationToken);
+                After(command, null);
+                return result;
+            }
+            catch (Exception e)
+            {
+                After(command, e);
+                throw;
+            }
+        }
+
+        private THandler GetHandler<THandler>() where THandler : class
+        {
+            if (_handlerCache.TryGetValue(typeof(THandler), out var cached)) return (THandler)cached;
+
+            THandler handler;
+            try
+            {
+                handler = _resolver.Resolve<THandler>();
+            }
+            catch (VContainerException e)
+            {
+                throw new InvalidOperationException(
+                    $"No handler registered for {typeof(THandler)}. Use builder.RegisterCommandHandlers<THandler>().", e);
+            }
+
+            _handlerCache[typeof(THandler)] = handler;
+            return handler;
+        }
+
+        private void Before<TCommand>(in TCommand command)
+        {
+            for (var i = 0; i < _interceptors.Count; i++) _interceptors[i].OnBefore(command);
+        }
+
+        private void After<TCommand>(in TCommand command, Exception error)
+        {
+            for (var i = 0; i < _interceptors.Count; i++) _interceptors[i].OnAfter(command, error);
+        }
+    }
+
+    /// <summary>Development-only interceptor that logs every command.</summary>
+    public sealed class LoggingCommandInterceptor : ICommandInterceptor
+    {
+        public void OnBefore<TCommand>(in TCommand command) => Log.Verbose("Command", $"-> {typeof(TCommand).Name}");
+
+        public void OnAfter<TCommand>(in TCommand command, Exception error)
+        {
+            if (error != null) Log.Error("Command", $"{typeof(TCommand).Name} failed: {error.Message}");
+        }
+    }
+}

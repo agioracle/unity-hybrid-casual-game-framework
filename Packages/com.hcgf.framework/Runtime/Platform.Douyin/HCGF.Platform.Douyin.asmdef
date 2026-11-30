@@ -1,0 +1,33 @@
+{
+  "name": "HCGF.Platform.Douyin",
+  "rootNamespace": "HCGF.Platform.Douyin",
+  "references": [
+    "HCGF.Core",
+    "HCGF.Platform",
+    "UniTask",
+    "VContainer",
+    "TTLitJson",
+    "com.bytedance.ttsdk.ref",
+    "TTWebGL"
+  ],
+  "includePlatforms": ["Editor", "WebGL"],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": ["HCGF_DOUYIN_MINIGAME", "HCGF_DOUYIN_SDK_INSTALLED"],
+  "versionDefines": [
+    {
+      "name": "com.bytedance.ttsdk",
+      "expression": "0.0.0",
+      "define": "HCGF_DOUYIN_SDK_INSTALLED"
+    },
+    {
+      "name": "com.bytedance.starksdk",
+      "expression": "0.0.0",
+      "define": "HCGF_DOUYIN_SDK_INSTALLED"
+    }
+  ],
+  "noEngineReferences": false
+}

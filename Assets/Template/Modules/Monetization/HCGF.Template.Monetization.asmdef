@@ -1,0 +1,23 @@
+{
+  "name": "HCGF.Template.Monetization",
+  "rootNamespace": "HCGF.Template.Monetization",
+  "references": [
+    "HCGF.Core",
+    "HCGF.Save",
+    "HCGF.Config",
+    "HCGF.Platform",
+    "HCGF.Template.Economy",
+    "UniTask",
+    "VContainer",
+    "R3.Unity"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

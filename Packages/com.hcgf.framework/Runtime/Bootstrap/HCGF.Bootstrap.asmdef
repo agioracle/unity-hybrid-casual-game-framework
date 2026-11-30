@@ -1,0 +1,43 @@
+{
+  "name": "HCGF.Bootstrap",
+  "rootNamespace": "HCGF.Bootstrap",
+  "references": [
+    "HCGF.Core",
+    "HCGF.Network",
+    "HCGF.Assets",
+    "HCGF.Save",
+    "HCGF.Config",
+    "HCGF.Audio",
+    "HCGF.UI",
+    "HCGF.Platform",
+    "HCGF.Platform.WeChat",
+    "HCGF.Platform.Douyin",
+    "UniTask",
+    "VContainer"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [
+    {
+      "name": "com.qq.weixin.minigame",
+      "expression": "0.0.0",
+      "define": "HCGF_WECHAT_SDK_INSTALLED"
+    },
+    {
+      "name": "com.bytedance.ttsdk",
+      "expression": "0.0.0",
+      "define": "HCGF_DOUYIN_SDK_INSTALLED"
+    },
+    {
+      "name": "com.bytedance.starksdk",
+      "expression": "0.0.0",
+      "define": "HCGF_DOUYIN_SDK_INSTALLED"
+    }
+  ],
+  "noEngineReferences": false
+}

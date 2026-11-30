@@ -1,0 +1,17 @@
+{
+  "name": "com.hcgf.framework",
+  "version": "0.2.0",
+  "displayName": "HCGF - Hybrid Casual Game Framework",
+  "description": "Modular, high-performance framework for hybrid-casual games targeting native apps (Android/iOS), WeChat Mini Games and Douyin Mini Games. Built on UniTask, VContainer, YooAsset and R3 with MVP, Command, State, Observer, Strategy and Object Pool patterns.",
+  "unity": "2022.3",
+  "unityRelease": "62f3",
+  "keywords": ["hybrid-casual", "framework", "mvp", "vcontainer", "unitask", "yooasset", "wechat", "douyin", "minigame"],
+  "author": { "name": "HCGF" },
+  "dependencies": {
+    "com.cysharp.unitask": "2.5.10",
+    "com.cysharp.r3": "1.3.1",
+    "jp.hadashikick.vcontainer": "1.17.0",
+    "com.tuyoogame.yooasset": "2.3.18",
+    "com.unity.ugui": "1.0.0"
+  }
+}

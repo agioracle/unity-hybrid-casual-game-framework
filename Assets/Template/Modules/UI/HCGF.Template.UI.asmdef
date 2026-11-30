@@ -1,0 +1,22 @@
+{
+  "name": "HCGF.Template.UI",
+  "rootNamespace": "HCGF.Template.UI",
+  "references": [
+    "HCGF.Core",
+    "HCGF.Config",
+    "HCGF.UI",
+    "UniTask",
+    "VContainer",
+    "R3.Unity",
+    "UnityEngine.UI"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

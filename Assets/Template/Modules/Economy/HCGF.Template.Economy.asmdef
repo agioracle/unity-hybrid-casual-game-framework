@@ -1,0 +1,14 @@
+{
+  "name": "HCGF.Template.Economy",
+  "rootNamespace": "HCGF.Template.Economy",
+  "references": ["HCGF.Core", "HCGF.Save", "UniTask", "VContainer", "R3.Unity"],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

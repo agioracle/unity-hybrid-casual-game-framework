@@ -1,0 +1,14 @@
+{
+  "name": "HCGF.Save",
+  "rootNamespace": "HCGF.Save",
+  "references": ["HCGF.Core", "UniTask", "VContainer"],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

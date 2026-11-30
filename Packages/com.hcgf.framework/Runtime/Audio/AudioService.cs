@@ -1,0 +1,286 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using HCGF.Assets;
+using HCGF.Core;
+using HCGF.Core.Events;
+using HCGF.Core.Storage;
+using UnityEngine;
+using VContainer;
+using VContainer.Unity;
+using Object = UnityEngine.Object;
+
+namespace HCGF.Audio
+{
+    public interface IAudioService
+    {
+        bool MusicEnabled { get; set; }
+        bool SfxEnabled { get; set; }
+
+        UniTask PlayMusicAsync(string location, float fadeSeconds = 0.5f, CancellationToken cancellationToken = default);
+        void StopMusic(float fadeSeconds = 0.3f);
+
+        UniTask PreloadSfxAsync(string location, CancellationToken cancellationToken = default);
+
+        /// <summary>Fire-and-forget SFX. Plays immediately if preloaded, otherwise after loading.</summary>
+        void PlaySfx(string location, float volume = 1f, float pitch = 1f);
+
+        /// <summary>Releases cached SFX clips (e.g. on leaving gameplay).</summary>
+        void ReleaseSfxCache();
+    }
+
+    /// <summary>
+    /// AudioSource-based implementation: one music source + a fixed round-robin pool of SFX sources
+    /// (no AudioSource creation at runtime), per-clip rate limiting to avoid "coin spam" clipping/CPU spikes,
+    /// automatic muting on app pause and ad playback.
+    /// <para>Mini games: WeChat/Douyin can provide an InnerAudioContext-based implementation of this interface
+    /// for lower latency and memory; register it from the platform installer.</para>
+    /// </summary>
+    [UnityEngine.Scripting.Preserve]
+    public sealed class AudioService : IAudioService, IInitializable, IDisposable
+    {
+        private const string MusicKey = "hcgf.audio.music";
+        private const string SfxKey = "hcgf.audio.sfx";
+        private const int SfxVoices = 8;
+        private const float MinSameClipInterval = 0.05f;
+
+        private readonly IAssetService _assets;
+        private readonly IKeyValueStorage _storage;
+        private readonly Dictionary<string, AssetLease<AudioClip>> _sfxCache = new Dictionary<string, AssetLease<AudioClip>>();
+        private readonly Dictionary<string, float> _lastPlayed = new Dictionary<string, float>();
+        private readonly HashSet<string> _sfxLoading = new HashSet<string>();
+        private readonly List<IDisposable> _subscriptions = new List<IDisposable>(2);
+        private readonly IEventBus _bus;
+
+        private GameObject _root;
+        private AudioSource _music;
+        private AudioSource[] _sfx;
+        private int _nextVoice;
+        private AssetLease<AudioClip> _musicLease;
+        private CancellationTokenSource _musicCts;
+        private bool _musicEnabled = true;
+        private bool _sfxEnabled = true;
+        private bool _isAppPaused;
+        private bool _isAdInterrupted;
+
+        [UnityEngine.Scripting.Preserve]
+        public AudioService(IAssetService assets, IKeyValueStorage storage, IEventBus bus)
+        {
+            _assets = assets;
+            _storage = storage;
+            _bus = bus;
+        }
+
+        public bool MusicEnabled
+        {
+            get => _musicEnabled;
+            set
+            {
+                _musicEnabled = value;
+                if (_music != null) _music.mute = !value;
+                _storage.SetInt(MusicKey, value ? 1 : 0);
+            }
+        }
+
+        public bool SfxEnabled
+        {
+            get => _sfxEnabled;
+            set
+            {
+                _sfxEnabled = value;
+                _storage.SetInt(SfxKey, value ? 1 : 0);
+            }
+        }
+
+        public void Initialize()
+        {
+            _root = new GameObject("[HCGF.Audio]");
+            if (Application.isPlaying) Object.DontDestroyOnLoad(_root);
+
+            _music = _root.AddComponent<AudioSource>();
+            _music.loop = true;
+            _music.playOnAwake = false;
+
+            _sfx = new AudioSource[SfxVoices];
+            for (var i = 0; i < SfxVoices; i++)
+            {
+                _sfx[i] = _root.AddComponent<AudioSource>();
+                _sfx[i].playOnAwake = false;
+            }
+
+            _musicEnabled = _storage.GetInt(MusicKey, 1) == 1;
+            _sfxEnabled = _storage.GetInt(SfxKey, 1) == 1;
+            _music.mute = !_musicEnabled;
+
+            _subscriptions.Add(_bus.Subscribe<AudioInterruptEvent>(e =>
+            {
+                _isAdInterrupted = e.Interrupted;
+                ApplyListenerPause();
+            }));
+            _subscriptions.Add(_bus.Subscribe<AppPauseEvent>(e =>
+            {
+                _isAppPaused = e.IsPaused;
+                ApplyListenerPause();
+            }));
+        }
+
+        private void ApplyListenerPause() => AudioListener.pause = _isAppPaused || _isAdInterrupted;
+
+        public async UniTask PlayMusicAsync(string location, float fadeSeconds = 0.5f, CancellationToken cancellationToken = default)
+        {
+            _musicCts?.Cancel();
+            _musicCts?.Dispose();
+            _musicCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var ct = _musicCts.Token;
+
+            var lease = await _assets.LoadAsync<AudioClip>(location, ct);
+            if (_music.isPlaying) await FadeAsync(_music, _music.volume, 0f, fadeSeconds, ct);
+
+            _musicLease?.Dispose();
+            _musicLease = lease;
+            _music.clip = lease.Asset;
+            _music.volume = 0f;
+            _music.Play();
+            await FadeAsync(_music, 0f, 1f, fadeSeconds, ct);
+        }
+
+        public void StopMusic(float fadeSeconds = 0.3f)
+        {
+            _musicCts?.Cancel();
+            _musicCts?.Dispose();
+            _musicCts = new CancellationTokenSource();
+            StopMusicAsync(fadeSeconds, _musicCts.Token).Forget();
+        }
+
+        public async UniTask PreloadSfxAsync(string location, CancellationToken cancellationToken = default)
+        {
+            if (_sfxCache.ContainsKey(location) || !_sfxLoading.Add(location)) return;
+            try
+            {
+                _sfxCache[location] = await _assets.LoadAsync<AudioClip>(location, cancellationToken);
+            }
+            finally
+            {
+                _sfxLoading.Remove(location);
+            }
+        }
+
+        public void PlaySfx(string location, float volume = 1f, float pitch = 1f)
+        {
+            if (!_sfxEnabled || _sfx == null) return;
+
+            var now = Time.unscaledTime;
+            if (_lastPlayed.TryGetValue(location, out var last) && now - last < MinSameClipInterval) return;
+            _lastPlayed[location] = now;
+
+            if (_sfxCache.TryGetValue(location, out var lease))
+            {
+                PlayOnVoice(lease.Asset, volume, pitch);
+            }
+            else
+            {
+                LoadAndPlayAsync(location, volume, pitch).Forget();
+            }
+        }
+
+        public void ReleaseSfxCache()
+        {
+            foreach (var lease in _sfxCache.Values) lease.Dispose();
+            _sfxCache.Clear();
+            _lastPlayed.Clear();
+        }
+
+        public void Dispose()
+        {
+            foreach (var s in _subscriptions) s.Dispose();
+            _subscriptions.Clear();
+            _musicCts?.Cancel();
+            _musicCts?.Dispose();
+            _musicLease?.Dispose();
+            ReleaseSfxCache();
+            if (_root != null)
+            {
+                if (Application.isPlaying) Object.Destroy(_root);
+                else Object.DestroyImmediate(_root);
+            }
+            AudioListener.pause = false;
+        }
+
+        private async UniTaskVoid LoadAndPlayAsync(string location, float volume, float pitch)
+        {
+            try
+            {
+                await PreloadSfxAsync(location);
+                if (_sfxCache.TryGetValue(location, out var lease)) PlayOnVoice(lease.Asset, volume, pitch);
+            }
+            catch (Exception e)
+            {
+                Log.Warning("Audio", $"SFX '{location}' failed: {e.Message}");
+            }
+        }
+
+        private void PlayOnVoice(AudioClip clip, float volume, float pitch)
+        {
+            // Prefer an idle AudioSource first so pitch changes on a new SFX never warp a playing one;
+            // fall back to round-robin voice stealing only when all voices are busy.
+            AudioSource selected = null;
+            for (var i = 0; i < _sfx.Length; i++)
+            {
+                var idx = (_nextVoice + i) % _sfx.Length;
+                if (_sfx[idx].isPlaying) continue;
+                selected = _sfx[idx];
+                _nextVoice = (idx + 1) % _sfx.Length;
+                break;
+            }
+
+            if (selected == null)
+            {
+                selected = _sfx[_nextVoice];
+                _nextVoice = (_nextVoice + 1) % _sfx.Length;
+                selected.Stop();
+            }
+
+            selected.pitch = pitch;
+            selected.PlayOneShot(clip, volume);
+        }
+
+        private async UniTaskVoid StopMusicAsync(float fadeSeconds, CancellationToken ct)
+        {
+            if (_music == null || !_music.isPlaying) return;
+            var cancelled = await FadeAsync(_music, _music.volume, 0f, fadeSeconds, ct).SuppressCancellationThrow();
+            if (cancelled) return;
+            _music.Stop();
+            _music.clip = null;
+            _musicLease?.Dispose();
+            _musicLease = null;
+        }
+
+        private static async UniTask FadeAsync(AudioSource source, float from, float to, float duration, CancellationToken ct)
+        {
+            if (duration <= 0f)
+            {
+                source.volume = to;
+                return;
+            }
+
+            var t = 0f;
+            while (t < duration)
+            {
+                t += Time.unscaledDeltaTime;
+                source.volume = Mathf.Lerp(from, to, t / duration);
+                await UniTask.Yield(PlayerLoopTiming.Update, ct);
+            }
+            source.volume = to;
+        }
+    }
+
+    public sealed class AudioInstaller : IInstaller
+    {
+        public void Install(IContainerBuilder builder)
+        {
+            // Entry-point registration exposes IAudioService, IInitializable and IDisposable.
+            builder.RegisterEntryPoint<AudioService>();
+        }
+    }
+}

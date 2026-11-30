@@ -1,0 +1,58 @@
+using UnityEngine;
+using VContainer;
+using VContainer.Unity;
+
+namespace HCGF.UI
+{
+    public sealed class UIInstaller : IInstaller
+    {
+        private readonly UISettings _settings;
+
+        public UIInstaller(UISettings settings) => _settings = settings;
+
+        public void Install(IContainerBuilder builder)
+        {
+            builder.RegisterInstance(_settings);
+            builder.Register<UIRegistry>(Lifetime.Singleton);
+            builder.Register(_ => UIRoot.Create(_settings), Lifetime.Singleton);
+            builder.Register<UIService>(Lifetime.Singleton).As<IUIService>();
+            builder.Register<RedDotService>(Lifetime.Singleton).As<IRedDotService>();
+            builder.Register<PopupQueue>(Lifetime.Singleton).As<IPopupQueue>();
+
+#if (UNITY_ANDROID || UNITY_EDITOR) && ENABLE_LEGACY_INPUT_MANAGER
+            builder.RegisterEntryPoint<UIBackButtonHandler>();
+#endif
+        }
+    }
+
+    /// <summary>Routes Android back / Escape to the top-most window.</summary>
+    [UnityEngine.Scripting.Preserve]
+    public sealed class UIBackButtonHandler : ITickable
+    {
+        private readonly IUIService _ui;
+
+        [UnityEngine.Scripting.Preserve]
+        public UIBackButtonHandler(IUIService ui) => _ui = ui;
+
+        public void Tick()
+        {
+#if ENABLE_LEGACY_INPUT_MANAGER
+            if (Input.GetKeyDown(KeyCode.Escape)) _ui.HandleBack();
+#endif
+        }
+    }
+
+    public static class UIContainerBuilderExtensions
+    {
+        /// <summary>
+        /// Registers a window: the presenter (transient, constructor-injected) and its view prefab/layer config.
+        /// <code>builder.RegisterWindow&lt;HomePresenter&gt;(new UIWindowConfig("UI/HomeView", UILayer.Screen) { Fullscreen = true });</code>
+        /// Windows must be registered in the root (framework) scope.
+        /// </summary>
+        public static void RegisterWindow<TPresenter>(this IContainerBuilder builder, UIWindowConfig config) where TPresenter : class, IPresenter
+        {
+            builder.Register<TPresenter>(Lifetime.Transient);
+            builder.RegisterBuildCallback(r => r.Resolve<UIRegistry>().Register(typeof(TPresenter), config));
+        }
+    }
+}

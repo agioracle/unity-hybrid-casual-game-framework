@@ -1,0 +1,221 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using UnityEngine;
+
+namespace HCGF.Platform
+{
+    public enum PlatformKind
+    {
+        Editor,
+        Android,
+        iOS,
+        WebGL,
+        WeChatMiniGame,
+        DouyinMiniGame,
+    }
+
+    public enum HapticStyle
+    {
+        Light,
+        Medium,
+        Heavy,
+        Success,
+        Warning,
+        Failure,
+    }
+
+    public enum AdResult
+    {
+        Rewarded,
+        Dismissed,
+        NotReady,
+        Cooldown,
+        Failed,
+    }
+
+    public readonly struct AuthUser
+    {
+        public readonly string UserId;
+        public readonly string AuthCode;
+        public readonly string Nickname;
+        public readonly string AvatarUrl;
+        public readonly bool IsAnonymous;
+
+        public AuthUser(string userId, string authCode, string nickname = null, string avatarUrl = null, bool isAnonymous = false)
+        {
+            UserId = userId;
+            AuthCode = authCode;
+            Nickname = nickname;
+            AvatarUrl = avatarUrl;
+            IsAnonymous = isAnonymous;
+        }
+    }
+
+    public readonly struct SharePayload
+    {
+        public readonly string Title;
+        public readonly string ImageUrl;
+        public readonly string Query;
+
+        public SharePayload(string title, string imageUrl = null, string query = null)
+        {
+            Title = title;
+            ImageUrl = imageUrl;
+            Query = query;
+        }
+    }
+
+    /// <summary>Core host environment capabilities (App, Browser WebGL, WeChat Mini Game, Douyin Mini Game).</summary>
+    public interface IPlatformService
+    {
+        PlatformKind Kind { get; }
+        bool IsMiniGame { get; }
+        string AppVersion { get; }
+        string SystemLanguage { get; }
+
+        /// <summary>Safe area in Unity screen coordinates (accounts for mini-game top-right menu capsule button).</summary>
+        Rect GetSafeArea();
+
+        UniTask InitializeAsync(CancellationToken cancellationToken);
+        UniTask<AuthUser> LoginAsync(CancellationToken cancellationToken = default);
+        UniTask<bool> ShareAsync(SharePayload payload, CancellationToken cancellationToken = default);
+
+        /// <summary>Triggers garbage collection (on WeChat/Douyin, also invokes JS VM <c>triggerGC</c>).</summary>
+        void TriggerGC();
+
+        void SetTargetFrameRate(int fps);
+        void SetKeepScreenOn(bool keepOn);
+    }
+
+    /// <summary>Platform-specific ad adapter (AppLovin MAX / IronSource / AdMob / WX VideoAd / TT VideoAd).</summary>
+    public interface IAdProvider
+    {
+        UniTask InitializeAsync(CancellationToken cancellationToken);
+        bool IsRewardedReady(string placement);
+        UniTask<AdResult> ShowRewardedAsync(string placement, CancellationToken cancellationToken);
+        bool IsInterstitialReady(string placement);
+        UniTask<AdResult> ShowInterstitialAsync(string placement, CancellationToken cancellationToken);
+        void ShowBanner(string placement);
+        void HideBanner();
+    }
+
+    /// <summary>Game-facing ad facade: handles audio interruption, frequency caps, and analytics automatically.</summary>
+    public interface IAdsService
+    {
+        bool IsRewardedReady(string placement = "default");
+        UniTask<AdResult> ShowRewardedAsync(string placement = "default", CancellationToken cancellationToken = default);
+        UniTask<AdResult> TryShowInterstitialAsync(string placement = "default", CancellationToken cancellationToken = default);
+        void ShowBanner(string placement = "default");
+        void HideBanner();
+    }
+
+    /// <summary>In-App Purchase adapter (Apple StoreKit, Google Play Billing, WeChat Midas, Douyin Pay).</summary>
+    public interface IIapService
+    {
+        bool IsSupported { get; }
+        UniTask InitializeAsync(CancellationToken cancellationToken);
+        UniTask<PurchaseResult> PurchaseAsync(string productId, CancellationToken cancellationToken = default);
+        UniTask RestorePurchasesAsync(CancellationToken cancellationToken = default);
+    }
+
+    public readonly struct PurchaseResult
+    {
+        public readonly bool Success;
+        public readonly string ProductId;
+        public readonly string TransactionId;
+        public readonly string Error;
+
+        public PurchaseResult(bool success, string productId, string transactionId = null, string error = null)
+        {
+            Success = success;
+            ProductId = productId;
+            TransactionId = transactionId;
+            Error = error;
+        }
+    }
+
+    /// <summary>Tactile feedback (iOS CoreHaptics / Android Vibrator / wx.vibrateShort / tt.vibrateShort).</summary>
+    public interface IHapticsService
+    {
+        bool Enabled { get; set; }
+        void Play(HapticStyle style);
+    }
+
+    /// <summary>Telemetry sink (Firebase, AppsFlyer, ThinkingData, ByteDance Rangers, WeChat WeData).</summary>
+    public interface IAnalyticsService
+    {
+        void Track(string eventName);
+        void Track(string eventName, IReadOnlyDictionary<string, object> properties);
+        void SetUserProperty(string key, object value);
+    }
+
+    /// <summary>Douyin / TikTok gameplay screen recorder (essential for Douyin Mini Game viral sharing rewards).</summary>
+    public interface IGameRecorderService
+    {
+        bool IsSupported { get; }
+        bool IsRecording { get; }
+        bool HasRecordedClip { get; }
+        void StartRecording(int maxDurationSeconds = 120);
+        void StopRecording();
+        UniTask<bool> ShareRecordingAsync(string title, string[] topics = null, CancellationToken cancellationToken = default);
+    }
+
+    /// <summary>
+    /// Mini-game retention entry points: Douyin sidebar revisit ("侧边栏复访") and WeChat desktop/mini-program shortcut.
+    /// </summary>
+    public interface ISidebarService
+    {
+        bool IsSupported { get; }
+        bool LaunchedFromSidebar { get; }
+        UniTask<bool> NavigateToSidebarAsync(CancellationToken cancellationToken = default);
+    }
+
+    [Serializable]
+    public struct AdPlacementEntry
+    {
+        public string placement;
+        public string adUnitId;
+    }
+
+    [Serializable]
+    public sealed class PlatformSettings
+    {
+        [Range(30, 120)] public int targetFrameRate = 60;
+        public bool keepScreenOnInGameplay = true;
+
+        [Header("Ads Policy")]
+        [Min(0f)] public float interstitialCooldownSeconds = 45f;
+        [Tooltip("Editor / mock ad simulation delay in seconds.")]
+        [Range(0f, 3f)] public float mockAdDelaySeconds = 0.4f;
+
+        [Header("Default Ad Unit IDs")]
+        public string rewardedAdUnitId = "";
+        public string interstitialAdUnitId = "";
+        public string bannerAdUnitId = "";
+
+        [Header("Per-Placement Ad Unit Overrides")]
+        public AdPlacementEntry[] rewardedPlacements = Array.Empty<AdPlacementEntry>();
+        public AdPlacementEntry[] interstitialPlacements = Array.Empty<AdPlacementEntry>();
+
+        public string ResolveRewardedUnitId(string placement) => ResolveUnitId(placement, rewardedPlacements, rewardedAdUnitId);
+        public string ResolveInterstitialUnitId(string placement) => ResolveUnitId(placement, interstitialPlacements, interstitialAdUnitId);
+
+        private static string ResolveUnitId(string placement, AdPlacementEntry[] overrides, string fallback)
+        {
+            if (!string.IsNullOrEmpty(placement) && overrides != null)
+            {
+                for (var i = 0; i < overrides.Length; i++)
+                {
+                    if (string.Equals(overrides[i].placement, placement, StringComparison.Ordinal) &&
+                        !string.IsNullOrEmpty(overrides[i].adUnitId))
+                    {
+                        return overrides[i].adUnitId;
+                    }
+                }
+            }
+            return fallback;
+        }
+    }
+}

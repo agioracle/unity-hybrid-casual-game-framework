@@ -1,0 +1,28 @@
+{
+  "name": "HCGF.Template.Tests",
+  "rootNamespace": "HCGF.Template.Tests",
+  "references": [
+    "HCGF.Core",
+    "HCGF.Config",
+    "HCGF.Save",
+    "HCGF.UI",
+    "HCGF.Platform",
+    "HCGF.Template.Economy",
+    "HCGF.Template.Monetization",
+    "HCGF.Template.LiveOps",
+    "UniTask",
+    "VContainer",
+    "R3.Unity",
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner"
+  ],
+  "includePlatforms": ["Editor"],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": ["nunit.framework.dll", "R3.dll"],
+  "autoReferenced": false,
+  "defineConstraints": ["UNITY_INCLUDE_TESTS"],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

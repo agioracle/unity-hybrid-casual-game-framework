@@ -1,0 +1,14 @@
+{
+  "name": "HCGF.Assets",
+  "rootNamespace": "HCGF.Assets",
+  "references": ["HCGF.Core", "UniTask", "VContainer", "YooAsset"],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

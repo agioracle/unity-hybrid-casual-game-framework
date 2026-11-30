@@ -1,0 +1,308 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Text;
+using HCGF.Bootstrap;
+using HCGF.Core.FSM;
+using HCGF.Core.Lifecycle;
+using HCGF.Save;
+using HCGF.UI;
+using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.Build.Reporting;
+using UnityEngine;
+using VContainer.Unity;
+
+namespace HCGF.Editor
+{
+    /// <summary>
+    /// Pre-build compliance &amp; poka-yoke scanner for WeChat / Douyin Mini Games and mobile hybrid-casual builds.
+    /// Catches:
+    /// <list type="bullet">
+    /// <item>IL2CPP High-stripping constructor loss on DI-resolved classes missing <c>[Inject]</c> / <c>[Preserve]</c>,</item>
+    /// <item>Default <see cref="SaveSettings.integritySalt"/> left unchanged on Release / Mini-Game builds,</item>
+    /// <item>Read/Write enabled textures, oversized textures (&gt;2048px), uncompressed PCM audio (&gt;2s), and stray <c>Resources/</c> assets.</item>
+    /// </list>
+    /// </summary>
+    public static class MiniGameAssetValidator
+    {
+        private static readonly Type[] DiRoleInterfaces =
+        {
+            typeof(IExitableState),
+            typeof(IPresenter),
+            typeof(ISaveable),
+            typeof(IBootStep),
+            typeof(IGameEntry),
+            typeof(IInitializable),
+            typeof(IStartable),
+            typeof(IAsyncStartable),
+            typeof(ITickable),
+            typeof(IFixedTickable),
+            typeof(ILateTickable),
+            typeof(IPostTickable),
+        };
+
+        [MenuItem("HCGF/Validate Mini-Game Assets", priority = 40)]
+        public static void ValidateProjectAssets()
+        {
+            var warnings = new List<string>();
+            var errors = new List<string>();
+
+            // 1. Textures: check Read/Write enabled and oversized maxTextureSize
+            foreach (var guid in AssetDatabase.FindAssets("t:Texture2D", new[] { "Assets" }))
+            {
+                var path = AssetDatabase.GUIDToAssetPath(guid);
+                if (AssetImporter.GetAtPath(path) is not TextureImporter ti) continue;
+
+                if (ti.isReadable)
+                    warnings.Add($"[Texture Read/Write] {path} — duplicates texture in CPU RAM; disable unless required.");
+                if (ti.maxTextureSize > 2048)
+                    warnings.Add($"[Texture >2048] {path} (max={ti.maxTextureSize}) — clamp to <=1024/2048 for mini-game memory.");
+            }
+
+            // 2. AudioClips: warn on uncompressed PCM clips > 2 seconds
+            foreach (var guid in AssetDatabase.FindAssets("t:AudioClip", new[] { "Assets" }))
+            {
+                var path = AssetDatabase.GUIDToAssetPath(guid);
+                var clip = AssetDatabase.LoadAssetAtPath<AudioClip>(path);
+                if (clip == null || AssetImporter.GetAtPath(path) is not AudioImporter ai) continue;
+
+                if (ai.defaultSampleSettings.compressionFormat == AudioCompressionFormat.PCM && clip.length > 2f)
+                    warnings.Add($"[Audio PCM] {path} ({clip.length:0.1}s) — switch to ADPCM (SFX) or Vorbis (BGM) for WebGL.");
+            }
+
+            // 3. Resources/ directory check (cannot be split into remote YooAsset bundles!)
+            foreach (var guid in AssetDatabase.FindAssets("", new[] { "Assets" }))
+            {
+                var path = AssetDatabase.GUIDToAssetPath(guid);
+                if (path.Contains("/Resources/") && !AssetDatabase.IsValidFolder(path))
+                    warnings.Add($"[Resources/ Asset] {path} — move to YooAsset collector so it does not bloat the <4MB first package.");
+            }
+
+            // 4. FrameworkSettings Release Save Integrity Salt check
+            AuditAllProjectFrameworkSettings(isReleaseBuild: true, warnings);
+
+            // 5. IL2CPP High-stripping DI constructor check across runtime assemblies
+            ScanRuntimeAssembliesForIl2CppDi(errors);
+
+            if (errors.Count == 0 && warnings.Count == 0)
+            {
+                Debug.Log("[HCGF Validator] All asset, save-salt, and IL2CPP DI constructor checks passed! 0 issues found.");
+                return;
+            }
+
+            var report = new StringBuilder();
+            report.AppendLine($"[HCGF Validator] Scan Report ({errors.Count} error(s), {warnings.Count} warning(s)):");
+            foreach (var err in errors) report.AppendLine($"  ERROR: {err}");
+            foreach (var warn in warnings) report.AppendLine($"  WARN:  {warn}");
+
+            if (errors.Count > 0) Debug.LogError(report.ToString());
+            else Debug.LogWarning(report.ToString());
+        }
+
+        /// <summary>
+        /// Checks whether <paramref name="type"/> is a DI-managed class whose parameterized constructor would be stripped
+        /// under IL2CPP <see cref="ManagedStrippingLevel.High"/> unless annotated with <c>[Inject]</c> or <c>[Preserve]</c>.
+        /// </summary>
+        public static bool AuditTypeForIl2CppDi(Type type, out string reason)
+        {
+            reason = null;
+            if (type == null || !type.IsClass || type.IsAbstract || type.ContainsGenericParameters)
+                return true;
+            if (typeof(UnityEngine.Object).IsAssignableFrom(type) || typeof(Attribute).IsAssignableFrom(type) || typeof(Exception).IsAssignableFrom(type))
+                return true;
+
+            if (!IsDiCandidateType(type))
+                return true;
+
+            var ctors = type.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
+            if (ctors.Length == 0)
+                return true;
+
+            var hasParameterized = false;
+            var hasParameterless = false;
+            foreach (var ctor in ctors)
+            {
+                if (ctor.GetParameters().Length == 0)
+                {
+                    hasParameterless = true;
+                }
+                else
+                {
+                    hasParameterized = true;
+                    if (HasPreserveOrInjectAttribute(ctor))
+                        return true;
+                }
+            }
+
+            if (!hasParameterized || hasParameterless)
+                return true;
+
+            reason =
+                $"[IL2CPP DI Stripping] '{type.FullName}' has parameterized constructor(s) without [VContainer.Inject] or [UnityEngine.Scripting.Preserve]. " +
+                "Placing [Preserve] on a class only preserves its default constructor; annotate the constructor directly so WebGL/Mini-Game High stripping does not strip it.";
+            return false;
+        }
+
+        /// <summary>
+        /// Validates a <see cref="FrameworkSettings"/> instance for production readiness (e.g., unchanged default save HMAC salt).
+        /// </summary>
+        public static bool AuditFrameworkSettings(FrameworkSettings settings, bool isReleaseBuild, out string warning, string assetPath = null)
+        {
+            warning = null;
+            if (!isReleaseBuild || settings == null || settings.save == null || !settings.save.enableIntegrityInRelease)
+                return true;
+
+            var salt = settings.save.integritySalt;
+            if (string.IsNullOrWhiteSpace(salt) || string.Equals(salt, SaveSettings.DefaultIntegritySalt, StringComparison.Ordinal))
+            {
+                var label = string.IsNullOrEmpty(assetPath) ? settings.name : assetPath;
+                warning =
+                    $"[Save IntegritySalt] '{label}' still uses default SaveSettings.integritySalt ('{SaveSettings.DefaultIntegritySalt}'). " +
+                    "Set a unique project-specific secret salt before shipping a Release / Mini-Game build.";
+                return false;
+            }
+
+            return true;
+        }
+
+        internal static void AuditAllProjectFrameworkSettings(bool isReleaseBuild, List<string> warnings)
+        {
+            if (!isReleaseBuild) return;
+            foreach (var guid in AssetDatabase.FindAssets("t:FrameworkSettings"))
+            {
+                var path = AssetDatabase.GUIDToAssetPath(guid);
+                var asset = AssetDatabase.LoadAssetAtPath<FrameworkSettings>(path);
+                if (!AuditFrameworkSettings(asset, isReleaseBuild: true, out var warn, path))
+                    warnings.Add(warn);
+            }
+        }
+
+        public static void ScanRuntimeAssembliesForIl2CppDi(List<string> errors)
+        {
+            var editorAsmNames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var editorAsm in UnityEditor.Compilation.CompilationPipeline.GetAssemblies(UnityEditor.Compilation.AssembliesType.Editor))
+            {
+                editorAsmNames.Add(editorAsm.name);
+            }
+
+            var playerAsmNames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var playerAsm in UnityEditor.Compilation.CompilationPipeline.GetAssemblies(UnityEditor.Compilation.AssembliesType.PlayerWithoutTestAssemblies))
+            {
+                if (!editorAsmNames.Contains(playerAsm.name))
+                    playerAsmNames.Add(playerAsm.name);
+            }
+
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                var name = asm.GetName().Name;
+                if (string.IsNullOrEmpty(name) || !playerAsmNames.Contains(name))
+                    continue;
+                if (!IsProjectOrHcgfAssembly(name))
+                    continue;
+
+                Type[] types;
+                try
+                {
+                    types = asm.GetTypes();
+                }
+                catch (ReflectionTypeLoadException ex)
+                {
+                    types = ex.Types;
+                }
+
+                if (types == null) continue;
+                for (var i = 0; i < types.Length; i++)
+                {
+                    if (types[i] != null && !AuditTypeForIl2CppDi(types[i], out var reason))
+                        errors.Add(reason);
+                }
+            }
+        }
+
+        private static bool IsProjectOrHcgfAssembly(string asmName)
+        {
+            if (asmName.StartsWith("Unity", StringComparison.Ordinal) ||
+                asmName.StartsWith("System", StringComparison.Ordinal) ||
+                asmName.StartsWith("mscorlib", StringComparison.Ordinal) ||
+                asmName.StartsWith("netstandard", StringComparison.Ordinal) ||
+                asmName.StartsWith("Mono.", StringComparison.Ordinal) ||
+                asmName.StartsWith("Cysharp.", StringComparison.Ordinal) ||
+                asmName.StartsWith("UniTask", StringComparison.Ordinal) ||
+                asmName.StartsWith("VContainer", StringComparison.Ordinal) ||
+                asmName.StartsWith("R3", StringComparison.Ordinal) ||
+                asmName.StartsWith("YooAsset", StringComparison.Ordinal) ||
+                asmName.StartsWith("Wx", StringComparison.Ordinal) ||
+                asmName.StartsWith("TT", StringComparison.Ordinal) ||
+                asmName.StartsWith("com.bytedance", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool IsDiCandidateType(Type type)
+        {
+            if (HasPreserveOrInjectAttribute(type))
+                return true;
+
+            for (var i = 0; i < DiRoleInterfaces.Length; i++)
+            {
+                if (DiRoleInterfaces[i].IsAssignableFrom(type))
+                    return true;
+            }
+
+            var ifaces = type.GetInterfaces();
+            for (var i = 0; i < ifaces.Length; i++)
+            {
+                var iface = ifaces[i];
+                if (iface.IsGenericType)
+                {
+                    var defName = iface.GetGenericTypeDefinition().Name;
+                    if (defName.StartsWith("ICommandHandler`", StringComparison.Ordinal))
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool HasPreserveOrInjectAttribute(MemberInfo member)
+        {
+            var attrs = member.GetCustomAttributes(inherit: true);
+            for (var i = 0; i < attrs.Length; i++)
+            {
+                var attrName = attrs[i].GetType().Name;
+                if (attrName == "PreserveAttribute" || attrName == "InjectAttribute")
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Automatic pre-build guardrail hook running before every Unity / WeChat / Douyin player build.
+    /// Surfaces IL2CPP DI stripping errors and Release save-salt warnings before a broken package reaches DevTools.
+    /// </summary>
+    internal sealed class HcgfBuildPreprocessor : IPreprocessBuildWithReport
+    {
+        public int callbackOrder => 0;
+
+        public void OnPreprocessBuild(BuildReport report)
+        {
+            var isRelease = (report.summary.options & BuildOptions.Development) == 0;
+            var warnings = new List<string>();
+            var errors = new List<string>();
+
+            MiniGameAssetValidator.AuditAllProjectFrameworkSettings(isRelease, warnings);
+            MiniGameAssetValidator.ScanRuntimeAssembliesForIl2CppDi(errors);
+
+            for (var i = 0; i < warnings.Count; i++)
+                Debug.LogWarning($"[HCGF Build Guardrail] {warnings[i]}");
+
+            for (var i = 0; i < errors.Count; i++)
+                Debug.LogError($"[HCGF Build Guardrail] {errors[i]}");
+        }
+    }
+}

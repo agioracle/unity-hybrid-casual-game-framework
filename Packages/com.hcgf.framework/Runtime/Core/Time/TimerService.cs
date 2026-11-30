@@ -1,0 +1,156 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using VContainer.Unity;
+
+namespace HCGF.Core
+{
+    public readonly struct TimerHandle : IEquatable<TimerHandle>
+    {
+        internal readonly int Id;
+        internal TimerHandle(int id) => Id = id;
+        public bool IsValid => Id > 0;
+        public bool Equals(TimerHandle other) => Id == other.Id;
+        public override bool Equals(object obj) => obj is TimerHandle other && Equals(other);
+        public override int GetHashCode() => Id;
+    }
+
+    /// <summary>
+    /// Centralized, allocation-lean logical timer scheduler (alternative to spawning many UniTask.Delay state machines
+    /// for combat cooldowns, buffs, or UI countdowns). Supports both TimeScale-aware and unscaled timers.
+    /// </summary>
+    public interface ITimerService
+    {
+        TimerHandle Schedule(float delaySeconds, Action onComplete, bool unscaled = false);
+        TimerHandle ScheduleRepeating(float intervalSeconds, Action onTick, bool unscaled = false);
+        void Cancel(TimerHandle handle);
+        void CancelAll();
+    }
+
+    [UnityEngine.Scripting.Preserve]
+    public sealed class TimerService : ITimerService, ITickable, IDisposable
+    {
+        private readonly List<TimerEntry> _entries = new List<TimerEntry>(32);
+        private int _nextId = 1;
+
+        public TimerHandle Schedule(float delaySeconds, Action onComplete, bool unscaled = false)
+        {
+            if (onComplete == null) throw new ArgumentNullException(nameof(onComplete));
+            var handle = new TimerHandle(_nextId++);
+            _entries.Add(new TimerEntry
+            {
+                Id = handle.Id,
+                Remaining = Mathf.Max(0f, delaySeconds),
+                Interval = 0f,
+                Repeating = false,
+                Unscaled = unscaled,
+                Callback = onComplete,
+            });
+            return handle;
+        }
+
+        public TimerHandle ScheduleRepeating(float intervalSeconds, Action onTick, bool unscaled = false)
+        {
+            if (onTick == null) throw new ArgumentNullException(nameof(onTick));
+            var interval = Mathf.Max(0.001f, intervalSeconds);
+            var handle = new TimerHandle(_nextId++);
+            _entries.Add(new TimerEntry
+            {
+                Id = handle.Id,
+                Remaining = interval,
+                Interval = interval,
+                Repeating = true,
+                Unscaled = unscaled,
+                Callback = onTick,
+            });
+            return handle;
+        }
+
+        public void Cancel(TimerHandle handle)
+        {
+            if (!handle.IsValid) return;
+            for (var i = 0; i < _entries.Count; i++)
+            {
+                if (_entries[i].Id != handle.Id) continue;
+                var entry = _entries[i];
+                entry.Cancelled = true;
+                entry.Callback = null;
+                _entries[i] = entry;
+                return;
+            }
+        }
+
+        public void CancelAll() => _entries.Clear();
+
+        public void Tick() => Step(Time.deltaTime, Time.unscaledDeltaTime);
+
+        /// <summary>Deterministic stepping entry point (also directly usable in EditMode unit tests).</summary>
+        public void Step(float scaledDelta, float unscaledDelta)
+        {
+            var count = _entries.Count;
+            var anyDead = false;
+
+            for (var i = 0; i < count; i++)
+            {
+                var entry = _entries[i];
+                if (entry.Cancelled)
+                {
+                    anyDead = true;
+                    continue;
+                }
+
+                entry.Remaining -= entry.Unscaled ? unscaledDelta : scaledDelta;
+                if (entry.Remaining <= 0f)
+                {
+                    var cb = entry.Callback;
+                    if (entry.Repeating)
+                    {
+                        entry.Remaining += entry.Interval;
+                        if (entry.Remaining < 0f) entry.Remaining = entry.Interval;
+                    }
+                    else
+                    {
+                        entry.Cancelled = true;
+                        entry.Callback = null;
+                        anyDead = true;
+                    }
+
+                    _entries[i] = entry;
+                    try
+                    {
+                        cb?.Invoke();
+                    }
+                    catch (Exception e)
+                    {
+                        Log.Exception(e);
+                    }
+                }
+                else
+                {
+                    _entries[i] = entry;
+                }
+            }
+
+            if (anyDead)
+            {
+                for (var i = _entries.Count - 1; i >= 0; i--)
+                {
+                    if (_entries[i].Cancelled) _entries.RemoveAt(i);
+                }
+            }
+        }
+
+        public void Dispose() => _entries.Clear();
+
+        private struct TimerEntry
+        {
+            public int Id;
+            public float Remaining;
+            public float Interval;
+            public bool Repeating;
+            public bool Unscaled;
+            public bool Cancelled;
+            public Action Callback;
+        }
+    }
+}

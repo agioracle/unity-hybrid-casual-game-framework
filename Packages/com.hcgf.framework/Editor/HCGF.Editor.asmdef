@@ -1,0 +1,22 @@
+{
+  "name": "HCGF.Editor",
+  "rootNamespace": "HCGF.Editor",
+  "references": [
+    "HCGF.Core",
+    "HCGF.Assets",
+    "HCGF.Bootstrap",
+    "HCGF.Platform",
+    "HCGF.Save",
+    "HCGF.UI",
+    "VContainer"
+  ],
+  "includePlatforms": ["Editor"],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

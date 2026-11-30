@@ -1,0 +1,22 @@
+{
+  "name": "HCGF.Template.Debug",
+  "rootNamespace": "HCGF.Template.Debug",
+  "references": [
+    "HCGF.Core",
+    "HCGF.Assets",
+    "HCGF.Save",
+    "HCGF.Template.Economy",
+    "HCGF.Template.LiveOps",
+    "UniTask",
+    "VContainer"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}
