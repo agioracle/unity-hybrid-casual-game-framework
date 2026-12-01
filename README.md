@@ -56,9 +56,14 @@ unity-hybrid-casual-game-framework/
 │   │   │   ├── UI/                          # RedDotBadgeWidget, LocalizedTextWidget, Toast, FlyingReward bursts
 │   │   │   └── Debug/                       # Dev-only GM / FPS / Memory overlay (0 bytes in Release)
 │   │   └── Tests/Editor/                    # Template EditMode integration tests
-│   ├── Sample/                              # Zero-asset runnable Hybrid-Casual demo composing Framework + Template Kits
+│   ├── Game/                                # Tier 3: Concrete Game (Bootstrap, Core, Features, Scenes/Boot.unity, Data, Art, Bundles, Editor, Tests)
+│   ├── Settings/                            # Multi-platform presets (FrameworkSettings_App / MiniGame, YooAsset, Rendering)
+│   ├── ThirdParty/                          # Non-UPM third-party plugins
 │   ├── Packages/                            # Pre-bundled R3 1.3.1 NuGet DLLs (zero Safe Mode on fresh clone)
+│   ├── Plugins/                             # Native plugins (Android / iOS / WebGL .jslib)
 │   └── link.xml                             # IL2CPP managed stripping preservation
+├── Sources/                                 # Outside Assets/: ConfigSource (Excel/Luban) & ArtSource (DCC masters)
+├── Tools/                                   # CI/CD & mini-game export scripts
 ├── Docs/
 │   └── ARCHITECTURE.md                      # Deep-dive architecture, data flow, and mini-game optimization guide
 └── Packages/
@@ -95,7 +100,7 @@ unity-hybrid-casual-game-framework/
 ## Quick Start (5 Minutes)
 
 1. Open this folder in **Unity 2022.3.62f3**. UPM packages (`UniTask`, `VContainer`, `YooAsset`, `R3.Unity`) resolve automatically, and `R3` core NuGet DLLs are pre-bundled under `Assets/Packages/`.
-2. Create an empty scene, add an empty `GameObject`, and attach `HCGF.Sample.SampleLifetimeScope` ([SampleHybridCasualGame.cs](Assets/Sample/SampleHybridCasualGame.cs)).
+2. Open `Assets/Game/Scenes/Boot.unity` (pre-wired with `Game.Bootstrap.GameLifetimeScope` — [Assets/Game/README.md](Assets/Game/README.md)).
 3. Press **Play**:
    - Claim your daily bonus or upgrade Tap Power on the **Home Screen** (MVP + R3 reactive bindings).
    - Spend 5 Energy to enter **Gameplay**, tap to damage the boss, and test **Undo Move** (`CommandHistory`).

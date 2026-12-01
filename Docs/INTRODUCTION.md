@@ -46,7 +46,7 @@ To keep core infrastructure stable across dozens of titles while letting each ga
 
 ---
 
-## 4. Tier 2 — Game Template Feature Kits & Sample (`Assets/`)
+## 4. Tier 2 & Tier 3 — Game Template Feature Kits & Starter Game (`Assets/`)
 
 | Kit / Module | Assembly | Documentation | Summary |
 |---|---|---|---|
@@ -55,4 +55,4 @@ To keep core infrastructure stable across dozens of titles while letting each ga
 | **Template.LiveOps** | `HCGF.Template.LiveOps` | [LiveOps/README.md](../Assets/Template/Modules/LiveOps/README.md) | Level progression & win streaks, 7-day check-in, event-driven daily quests, offline idle earnings—all auto-wired to `IRedDotService`. |
 | **Template.UI** | `HCGF.Template.UI` | [UI/README.md](../Assets/Template/Modules/UI/README.md) | `RedDotBadgeWidget`, `LocalizedTextWidget`, zero-prefab `ToastService`, pooled `FlyingRewardService`. |
 | **Template.Debug** | `HCGF.Template.Debug` | [Debug/README.md](../Assets/Template/Modules/Debug/README.md) | Dev-only collapsible FPS/Memory pill + GM cheat overlay (`0 bytes` in Release builds). |
-| **Sample Game** | `HCGF.Sample` | [Assets/Sample/README.md](../Assets/Sample/README.md) | Zero-asset runnable Hybrid-Casual demo combining Tier 1 Framework + all 5 Tier 2 Feature Kits. |
+| **Starter Game** | `Game.Bootstrap` / `Game.Core` / `Game.Gameplay` / `Game.Features` | [Assets/Game/README.md](../Assets/Game/README.md) | Zero-asset runnable Hybrid-Casual starter game organized by the three-tier directory spec, combining Tier 1 Framework + all 5 Tier 2 Feature Kits. |

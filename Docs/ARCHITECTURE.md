@@ -22,7 +22,7 @@ HCGF enforces a strict two-tier separation:
 
 ```mermaid
 flowchart TD
-    Game["Concrete Game (e.g. HCGF.Sample)"] --> T_Econ["Template.Economy"]
+    Game["Concrete Game (Assets/Game/)"] --> T_Econ["Template.Economy"]
     Game --> T_Mon["Template.Monetization"]
     Game --> T_Live["Template.LiveOps"]
     Game --> T_UI["Template.UI (Toast, FlyingReward, Badges)"]

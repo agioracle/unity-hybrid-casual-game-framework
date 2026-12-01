@@ -1,0 +1,25 @@
+{
+  "entries": [
+    { "key": "home.stage", "value": "第 {0} 关  (连胜 {1})" },
+    { "key": "home.play", "value": "开始闯关 (5 体力)" },
+    { "key": "home.upgrade", "value": "强化攻击 ({0} 金币)" },
+    { "key": "home.shop", "value": "打开商店" },
+    { "key": "home.quests", "value": "领取每日任务" },
+    { "key": "home.quests_done", "value": "暂无可领任务" },
+    { "key": "home.lang", "value": "语言: 中文" },
+    { "key": "gameplay.attack", "value": "点击攻击!" },
+    { "key": "gameplay.undo", "value": "撤回一步" },
+    { "key": "result.victory", "value": "闯关胜利!" },
+    { "key": "result.defeat", "value": "时间耗尽!" },
+    { "key": "shop.title", "value": "新手商店" },
+    { "key": "shop.coin_pack", "value": "200 金币 (10 钻石)" },
+    { "key": "shop.energy_refill", "value": "+15 体力 (5 钻石)" },
+    { "key": "shop.remove_ads", "value": "免插屏广告特权 (内购)" },
+    { "key": "shop.owned", "value": "已拥有免广告" },
+    { "key": "boss.slime", "value": "史莱姆王" },
+    { "key": "boss.goblin", "value": "哥布林首领" },
+    { "key": "boss.golem", "value": "岩石魔像" },
+    { "key": "boss.drake", "value": "熔岩幼龙" },
+    { "key": "boss.titan", "value": "钢铁泰坦" }
+  ]
+}

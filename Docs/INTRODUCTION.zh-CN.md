@@ -55,4 +55,4 @@
 | **Template.LiveOps** | `HCGF.Template.LiveOps` | [LiveOps/README.zh-CN.md](../Assets/Template/Modules/LiveOps/README.zh-CN.md) | 关卡进度与连胜、7 日循环签到、纯事件驱动每日任务、离线挂机收益（全部自动联动红点树）。 |
 | **Template.UI** | `HCGF.Template.UI` | [UI/README.zh-CN.md](../Assets/Template/Modules/UI/README.zh-CN.md) | `RedDotBadgeWidget`、`LocalizedTextWidget`、零预制体 `ToastService`、对象池化 `FlyingRewardService`。 |
 | **Template.Debug** | `HCGF.Template.Debug` | [Debug/README.zh-CN.md](../Assets/Template/Modules/Debug/README.zh-CN.md) | 仅开发期编译的悬浮 FPS/内存状态条与 GM 作弊面板（Release 0 字节）。 |
-| **Sample 示例** | `HCGF.Sample` | [Assets/Sample/README.zh-CN.md](../Assets/Sample/README.zh-CN.md) | 零美术资源可运行混合休闲 Demo，完整串联第一层框架与全部 5 个模板套件。 |
+| **业务起步工程** | `Game.Bootstrap` / `Game.Core` / `Game.Gameplay` / `Game.Features` | [Assets/Game/README.zh-CN.md](../Assets/Game/README.zh-CN.md) | 严格按三层目录规范组织的零美术资源可运行混合休闲起步工程，完整串联 L1 框架与全部 5 个 L2 模板套件。 |

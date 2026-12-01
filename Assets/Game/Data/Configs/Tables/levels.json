@@ -1,0 +1,9 @@
+{
+  "levels": [
+    { "level": 1, "bossNameKey": "boss.slime", "bossHp": 85, "timeLimitSeconds": 15.0, "rewardCoins": 50 },
+    { "level": 2, "bossNameKey": "boss.goblin", "bossHp": 115, "timeLimitSeconds": 15.0, "rewardCoins": 70 },
+    { "level": 3, "bossNameKey": "boss.golem", "bossHp": 150, "timeLimitSeconds": 16.0, "rewardCoins": 95 },
+    { "level": 4, "bossNameKey": "boss.drake", "bossHp": 190, "timeLimitSeconds": 18.0, "rewardCoins": 125 },
+    { "level": 5, "bossNameKey": "boss.titan", "bossHp": 240, "timeLimitSeconds": 20.0, "rewardCoins": 160 }
+  ]
+}

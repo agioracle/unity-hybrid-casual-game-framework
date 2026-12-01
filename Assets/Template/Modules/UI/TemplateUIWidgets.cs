@@ -25,6 +25,13 @@ namespace HCGF.Template.UI
 
         private IDisposable _subscription;
 
+        /// <summary>Optional runtime wiring for procedurally constructed UI (Inspector prefabs assign serialized fields directly).</summary>
+        public void Configure(GameObject visual, Text label = null)
+        {
+            badgeVisual = visual;
+            countLabel = label;
+        }
+
         public void Bind(IRedDotService redDots, string overridePath = null)
         {
             _subscription?.Dispose();

@@ -21,7 +21,7 @@
 
 ```mermaid
 flowchart TD
-    Game["具体游戏工程 (如 HCGF.Sample)"] --> T_Econ["Template.Economy"]
+    Game["具体游戏工程 (Assets/Game/)"] --> T_Econ["Template.Economy"]
     Game --> T_Mon["Template.Monetization"]
     Game --> T_Live["Template.LiveOps"]
     Game --> T_UI["Template.UI (Toast/飞金币/红点组件)"]

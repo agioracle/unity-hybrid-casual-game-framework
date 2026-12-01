@@ -17,9 +17,8 @@
 
 ## 2. 运行内置混合休闲示例（2 分钟）
 
-1. 在 Unity 中新建一个空场景（`File -> New Scene`）。
-2. 创建一个名为 `Bootstrap` 的空 `GameObject`，挂载 **`HCGF.Sample.SampleLifetimeScope`**（详见 [Assets/Sample/README.zh-CN.md](../Assets/Sample/README.zh-CN.md)）。
-3. 点击 **Play**：
+1. 在 Unity 中直接打开 `Assets/Game/Scenes/Boot.unity`（已预置 `Main Camera` 与挂载 **`Game.Bootstrap.GameLifetimeScope`** 的 `Bootstrap` 节点，详见 [Assets/Game/README.zh-CN.md](../Assets/Game/README.zh-CN.md)）。
+2. 点击 **Play**：
    - **大厅（Home）**：实时查看 R3 绑定的金币/钻石/体力，点击 **CLAIM DAILY BONUS** 体验红点消除、Toast 提示与飞金币动效，或点击 **UPGRADE POWER** 升级攻击力。
    - **核心战斗（Gameplay）**：消耗 5 点体力进入 Boss 战，点击 **ATTACK** 与 **UNDO MOVE**（体验 `CommandHistory` 撤回操作）。
    - **结算与变现（Result）**：点击模拟 **x3 激励视频广告**（`ClaimAdRewardCommand`），再经由 `HybridAdsGate` 返回大厅。
@@ -31,7 +30,7 @@
 
 1. 打开 **Window -> General -> Test Runner**。
 2. 切换到 **EditMode** 页签并点击 **Run All**。
-3. 框架层测试（`HCGF.Tests`）与模板层测试（`HCGF.Template.Tests`）将全部运行通过。
+3. 框架层（`HCGF.Tests`）、模板层（`HCGF.Template.Tests`）与业务层（`Game.Tests`）测试将全部运行通过。
 
 ---
 

@@ -46,9 +46,14 @@ unity-hybrid-casual-game-framework/
 │   │   │   ├── UI/                          # 红点角标、多语言文本、Toast、对象池化飞金币动效
 │   │   │   └── Debug/                       # 仅开发期编译的 GM / FPS / 内存调试浮窗（Release 0 字节）
 │   │   └── Tests/Editor/                    # 模板层 EditMode 集成测试
-│   ├── Sample/                              # 零美术资源可运行混合休闲示例（组合框架 + 全部模板套件）
+│   ├── Game/                                # 第三层：具体游戏业务层（Bootstrap / Core / Features / Scenes/Boot.unity / Data / Art / Bundles / Editor / Tests）
+│   ├── Settings/                            # 多端配置预设（FrameworkSettings_App / MiniGame、YooAsset、Rendering）
+│   ├── ThirdParty/                          # 非 UPM 第三方插件
 │   ├── Packages/                            # 预置 R3 1.3.1 NuGet DLL（首次打开零 Safe Mode 报错）
+│   ├── Plugins/                             # 原生插件（Android / iOS / WebGL .jslib）
 │   └── link.xml                             # IL2CPP 代码裁剪保护清单
+├── Sources/                                 # Unity 工程外：ConfigSource（策划源表）与 ArtSource（美术 DCC 源文件）
+├── Tools/                                   # CI/CD 与小游戏导出脚本
 ├── Docs/
 │   ├── INTRODUCTION.zh-CN.md                # 总介绍与全模块文档索引
 │   ├── QUICKSTART.zh-CN.md                  # 5 分钟快速上手指南

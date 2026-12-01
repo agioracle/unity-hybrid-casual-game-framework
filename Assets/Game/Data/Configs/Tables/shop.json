@@ -1,0 +1,7 @@
+{
+  "offers": [
+    { "id": "coin_pack_small", "titleKey": "shop.coin_pack", "costItemId": "gem", "costAmount": 10, "rewardItemId": "coin", "rewardAmount": 200, "isNoAdsIap": false },
+    { "id": "energy_refill", "titleKey": "shop.energy_refill", "costItemId": "gem", "costAmount": 5, "rewardItemId": "energy", "rewardAmount": 15, "isNoAdsIap": false },
+    { "id": "remove_ads", "titleKey": "shop.remove_ads", "costItemId": "", "costAmount": 0, "rewardItemId": "", "rewardAmount": 0, "isNoAdsIap": true }
+  ]
+}

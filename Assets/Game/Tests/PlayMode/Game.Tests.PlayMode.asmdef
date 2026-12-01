@@ -1,0 +1,39 @@
+{
+  "name": "Game.Tests.PlayMode",
+  "rootNamespace": "Game.Tests.PlayMode",
+  "references": [
+    "Game.Core",
+    "Game.Gameplay",
+    "Game.Features",
+    "Game.Bootstrap",
+    "HCGF.Core",
+    "HCGF.Assets",
+    "HCGF.Config",
+    "HCGF.Save",
+    "HCGF.UI",
+    "HCGF.Platform",
+    "HCGF.Bootstrap",
+    "HCGF.Template.Economy",
+    "HCGF.Template.Monetization",
+    "HCGF.Template.LiveOps",
+    "UniTask",
+    "VContainer",
+    "R3.Unity",
+    "UnityEngine.UI",
+    "UnityEngine.TestRunner"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "nunit.framework.dll",
+    "R3.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS"
+  ],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

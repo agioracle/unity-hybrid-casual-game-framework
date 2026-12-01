@@ -17,9 +17,8 @@ Get the HCGF framework and Game Template running in **Unity 2022.3.62f3** in und
 
 ## 2. Run the Built-in Hybrid-Casual Sample (2 Minutes)
 
-1. In Unity, create a new empty scene (`File -> New Scene`).
-2. Create an empty `GameObject` named `Bootstrap` and attach the component **`HCGF.Sample.SampleLifetimeScope`** ([Assets/Sample/README.md](../Assets/Sample/README.md)).
-3. Press **Play**:
+1. Open `Assets/Game/Scenes/Boot.unity` in Unity (pre-configured with `Main Camera` + `Game.Bootstrap.GameLifetimeScope`, see [Assets/Game/README.md](../Assets/Game/README.md)).
+2. Press **Play**:
    - **Home Lobby**: View live R3 currency balances, click **CLAIM DAILY BONUS** (watch the Red-Dot clear, Toast appear, and flying coins burst to the HUD), or **UPGRADE POWER**.
    - **Gameplay**: Spend 5 Energy to enter Boss combat; tap **ATTACK** and test **UNDO MOVE** (`CommandHistory`).
    - **Result Popup**: Watch the simulated **x3 Rewarded Ad** (`ClaimAdRewardCommand`), then continue through `HybridAdsGate` back to Home.
@@ -31,7 +30,7 @@ Get the HCGF framework and Game Template running in **Unity 2022.3.62f3** in und
 
 1. Open **Window -> General -> Test Runner**.
 2. Switch to the **EditMode** tab and click **Run All**.
-3. Both test suites (`HCGF.Tests` for Tier 1 Framework and `HCGF.Template.Tests` for Tier 2 Template Kits) will execute and pass.
+3. All three EditMode test suites (`HCGF.Tests` for Tier 1 Framework, `HCGF.Template.Tests` for Tier 2 Template Kits, and `Game.Tests` for Tier 3 Game) will execute and pass.
 
 ---
 

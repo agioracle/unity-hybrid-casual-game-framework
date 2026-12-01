@@ -1,0 +1,26 @@
+{
+  "name": "Game.Gameplay",
+  "rootNamespace": "Game.Gameplay",
+  "references": [
+    "Game.Core",
+    "HCGF.Core",
+    "HCGF.Assets",
+    "HCGF.Config",
+    "HCGF.Audio",
+    "HCGF.UI",
+    "HCGF.Platform",
+    "HCGF.Template.LiveOps",
+    "UniTask",
+    "R3.Unity",
+    "UnityEngine.UI"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

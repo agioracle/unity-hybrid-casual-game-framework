@@ -1,0 +1,21 @@
+# Game（L3 具体游戏业务层）
+
+[English](README.md) | 简体中文
+
+本目录严格遵循 [HCGF 游戏项目目录结构规范](../../Docs/PROJECT_STRUCTURE.zh-CN.md)，内置一套零美术资源可运行的混合休闲起步工程，完整串联 L1 框架层（`Packages/com.hcgf.framework/`）与 L2 全部 5 个模板套件（`Assets/Template/Modules/`）。
+
+## 程序集与目录分层
+
+- **`Core/`（`Game.Core`）**：跨特性公共契约（`LevelOutcomeArgs`、`IHeroCombatStats`、`IGameFlowNavigator`）及导表生成的配置代码（`Core/Configs/Generated/`）。
+- **`Features/Gameplay/`（`Game.Gameplay`）**：核心玩法会话（`CombatSession`）、可撤销命令（`StrikeBossUndoableCommand`）、`GameplayState` 与 `GameplayHudView`/`GameplayHudPresenter`，与局外商业化 UI 物理隔离。
+- **`Features/{Home,Result,HeroUpgrade}/`（`Game.Features`）**：局外特性纵切（大厅、结算、养成）。
+- **`Bootstrap/`（`Game.Bootstrap`）**：唯一根装配入口（`GameLifetimeScope`、`GameEntry`、`GameFlowNavigator`）及零资源演示用的 `ProceduralSampleAssetService`。
+- **`Scenes/Boot.unity`**：`Build Settings` 唯一勾选的极简启动场景（仅 `Main Camera` + `GameLifetimeScope`）。
+- **`Data/`**、**`Art/`**、**`Bundles/`**：随包配置数据区、美术子资产区与 YooAsset 加载入口区。
+- **`Editor/`（`Game.Editor`）** 与 **`Tests/Editor/`（`Game.Tests`）**：项目专属编辑器工具与业务单元测试。
+
+## 快速运行
+
+1. 在 Unity `2022.3.62f3` 中打开 `Assets/Game/Scenes/Boot.unity`。
+2. 点击 **Play** 即可体验完整 `Home -> Gameplay -> Result` 混合休闲闭环（养成升级、每日签到、可撤销战斗、激励广告三倍奖励、GM 调试浮窗）。
+3. 接入 `Assets/Game/Bundles/` 下的真实 YooAsset 资源包后，删除 `Bootstrap/GameLifetimeScope.cs` 中的 `RegisterCustomAssetBackend` 覆写即可自动切换至 `YooAssetService`。

@@ -1,0 +1,50 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 855823817cc4740f09795a76010041da, type: 3}
+  m_Name: FrameworkSettings_App
+  m_EditorClassIdentifier: 
+  platform:
+    targetFrameRate: 60
+    keepScreenOnInGameplay: 1
+    interstitialCooldownSeconds: 45
+    mockAdDelaySeconds: 0.4
+    rewardedAdUnitId: 
+    interstitialAdUnitId: 
+    bannerAdUnitId: 
+    rewardedPlacements: []
+    interstitialPlacements: []
+  network:
+    baseUrl: 
+    timeoutSeconds: 10
+    maxRetries: 2
+    retryBaseDelaySeconds: 0.75
+  assets:
+    packageName: DefaultPackage
+    editorPlayMode: 0
+    appPlayMode: 1
+    webPlayMode: 3
+    hostServer: http://127.0.0.1/CDN
+    fallbackHostServer: http://127.0.0.1/CDN
+    downloadAllOnBootForApp: 1
+    bootDownloadTags: []
+    maxConcurrentDownloads: 8
+    downloadRetryCount: 3
+  ui:
+    referenceResolution: {x: 1080, y: 1920}
+    matchWidthOrHeight: 0
+    applySafeArea: 1
+  save:
+    autoSaveInterval: 10
+    enableIntegrityInRelease: 1
+    integritySalt: hcgf-change-me-per-game
+  maxStepRetries: 2
+  retryDelaySeconds: 1

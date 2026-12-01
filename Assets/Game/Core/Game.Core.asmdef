@@ -1,0 +1,17 @@
+{
+  "name": "Game.Core",
+  "rootNamespace": "Game.Core",
+  "references": [
+    "HCGF.Core",
+    "UniTask"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

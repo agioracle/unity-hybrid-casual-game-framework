@@ -1,0 +1,25 @@
+{
+  "entries": [
+    { "key": "home.stage", "value": "STAGE {0}  (Streak {1})" },
+    { "key": "home.play", "value": "PLAY LEVEL (5 Energy)" },
+    { "key": "home.upgrade", "value": "UPGRADE POWER ({0} Coins)" },
+    { "key": "home.shop", "value": "OPEN SHOP" },
+    { "key": "home.quests", "value": "CLAIM DAILY QUEST" },
+    { "key": "home.quests_done", "value": "NO READY QUESTS" },
+    { "key": "home.lang", "value": "LANG: EN" },
+    { "key": "gameplay.attack", "value": "TAP TO ATTACK!" },
+    { "key": "gameplay.undo", "value": "UNDO MOVE" },
+    { "key": "result.victory", "value": "VICTORY!" },
+    { "key": "result.defeat", "value": "TIME UP!" },
+    { "key": "shop.title", "value": "STARTER SHOP" },
+    { "key": "shop.coin_pack", "value": "200 Coins (10 Gems)" },
+    { "key": "shop.energy_refill", "value": "+15 Energy (5 Gems)" },
+    { "key": "shop.remove_ads", "value": "Remove Interstitial Ads (IAP)" },
+    { "key": "shop.owned", "value": "NO-ADS OWNED" },
+    { "key": "boss.slime", "value": "King Slime" },
+    { "key": "boss.goblin", "value": "Goblin Chief" },
+    { "key": "boss.golem", "value": "Stone Golem" },
+    { "key": "boss.drake", "value": "Cinder Drake" },
+    { "key": "boss.titan", "value": "Iron Titan" }
+  ]
+}

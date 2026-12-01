@@ -1,0 +1,30 @@
+{
+  "name": "Game.Features",
+  "rootNamespace": "Game.Features",
+  "references": [
+    "Game.Core",
+    "HCGF.Core",
+    "HCGF.Assets",
+    "HCGF.Config",
+    "HCGF.Audio",
+    "HCGF.Save",
+    "HCGF.UI",
+    "HCGF.Platform",
+    "HCGF.Template.Economy",
+    "HCGF.Template.Monetization",
+    "HCGF.Template.LiveOps",
+    "HCGF.Template.UI",
+    "UniTask",
+    "R3.Unity",
+    "UnityEngine.UI"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}
