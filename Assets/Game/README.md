@@ -6,16 +6,17 @@ This directory follows the [HCGF Project Directory Structure Specification](../.
 
 ## Assembly & Directory Layout
 
-- **`Core/` (`Game.Core`)**: Cross-feature contracts (`LevelOutcomeArgs`, `IHeroCombatStats`, `IGameFlowNavigator`) and auto-generated config schemas (`Core/Configs/Generated/`).
+- **`Core/` (`Game.Core`)**: Cross-feature contracts (`LevelOutcomeArgs`, `IHeroCombatStats`, `IHeroUpgradeService`, `IGameLiveOpsService`, `IGameFlowNavigator`) and auto-generated config schemas (`Core/Configs/Generated/`).
 - **`Features/Gameplay/` (`Game.Gameplay`)**: Core combat session (`CombatSession`), undoable commands (`StrikeBossUndoableCommand`), `GameplayState`, and `GameplayHudView`/`GameplayHudPresenter` — isolated from meta UI.
-- **`Features/{Home,Result,HeroUpgrade}/` (`Game.Features`)**: Meta-game slices (`HomeState`/`HomeView`/`HomePresenter`, `ResultState`/`ResultPopupView`/`ResultPopupPresenter`, `HeroUpgradeModel`).
+- **`Features/{Home,Result,HeroUpgrade,Progression,Shop}/` (`Game.Features`)**: Peer-decoupled meta-game slices communicating strictly via `Game.Core` contracts and `IEventBus` events.
 - **`Bootstrap/` (`Game.Bootstrap`)**: Root composition entry (`GameLifetimeScope`, `GameEntry`, `GameFlowNavigator`) plus `ProceduralSampleAssetService` fallback for zero-asset startup.
 - **`Scenes/Boot.unity`**: The **only** scene registered in Unity `Build Settings` (`Main Camera` + `GameLifetimeScope`).
-- **`Data/`**, **`Art/`**, **`Bundles/`**: In-package config data, Unity-imported sub-assets, and YooAsset Collector roots.
-- **`Editor/` (`Game.Editor`)** & **`Tests/Editor/` (`Game.Tests`)**: Project editor utilities and EditMode unit tests.
+- **`Data/`**, **`Art/`**, **`Shared/`**: In-package config data (`ConfigManifest.asset`), Unity-imported art sub-assets, and shared cross-feature entry assets (`Shared/Prefabs/` & `Shared/Scripts/`).
+- **`Features/<Name>/`**: Self-contained slices with `Scripts/` + `Prefabs/` (plus `Levels/` or `Scenes/` under `Gameplay/`).
+- **`Editor/` (`Game.Editor`)** & **`Tests/` (`Game.Tests` / `Game.Tests.PlayMode`)**: Project editor utilities (`Game -> Refresh Config Manifest`) and EditMode/PlayMode regression tests.
 
 ## Quick Run
 
 1. Open `Assets/Game/Scenes/Boot.unity` in Unity `2022.3.62f3`.
-2. Press **Play** to run the full `Home -> Gameplay -> Result` loop (with upgrade, daily check-in, undoable combat, rewarded ad x3 bonus, and GM Debug overlay).
-3. When switching to real YooAsset bundles under `Assets/Game/Bundles/`, remove the `RegisterCustomAssetBackend` override in `Bootstrap/GameLifetimeScope.cs`.
+2. Press **Play** to run the full `Home -> Shop -> Gameplay -> Result` loop (with config-driven levels, localization EN/ZH, upgrade, daily check-in, quests, pooled floating damage, undoable combat, rewarded ad x3 bonus, and GM Debug overlay).
+3. When switching to real YooAsset bundles under `Assets/Game/Shared/Prefabs/` and `Assets/Game/Features/<Name>/Prefabs/`, remove the `RegisterCustomAssetBackend` override in `Bootstrap/GameLifetimeScope.cs`.

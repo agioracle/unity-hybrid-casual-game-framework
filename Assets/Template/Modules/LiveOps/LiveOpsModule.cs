@@ -2,51 +2,203 @@ using System;
 using System.Collections.Generic;
 using HCGF.Core;
 using HCGF.Core.Events;
-using HCGF.Platform;
 using HCGF.Save;
-using HCGF.Template.Economy;
 using HCGF.UI;
 using R3;
 using UnityEngine;
 
 namespace HCGF.Template.LiveOps
 {
-    public static class LiveOpsRedDots
+    /// <summary>Timezone-aware daily boundary calculator (e.g. UTC+8 at 00:00 or 05:00 local time).</summary>
+    public static class DayKeyUtility
     {
-        public const string LobbyRoot = "Lobby";
-        public const string DailyCheckIn = "Lobby/DailyCheckIn";
-        public const string Quests = "Lobby/Quests";
-        public const string OfflineEarnings = "Lobby/OfflineEarnings";
-    }
-
-    public readonly struct LevelFinishedEvent
-    {
-        public readonly int Level;
-        public readonly bool Won;
-        public readonly long BaseRewardCoins;
-
-        public LevelFinishedEvent(int level, bool won, long baseRewardCoins)
+        public static long GetDayIndex(long utcNowSeconds, int utcOffsetHours = 0, int resetHourOfDay = 0)
         {
-            Level = level;
-            Won = won;
-            BaseRewardCoins = baseRewardCoins;
+            var shifted = utcNowSeconds + (utcOffsetHours - resetHourOfDay) * 3600L;
+            return shifted >= 0 ? shifted / 86400L : ((shifted + 1) / 86400L) - 1;
         }
     }
 
     // ============================================================================================
-    // 1. Level Progression + 7-Day Check-In + Offline Earnings Model
+    // 1. Policy-Free Daily Check-In State Machine
     // ============================================================================================
 
+    public readonly struct DailyCheckInClaimedEvent
+    {
+        /// <summary>1-based claimed day number (1..cycleDays).</summary>
+        public readonly int DayNumber;
+        public DailyCheckInClaimedEvent(int dayNumber) => DayNumber = dayNumber;
+    }
+
     [Serializable]
-    public sealed class LiveOpsSaveDto
+    public sealed class CheckInSaveDto
     {
         public int version = 1;
-        public int currentLevel = 1;
-        public int highestUnlockedLevel = 1;
-        public int winStreak;
-        public int checkInDayIndex; // 0..6
-        public long lastCheckInUtcDay;
-        public long lastOfflineCollectUtc;
+        public int dayIndex;
+        public long lastClaimDayKey = long.MinValue;
+        public bool completed;
+    }
+
+    [Serializable]
+    public sealed class CheckInSettings
+    {
+        public int cycleDays = 7;
+        public bool loopAfterComplete = true;
+        public int utcOffsetHours = 0;
+        public int resetHourOfDay = 0;
+        public string redDotPath = "Lobby/DailyCheckIn";
+    }
+
+    [UnityEngine.Scripting.Preserve]
+    public sealed class DailyCheckInModel : SaveableModel<CheckInSaveDto>, IDisposable
+    {
+        private readonly ITimeService _time;
+        private readonly IRedDotService _redDots;
+        private readonly CheckInSettings _settings;
+        private readonly IDisposable _resumeSub;
+
+        private readonly ReactiveProperty<int> _currentDayIndex = new ReactiveProperty<int>(0);
+        private readonly ReactiveProperty<bool> _isCompleted = new ReactiveProperty<bool>(false);
+        private readonly ReactiveProperty<bool> _canClaim = new ReactiveProperty<bool>(false);
+        private bool _loaded;
+
+        [UnityEngine.Scripting.Preserve]
+        public DailyCheckInModel(ITimeService time, IRedDotService redDots, CheckInSettings settings, IEventBus bus = null)
+        {
+            _time = time;
+            _redDots = redDots;
+            _settings = settings ?? new CheckInSettings();
+            if (bus != null)
+            {
+                _resumeSub = bus.Subscribe<AppPauseEvent>(e =>
+                {
+                    if (!e.IsPaused && _loaded) RefreshStatus();
+                });
+            }
+        }
+
+        public override string SaveKey => "tpl.liveops.checkin";
+
+        public int CycleDays => Mathf.Max(1, _settings.cycleDays);
+        public ReadOnlyReactiveProperty<int> CurrentDayIndex => _currentDayIndex;
+        public ReadOnlyReactiveProperty<bool> IsCompleted => _isCompleted;
+        public ReadOnlyReactiveProperty<bool> CanClaim => _canClaim;
+
+        public bool EvaluateCanClaim()
+        {
+            if (_isCompleted.CurrentValue) return false;
+            var today = DayKeyUtility.GetDayIndex(_time.UtcNowSeconds, _settings.utcOffsetHours, _settings.resetHourOfDay);
+            return Data.lastClaimDayKey < today;
+        }
+
+        public void RefreshStatus()
+        {
+            var can = EvaluateCanClaim();
+            _canClaim.Value = can;
+            if (_redDots != null && !string.IsNullOrEmpty(_settings.redDotPath))
+            {
+                _redDots.SetLeafCount(_settings.redDotPath, can ? 1 : 0);
+            }
+        }
+
+        internal bool TryClaimInternal(out int claimedDayNumber)
+        {
+            claimedDayNumber = 0;
+            if (!EvaluateCanClaim()) return false;
+
+            var cycle = CycleDays;
+            claimedDayNumber = _currentDayIndex.CurrentValue + 1;
+            var nextIndex = _currentDayIndex.CurrentValue + 1;
+            if (nextIndex >= cycle)
+            {
+                if (_settings.loopAfterComplete)
+                {
+                    _currentDayIndex.Value = 0;
+                }
+                else
+                {
+                    _currentDayIndex.Value = cycle - 1;
+                    _isCompleted.Value = true;
+                }
+            }
+            else
+            {
+                _currentDayIndex.Value = nextIndex;
+            }
+
+            Data.lastClaimDayKey = DayKeyUtility.GetDayIndex(_time.UtcNowSeconds, _settings.utcOffsetHours, _settings.resetHourOfDay);
+            MarkDirty();
+            RefreshStatus();
+            return true;
+        }
+
+        protected override void OnLoaded()
+        {
+            _loaded = true;
+            var cycle = CycleDays;
+            _currentDayIndex.Value = Mathf.Clamp(Data.dayIndex, 0, cycle - 1);
+            _isCompleted.Value = !_settings.loopAfterComplete && Data.completed;
+            RefreshStatus();
+        }
+
+        protected override void OnBeforeSave()
+        {
+            Data.dayIndex = _currentDayIndex.CurrentValue;
+            Data.completed = _isCompleted.CurrentValue;
+        }
+
+        public void Dispose()
+        {
+            _resumeSub?.Dispose();
+            _currentDayIndex.Dispose();
+            _isCompleted.Dispose();
+            _canClaim.Dispose();
+        }
+    }
+
+    public interface ICheckInService
+    {
+        bool CanClaim { get; }
+        void Refresh();
+        bool TryClaim(out int claimedDayNumber);
+    }
+
+    [UnityEngine.Scripting.Preserve]
+    public sealed class CheckInService : ICheckInService
+    {
+        private readonly DailyCheckInModel _model;
+        private readonly IEventBus _bus;
+        private readonly ISaveService _save;
+
+        [UnityEngine.Scripting.Preserve]
+        public CheckInService(DailyCheckInModel model, IEventBus bus, ISaveService save)
+        {
+            _model = model;
+            _bus = bus;
+            _save = save;
+        }
+
+        public bool CanClaim => _model.EvaluateCanClaim();
+
+        public void Refresh() => _model.RefreshStatus();
+
+        public bool TryClaim(out int claimedDayNumber)
+        {
+            if (!_model.TryClaimInternal(out claimedDayNumber)) return false;
+            _save.SaveDirty();
+            _bus.Publish(new DailyCheckInClaimedEvent(claimedDayNumber));
+            return true;
+        }
+    }
+
+    // ============================================================================================
+    // 2. Policy-Free Daily Quest Tracker Kernel
+    // ============================================================================================
+
+    public readonly struct QuestClaimedEvent
+    {
+        public readonly string QuestId;
+        public QuestClaimedEvent(string questId) => QuestId = questId;
     }
 
     [Serializable]
@@ -54,133 +206,7 @@ namespace HCGF.Template.LiveOps
     {
         public string id;
         public int target;
-        public long rewardCoins;
     }
-
-    [Serializable]
-    public sealed class LiveOpsSettings
-    {
-        public long offlineCoinsPerMinute = 5;
-        public int offlineMaxMinutes = 480; // 8 hours cap
-        public int offlineMinClaimMinutes = 5;
-
-        public QuestDefinition[] dailyQuests =
-        {
-            new QuestDefinition { id = "win_levels", target = 2, rewardCoins = 120 },
-            new QuestDefinition { id = "spend_coins", target = 40, rewardCoins = 80 },
-        };
-    }
-
-    [UnityEngine.Scripting.Preserve]
-    public sealed class ProgressionModel : SaveableModel<LiveOpsSaveDto>, IDisposable
-    {
-        private readonly ITimeService _time;
-        private readonly IRedDotService _redDots;
-        private readonly LiveOpsSettings _settings;
-
-        private readonly ReactiveProperty<int> _currentLevel = new ReactiveProperty<int>(1);
-        private readonly ReactiveProperty<int> _winStreak = new ReactiveProperty<int>(0);
-        private readonly ReactiveProperty<int> _checkInDay = new ReactiveProperty<int>(0);
-
-        [UnityEngine.Scripting.Preserve]
-        public ProgressionModel(ITimeService time, IRedDotService redDots, LiveOpsSettings settings)
-        {
-            _time = time;
-            _redDots = redDots;
-            _settings = settings;
-        }
-
-        public override string SaveKey => "tpl.liveops.progression";
-
-        public ReadOnlyReactiveProperty<int> CurrentLevel => _currentLevel;
-        public ReadOnlyReactiveProperty<int> WinStreak => _winStreak;
-        public ReadOnlyReactiveProperty<int> CheckInDay => _checkInDay;
-        public int HighestUnlockedLevel => Data.highestUnlockedLevel;
-
-        public bool CanClaimDailyCheckIn => Data.lastCheckInUtcDay < _time.UtcDayIndex;
-
-        public long GetPendingOfflineCoins()
-        {
-            if (Data.lastOfflineCollectUtc <= 0 || _time.UtcNowSeconds <= Data.lastOfflineCollectUtc) return 0;
-            var elapsedMinutes = Math.Min(_settings.offlineMaxMinutes, (int)((_time.UtcNowSeconds - Data.lastOfflineCollectUtc) / 60));
-            return elapsedMinutes >= _settings.offlineMinClaimMinutes ? elapsedMinutes * _settings.offlineCoinsPerMinute : 0;
-        }
-
-        public void RefreshRedDots()
-        {
-            _redDots.SetLeafCount(LiveOpsRedDots.DailyCheckIn, CanClaimDailyCheckIn ? 1 : 0);
-            _redDots.SetLeafCount(LiveOpsRedDots.OfflineEarnings, GetPendingOfflineCoins() > 0 ? 1 : 0);
-        }
-
-        internal void RecordLevelResult(bool won)
-        {
-            if (won)
-            {
-                _currentLevel.Value++;
-                if (_currentLevel.Value > Data.highestUnlockedLevel) Data.highestUnlockedLevel = _currentLevel.Value;
-                _winStreak.Value++;
-            }
-            else
-            {
-                _winStreak.Value = 0;
-            }
-            MarkDirty();
-        }
-
-        internal bool TryClaimDailyCheckIn(out int claimedDayNumber)
-        {
-            claimedDayNumber = 0;
-            if (!CanClaimDailyCheckIn) return false;
-            claimedDayNumber = _checkInDay.CurrentValue + 1;
-            _checkInDay.Value = (_checkInDay.CurrentValue + 1) % 7;
-            Data.lastCheckInUtcDay = _time.UtcDayIndex;
-            MarkDirty();
-            RefreshRedDots();
-            return true;
-        }
-
-        internal long ConsumeOfflineCoins()
-        {
-            var coins = GetPendingOfflineCoins();
-            if (coins <= 0) return 0;
-            Data.lastOfflineCollectUtc = _time.UtcNowSeconds;
-            MarkDirty();
-            RefreshRedDots();
-            return coins;
-        }
-
-        protected override void OnLoaded()
-        {
-            _currentLevel.Value = Mathf.Max(1, Data.currentLevel);
-            Data.highestUnlockedLevel = Mathf.Max(_currentLevel.Value, Data.highestUnlockedLevel);
-            _winStreak.Value = Mathf.Max(0, Data.winStreak);
-            _checkInDay.Value = Mathf.Clamp(Data.checkInDayIndex, 0, 6);
-            if (Data.lastOfflineCollectUtc <= 0)
-            {
-                Data.lastOfflineCollectUtc = _time.UtcNowSeconds;
-                MarkDirty();
-            }
-            RefreshRedDots();
-        }
-
-        protected override void OnBeforeSave()
-        {
-            Data.currentLevel = _currentLevel.CurrentValue;
-            Data.winStreak = _winStreak.CurrentValue;
-            Data.checkInDayIndex = _checkInDay.CurrentValue;
-        }
-
-        public void Dispose()
-        {
-            _currentLevel.Dispose();
-            _winStreak.Dispose();
-            _checkInDay.Dispose();
-        }
-    }
-
-    // ============================================================================================
-    // 2. Event-Driven Daily Quest Model
-    // ============================================================================================
 
     [Serializable]
     public sealed class QuestProgressDto
@@ -188,47 +214,88 @@ namespace HCGF.Template.LiveOps
         public string id;
         public int progress;
         public int target;
-        public long rewardCoins;
         public bool claimed;
     }
 
     [Serializable]
     public sealed class QuestSaveDto
     {
-        public int version = 1;
-        public long utcDayIndex;
+        public int version = 2;
+        public long dayKey = long.MinValue;
         public List<QuestProgressDto> quests = new List<QuestProgressDto>();
     }
 
+    [Serializable]
+    public sealed class QuestSettings
+    {
+        public int utcOffsetHours = 0;
+        public int resetHourOfDay = 0;
+        public string redDotPath = "Lobby/Quests";
+        public QuestDefinition[] dailyQuests = Array.Empty<QuestDefinition>();
+    }
+
+    /// <summary>
+    /// Policy-free daily quest tracker.
+    /// Games bridge domain events via <see cref="IQuestService.Advance"/> and grant concrete rewards after <see cref="IQuestService.TryClaim"/>.
+    /// </summary>
     [UnityEngine.Scripting.Preserve]
-    public sealed class QuestModel : SaveableModel<QuestSaveDto>, IDisposable
+    public sealed class QuestTrackerModel : SaveableModel<QuestSaveDto>, IDisposable
     {
         private readonly ITimeService _time;
         private readonly IRedDotService _redDots;
-        private readonly LiveOpsSettings _settings;
-        private readonly List<IDisposable> _subs = new List<IDisposable>(2);
+        private readonly QuestSettings _settings;
+        private readonly IDisposable _resumeSub;
         private readonly ReactiveProperty<int> _claimableCount = new ReactiveProperty<int>(0);
+        private bool _loaded;
 
         [UnityEngine.Scripting.Preserve]
-        public QuestModel(ITimeService time, IEventBus bus, IRedDotService redDots, LiveOpsSettings settings)
+        public QuestTrackerModel(ITimeService time, IRedDotService redDots, QuestSettings settings, IEventBus bus = null)
         {
             _time = time;
             _redDots = redDots;
-            _settings = settings;
-            _subs.Add(bus.Subscribe<LevelFinishedEvent>(e => { if (e.Won) AdvanceQuest("win_levels", 1); }));
-            _subs.Add(bus.Subscribe<ItemChangedEvent>(e =>
+            _settings = settings ?? new QuestSettings();
+            if (bus != null)
             {
-                if (e.ItemId == ItemIds.Coin && e.Delta < 0) AdvanceQuest("spend_coins", (int)Math.Min(int.MaxValue, -e.Delta));
-            }));
+                _resumeSub = bus.Subscribe<AppPauseEvent>(e =>
+                {
+                    if (!e.IsPaused && _loaded) EnsureDailyReset();
+                });
+            }
         }
 
         public override string SaveKey => "tpl.liveops.quests";
         public IReadOnlyList<QuestProgressDto> Quests => Data.quests;
         public ReadOnlyReactiveProperty<int> ClaimableCount => _claimableCount;
 
-        public void AdvanceQuest(string questId, int delta)
+        public void EnsureDailyReset()
         {
-            if (delta <= 0) return;
+            var today = DayKeyUtility.GetDayIndex(_time.UtcNowSeconds, _settings.utcOffsetHours, _settings.resetHourOfDay);
+            var defs = _settings.dailyQuests;
+            var hasConfiguredQuests = defs != null && defs.Length > 0;
+            if (Data.dayKey == today && (!hasConfiguredQuests || Data.quests.Count > 0)) return;
+
+            Data.dayKey = today;
+            Data.quests.Clear();
+            if (hasConfiguredQuests)
+            {
+                for (var i = 0; i < defs.Length; i++)
+                {
+                    var def = defs[i];
+                    if (string.IsNullOrEmpty(def.id) || def.target <= 0) continue;
+                    Data.quests.Add(new QuestProgressDto
+                    {
+                        id = def.id,
+                        target = def.target,
+                    });
+                }
+            }
+            MarkDirty();
+            RefreshClaimable();
+        }
+
+        internal void AdvanceInternal(string questId, int delta)
+        {
+            if (string.IsNullOrEmpty(questId) || delta <= 0) return;
             EnsureDailyReset();
             for (var i = 0; i < Data.quests.Count; i++)
             {
@@ -241,16 +308,15 @@ namespace HCGF.Template.LiveOps
             }
         }
 
-        internal bool TryClaim(string questId, out long rewardCoins)
+        internal bool TryClaimInternal(string questId)
         {
-            rewardCoins = 0;
+            if (string.IsNullOrEmpty(questId)) return false;
             EnsureDailyReset();
             for (var i = 0; i < Data.quests.Count; i++)
             {
                 var q = Data.quests[i];
                 if (q.id != questId || q.claimed || q.progress < q.target) continue;
                 q.claimed = true;
-                rewardCoins = q.rewardCoins;
                 MarkDirty();
                 RefreshClaimable();
                 return true;
@@ -260,33 +326,9 @@ namespace HCGF.Template.LiveOps
 
         protected override void OnLoaded()
         {
+            _loaded = true;
             EnsureDailyReset();
             RefreshClaimable();
-        }
-
-        private void EnsureDailyReset()
-        {
-            var today = _time.UtcDayIndex;
-            if (Data.utcDayIndex == today && Data.quests.Count > 0) return;
-
-            Data.utcDayIndex = today;
-            Data.quests.Clear();
-            var defs = _settings?.dailyQuests;
-            if (defs != null)
-            {
-                for (var i = 0; i < defs.Length; i++)
-                {
-                    var def = defs[i];
-                    if (string.IsNullOrEmpty(def.id) || def.target <= 0) continue;
-                    Data.quests.Add(new QuestProgressDto
-                    {
-                        id = def.id,
-                        target = def.target,
-                        rewardCoins = def.rewardCoins,
-                    });
-                }
-            }
-            MarkDirty();
         }
 
         private void RefreshClaimable()
@@ -298,102 +340,48 @@ namespace HCGF.Template.LiveOps
                 if (!q.claimed && q.progress >= q.target) count++;
             }
             _claimableCount.Value = count;
-            _redDots.SetLeafCount(LiveOpsRedDots.Quests, count);
+            if (_redDots != null && !string.IsNullOrEmpty(_settings.redDotPath))
+            {
+                _redDots.SetLeafCount(_settings.redDotPath, count);
+            }
         }
 
         public void Dispose()
         {
-            foreach (var sub in _subs) sub.Dispose();
-            _subs.Clear();
+            _resumeSub?.Dispose();
             _claimableCount.Dispose();
         }
     }
 
-    // ============================================================================================
-    // 3. Direct LiveOps Domain Service & Installer (No CommandBus Boilerplate)
-    // ============================================================================================
-
-    public interface ILiveOpsService
+    public interface IQuestService
     {
-        void CompleteLevel(bool won, long rewardCoins);
-        bool TryClaimDailyCheckIn();
-        bool TryClaimQuest(string questId);
-        long ClaimOfflineEarnings(int multiplier = 1);
+        void Advance(string questId, int delta = 1);
+        bool TryClaim(string questId);
     }
 
     [UnityEngine.Scripting.Preserve]
-    public sealed class LiveOpsService : ILiveOpsService
+    public sealed class QuestService : IQuestService
     {
-        private readonly ProgressionModel _progression;
-        private readonly QuestModel _quests;
-        private readonly IEconomyService _economy;
+        private readonly QuestTrackerModel _model;
         private readonly IEventBus _bus;
-        private readonly IAnalyticsService _analytics;
         private readonly ISaveService _save;
 
         [UnityEngine.Scripting.Preserve]
-        public LiveOpsService(
-            ProgressionModel progression,
-            QuestModel quests,
-            IEconomyService economy,
-            IEventBus bus,
-            IAnalyticsService analytics,
-            ISaveService save)
+        public QuestService(QuestTrackerModel model, IEventBus bus, ISaveService save)
         {
-            _progression = progression;
-            _quests = quests;
-            _economy = economy;
+            _model = model;
             _bus = bus;
-            _analytics = analytics;
             _save = save;
         }
 
-        public void CompleteLevel(bool won, long rewardCoins)
+        public void Advance(string questId, int delta = 1) => _model.AdvanceInternal(questId, delta);
+
+        public bool TryClaim(string questId)
         {
-            var finishedLevel = _progression.CurrentLevel.CurrentValue;
-            _progression.RecordLevelResult(won);
-            if (won && rewardCoins > 0)
-            {
-                _economy.Grant(ItemIds.Coin, rewardCoins, $"level_{finishedLevel}");
-            }
+            if (!_model.TryClaimInternal(questId)) return false;
             _save.SaveDirty();
-            _bus.Publish(new LevelFinishedEvent(finishedLevel, won, rewardCoins));
-            _analytics.Track("level_complete", new Dictionary<string, object>
-            {
-                ["level"] = finishedLevel,
-                ["won"] = won,
-                ["streak"] = _progression.WinStreak.CurrentValue,
-            });
-        }
-
-        public bool TryClaimDailyCheckIn()
-        {
-            if (!_progression.TryClaimDailyCheckIn(out var dayNumber)) return false;
-
-            var coins = 80L + dayNumber * 20L;
-            var gems = dayNumber == 7 ? 25L : 5L;
-            _economy.GrantBundle(
-                new[] { new ItemStack(ItemIds.Coin, coins), new ItemStack(ItemIds.Gem, gems) },
-                $"daily_day_{dayNumber}");
+            _bus.Publish(new QuestClaimedEvent(questId));
             return true;
-        }
-
-        public bool TryClaimQuest(string questId)
-        {
-            if (!_quests.TryClaim(questId, out var rewardCoins)) return false;
-            _economy.Grant(ItemIds.Coin, rewardCoins, $"quest_{questId}");
-            _save.SaveDirty();
-            return true;
-        }
-
-        public long ClaimOfflineEarnings(int multiplier = 1)
-        {
-            var baseCoins = _progression.ConsumeOfflineCoins();
-            if (baseCoins <= 0) return 0;
-            var total = baseCoins * Math.Max(1, multiplier);
-            _economy.Grant(ItemIds.Coin, total, "offline_earnings");
-            _save.SaveDirty();
-            return total;
         }
     }
 }

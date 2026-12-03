@@ -2,6 +2,7 @@ using Game.Core;
 using Game.Core.Configs;
 using Game.Features.HeroUpgrade;
 using Game.Features.Home;
+using Game.Features.Progression;
 using Game.Features.Result;
 using Game.Features.Shop;
 using Game.Gameplay;
@@ -18,12 +19,13 @@ using HCGF.Template.UI;
 using HCGF.UI;
 using UnityEngine;
 using VContainer;
+using VContainer.Unity;
 
 namespace Game.Bootstrap
 {
     /// <summary>
     /// Root VContainer composition root for the concrete game, attached to the single <c>Boot.unity</c> scene.
-    /// Demonstrates wiring Tier 1 Framework, all 5 Tier 2 Template Feature Kits, and Tier 3 vertical feature slices.
+    /// Demonstrates wiring Tier 1 Framework, decoupled Tier 2 Template Feature Kits, and Tier 3 vertical feature slices.
     /// </summary>
     public sealed class GameLifetimeScope : FrameworkLifetimeScope
     {
@@ -39,17 +41,31 @@ namespace Game.Bootstrap
             builder.RegisterInstance(Manifest);
 
             // Starter fallback so Boot.unity runs out-of-the-box without pre-authored binary prefabs or audio files.
-            // Remove this override once real prefabs/audio under Assets/Game/Bundles/ are built with YooAsset.
+            // Remove this override once real prefabs/audio under Assets/Game/Shared/Prefabs/ and Assets/Game/Features/<Name>/Prefabs/ are built with YooAsset.
             builder.Register<ProceduralSampleAssetService>(Lifetime.Singleton).As<IAssetService>();
             return true;
         }
 
         protected override void ConfigureGame(IContainerBuilder builder)
         {
-            // 1. Modular Template Feature Kits
+            // 1. Modular, Policy-Free Template Feature Kits (each independently installable)
             new EconomyInstaller().Install(builder);
             new MonetizationInstaller().Install(builder);
-            new LiveOpsInstaller().Install(builder);
+            new CheckInInstaller(new CheckInSettings
+            {
+                cycleDays = 7,
+                loopAfterComplete = true,
+                redDotPath = GameRedDots.DailyCheckIn,
+            }).Install(builder);
+            new QuestInstaller(new QuestSettings
+            {
+                redDotPath = GameRedDots.Quests,
+                dailyQuests = new[]
+                {
+                    new QuestDefinition { id = "win_levels", target = 2 },
+                    new QuestDefinition { id = "spend_coins", target = 40 },
+                },
+            }).Install(builder);
             new TemplateUIInstaller().Install(builder);
             new DebugToolsInstaller().Install(builder);
 
@@ -57,8 +73,14 @@ namespace Game.Bootstrap
             builder.Register<GameConfigBootStep>(Lifetime.Singleton).As<IBootStep>();
 
             // 3. Concrete Game Models & Feature Services
+            builder.RegisterSaveable<ProgressionModel>();
+            builder.Register<IPlayerProgression>(r => r.Resolve<ProgressionModel>(), Lifetime.Singleton);
+            builder.Register<ProgressionService>(Lifetime.Singleton).As<IProgressionService>();
+            builder.Register<GameLiveOpsCoordinator>(Lifetime.Singleton).AsSelf().As<IGameLiveOpsService>();
+
             builder.RegisterSaveable<HeroUpgradeModel>();
             builder.Register<IHeroCombatStats>(r => r.Resolve<HeroUpgradeModel>(), Lifetime.Singleton);
+            builder.Register<HeroUpgradeService>(Lifetime.Singleton).As<IHeroUpgradeService>();
             builder.Register<CombatSession>(Lifetime.Singleton);
             builder.Register<ShopService>(Lifetime.Singleton).As<IShopService>();
             builder.Register<GameFlowNavigator>(Lifetime.Singleton).As<IGameFlowNavigator>();

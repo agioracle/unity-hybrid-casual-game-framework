@@ -5,8 +5,6 @@
     "HCGF.Core",
     "HCGF.Assets",
     "HCGF.Save",
-    "HCGF.Template.Economy",
-    "HCGF.Template.LiveOps",
     "UniTask",
     "VContainer"
   ],

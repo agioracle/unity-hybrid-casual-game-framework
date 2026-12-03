@@ -24,22 +24,22 @@ HCGF enforces a strict two-tier separation:
 flowchart TD
     Game["Concrete Game (Assets/Game/)"] --> T_Econ["Template.Economy"]
     Game --> T_Mon["Template.Monetization"]
-    Game --> T_Live["Template.LiveOps"]
-    Game --> T_UI["Template.UI (Toast, FlyingReward, Badges)"]
-    Game --> T_Dbg["Template.Debug (Dev Only)"]
+    Game --> T_Live["Template.LiveOps (CheckIn / Quest)"]
+    Game --> T_UI["Template.UI (Toast, FlyingReward)"]
+    Game --> T_Dbg["Template.Debug (Command Registry)"]
     Game --> Bootstrap["HCGF.Bootstrap"]
 
-    T_Mon --> T_Econ
-    T_Live --> T_Econ
+    T_Econ --> Save["HCGF.Save (+HMAC Integrity)"]
     T_Mon --> Platform["HCGF.Platform"]
-    T_Live --> UI["HCGF.UI (MVP, RedDot, PopupQueue)"]
+    T_Live --> UI["HCGF.UI (MVP, RedDot, Widgets, PopupQueue)"]
     T_UI --> UI
+    T_Dbg --> Save
 
     Bootstrap --> UI
     Bootstrap --> Network["HCGF.Network (WebGL HTTP)"]
     Bootstrap --> Audio["HCGF.Audio"]
     Bootstrap --> Config["HCGF.Config (+RemoteConfig, Loc)"]
-    Bootstrap --> Save["HCGF.Save (+HMAC Integrity)"]
+    Bootstrap --> Save
     Bootstrap --> Assets["HCGF.Assets (+MemoryPressure, Preload)"]
     Bootstrap --> PlatformWX["HCGF.Platform.WeChat"]
     Bootstrap --> PlatformDY["HCGF.Platform.Douyin"]
@@ -48,6 +48,7 @@ flowchart TD
     PlatformDY --> Platform
 
     UI --> Assets
+    UI --> Config
     Audio --> Assets
     Config --> Assets
 

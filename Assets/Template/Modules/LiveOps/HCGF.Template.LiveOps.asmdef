@@ -5,8 +5,6 @@
     "HCGF.Core",
     "HCGF.Save",
     "HCGF.UI",
-    "HCGF.Platform",
-    "HCGF.Template.Economy",
     "UniTask",
     "VContainer",
     "R3.Unity"

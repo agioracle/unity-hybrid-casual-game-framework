@@ -52,6 +52,7 @@ namespace HCGF.Bootstrap
         public async UniTask StartAsync(CancellationToken cancellation)
         {
             SafeAreaFitter.SafeAreaProvider = _platform.GetSafeArea;
+            SafeAreaFitter.InvalidateAll();
 
             var totalWeight = 0f;
             for (var i = 0; i < _steps.Count; i++) totalWeight += Math.Max(0.01f, _steps[i].Weight);
@@ -77,9 +78,11 @@ namespace HCGF.Bootstrap
                 });
 
                 await ExecuteWithRetryAsync(step, progress, cancellation);
+                if (step.Order == BootOrder.Platform) SafeAreaFitter.InvalidateAll();
                 completedWeight += stepWeight;
             }
 
+            SafeAreaFitter.InvalidateAll();
             _bus.Publish(new BootProgressEvent(1f, "Ready"));
             Log.Info("Boot", "All boot steps succeeded -> starting IGameEntry");
             await _gameEntry.OnBootCompletedAsync(cancellation);

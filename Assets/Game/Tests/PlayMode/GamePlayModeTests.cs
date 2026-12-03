@@ -5,6 +5,7 @@ using Game.Core;
 using Game.Core.Configs;
 using Game.Features.HeroUpgrade;
 using Game.Features.Home;
+using Game.Features.Progression;
 using Game.Features.Result;
 using Game.Features.Shop;
 using Game.Gameplay;
@@ -103,10 +104,10 @@ namespace Game.Tests.PlayMode
             Assert.IsFalse(questBadge.activeSelf, "QuestRedDot should be hidden when no quests are claimable.");
 
             Assert.IsTrue(hero.TryUpgrade(economy));
-            Assert.AreEqual(1, redDots.GetCount(LiveOpsRedDots.Quests));
+            Assert.AreEqual(1, redDots.GetCount(GameRedDots.Quests));
             Assert.IsTrue(questBadge.activeSelf, "QuestRedDot should show when a quest becomes claimable.");
-            Assert.IsTrue(resolver.Resolve<ILiveOpsService>().TryClaimQuest("spend_coins"));
-            Assert.AreEqual(0, redDots.GetCount(LiveOpsRedDots.Quests));
+            Assert.IsTrue(resolver.Resolve<GameLiveOpsCoordinator>().TryClaimQuest("spend_coins"));
+            Assert.AreEqual(0, redDots.GetCount(GameRedDots.Quests));
             Assert.IsFalse(questBadge.activeSelf, "QuestRedDot should hide after claiming all quests.");
 
             // 4. Enter GameplayState -> verify config-driven level + pooled floating damage + undo + victory

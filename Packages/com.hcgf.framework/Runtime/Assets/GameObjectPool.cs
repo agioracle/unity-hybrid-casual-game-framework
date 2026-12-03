@@ -104,7 +104,7 @@ namespace HCGF.Assets
             var pooled = instance.GetComponent<PooledObject>();
             if (pooled == null || !_pools.TryGetValue(pooled.Location, out var pool))
             {
-                Object.Destroy(instance);
+                DestroyObject(instance);
                 return;
             }
 
@@ -129,7 +129,7 @@ namespace HCGF.Assets
             while (pool.Inactive.Count > 0)
             {
                 var item = pool.Inactive.Pop();
-                if (item != null) Object.Destroy(item.gameObject);
+                if (item != null) DestroyObject(item.gameObject);
             }
             pool.Lease.Dispose();
             _pools.Remove(location);
@@ -152,7 +152,7 @@ namespace HCGF.Assets
                 while (pool.Inactive.Count > 0)
                 {
                     var item = pool.Inactive.Pop();
-                    if (item != null) Object.Destroy(item.gameObject);
+                    if (item != null) DestroyObject(item.gameObject);
                 }
                 if (pool.Active <= 0) idleLocations.Add(kv.Key);
             }
@@ -168,7 +168,7 @@ namespace HCGF.Assets
         public void Dispose()
         {
             ClearAll();
-            if (_root != null) Object.Destroy(_root.gameObject);
+            if (_root != null) DestroyObject(_root.gameObject);
         }
 
         private Transform Root
@@ -216,32 +216,45 @@ namespace HCGF.Assets
             return pooled;
         }
 
-        private async UniTask<PrefabPool> GetPoolAsync(string location, CancellationToken ct)
+        private UniTask<PrefabPool> GetPoolAsync(string location, CancellationToken ct)
         {
-            if (_pools.TryGetValue(location, out var pool)) return pool;
+            if (_pools.TryGetValue(location, out var pool)) return UniTask.FromResult(pool);
 
-            // De-duplicate concurrent loads of the same prefab.
-            if (_loading.TryGetValue(location, out var pending)) return await pending.Task;
+            if (!_loading.TryGetValue(location, out var pending))
+            {
+                // Run underlying asset load uncanceled via UniTaskCompletionSource (supports multiple concurrent waiters)
+                // so canceling one caller never aborts concurrent callers.
+                pending = new UniTaskCompletionSource<PrefabPool>();
+                _loading.Add(location, pending);
+                LoadPoolCoreAsync(location, pending).Forget();
+            }
+            return pending.Task.AttachExternalCancellation(ct);
+        }
 
-            var tcs = new UniTaskCompletionSource<PrefabPool>();
-            _loading.Add(location, tcs);
+        private async UniTaskVoid LoadPoolCoreAsync(string location, UniTaskCompletionSource<PrefabPool> tcs)
+        {
             try
             {
-                var lease = await _assets.LoadAsync<GameObject>(location, ct);
-                pool = new PrefabPool(location, lease);
+                var lease = await _assets.LoadAsync<GameObject>(location, CancellationToken.None);
+                var pool = new PrefabPool(location, lease);
                 _pools.Add(location, pool);
                 tcs.TrySetResult(pool);
-                return pool;
             }
             catch (Exception e)
             {
                 tcs.TrySetException(e);
-                throw;
             }
             finally
             {
                 _loading.Remove(location);
             }
+        }
+
+        private static void DestroyObject(Object obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) Object.Destroy(obj);
+            else Object.DestroyImmediate(obj);
         }
 
         private sealed class PrefabPool

@@ -47,7 +47,7 @@ namespace HCGF.UI
         private readonly UIRoot _root;
 
         private readonly Dictionary<Type, Window> _windows = new Dictionary<Type, Window>();
-        private readonly Dictionary<Type, UniTask<Window>> _creating = new Dictionary<Type, UniTask<Window>>();
+        private readonly Dictionary<Type, UniTaskCompletionSource<Window>> _creating = new Dictionary<Type, UniTaskCompletionSource<Window>>();
         private readonly List<Window> _open = new List<Window>(8); // in open order
         private bool _disposed;
 
@@ -223,17 +223,18 @@ namespace HCGF.UI
         private UniTask<Window> GetOrCreateAsync(Type type, CancellationToken ct)
         {
             if (_windows.TryGetValue(type, out var existing)) return UniTask.FromResult(existing);
-            if (!_creating.TryGetValue(type, out var sharedTask))
+            if (!_creating.TryGetValue(type, out var pending))
             {
-                // Shared creation runs uncanceled so canceling a PreloadAsync never aborts a concurrent OpenAsync;
-                // each caller attaches its own CancellationToken independently.
-                sharedTask = CreateWindowCoreAsync(type).Preserve();
-                _creating.Add(type, sharedTask);
+                // Shared creation runs uncanceled via UniTaskCompletionSource (supports multiple concurrent waiters)
+                // so canceling a PreloadAsync never aborts a concurrent OpenAsync.
+                pending = new UniTaskCompletionSource<Window>();
+                _creating.Add(type, pending);
+                CreateWindowCoreAsync(type, pending).Forget();
             }
-            return sharedTask.AttachExternalCancellation(ct);
+            return pending.Task.AttachExternalCancellation(ct);
         }
 
-        private async UniTask<Window> CreateWindowCoreAsync(Type type)
+        private async UniTaskVoid CreateWindowCoreAsync(Type type, UniTaskCompletionSource<Window> tcs)
         {
             try
             {
@@ -244,7 +245,8 @@ namespace HCGF.UI
                 if (_disposed)
                 {
                     Object.Destroy(go);
-                    throw new OperationCanceledException("UIService was disposed during window creation.");
+                    tcs.TrySetCanceled();
+                    return;
                 }
 
                 if (!go.TryGetComponent(out IView view))
@@ -258,7 +260,15 @@ namespace HCGF.UI
 
                 var window = new Window(type, config, presenter, view);
                 _windows.Add(type, window);
-                return window;
+                tcs.TrySetResult(window);
+            }
+            catch (OperationCanceledException)
+            {
+                tcs.TrySetCanceled();
+            }
+            catch (Exception e)
+            {
+                tcs.TrySetException(e);
             }
             finally
             {

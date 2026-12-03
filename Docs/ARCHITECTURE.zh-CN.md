@@ -23,22 +23,22 @@
 flowchart TD
     Game["具体游戏工程 (Assets/Game/)"] --> T_Econ["Template.Economy"]
     Game --> T_Mon["Template.Monetization"]
-    Game --> T_Live["Template.LiveOps"]
-    Game --> T_UI["Template.UI (Toast/飞金币/红点组件)"]
-    Game --> T_Dbg["Template.Debug (仅开发期)"]
+    Game --> T_Live["Template.LiveOps (CheckIn / Quest)"]
+    Game --> T_UI["Template.UI (Toast/飞金币)"]
+    Game --> T_Dbg["Template.Debug (命令注册制)"]
     Game --> Bootstrap["HCGF.Bootstrap"]
 
-    T_Mon --> T_Econ
-    T_Live --> T_Econ
+    T_Econ --> Save["HCGF.Save (+HMAC 校验)"]
     T_Mon --> Platform["HCGF.Platform"]
-    T_Live --> UI["HCGF.UI (MVP/红点树/弹窗队列)"]
+    T_Live --> UI["HCGF.UI (MVP/红点树/基础组件/弹窗队列)"]
     T_UI --> UI
+    T_Dbg --> Save
 
     Bootstrap --> UI
     Bootstrap --> Network["HCGF.Network (WebGL HTTP)"]
     Bootstrap --> Audio["HCGF.Audio"]
     Bootstrap --> Config["HCGF.Config (+云控/多语言)"]
-    Bootstrap --> Save["HCGF.Save (+HMAC 校验)"]
+    Bootstrap --> Save
     Bootstrap --> Assets["HCGF.Assets (+低内存治理/预下载)"]
     Bootstrap --> PlatformWX["HCGF.Platform.WeChat"]
     Bootstrap --> PlatformDY["HCGF.Platform.Douyin"]
@@ -47,6 +47,7 @@ flowchart TD
     PlatformDY --> Platform
 
     UI --> Assets
+    UI --> Config
     Audio --> Assets
     Config --> Assets
 

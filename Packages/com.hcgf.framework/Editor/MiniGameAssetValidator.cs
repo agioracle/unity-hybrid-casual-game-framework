@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Text;
 using HCGF.Bootstrap;
@@ -73,21 +74,19 @@ namespace HCGF.Editor
                     warnings.Add($"[Audio PCM] {path} ({clip.length:0.1}s) — switch to ADPCM (SFX) or Vorbis (BGM) for WebGL.");
             }
 
-            // 3. Resources/ directory check (cannot be split into remote YooAsset bundles!)
-            foreach (var guid in AssetDatabase.FindAssets("", new[] { "Assets" }))
-            {
-                var path = AssetDatabase.GUIDToAssetPath(guid);
-                if (path.Contains("/Resources/") && !AssetDatabase.IsValidFolder(path))
-                    warnings.Add($"[Resources/ Asset] {path} — move to YooAsset collector so it does not bloat the <4MB first package.");
-            }
+            // 3. Resources/ directory check (project Resources/ is strictly forbidden; third-party SDK Resources/ warns)
+            AuditProjectResourcesAssets(errors, warnings);
 
-            // 4. FrameworkSettings Release Save Integrity Salt check
+            // 4. Build Settings scene check (only Boot.unity should be enabled; gameplay scenes must use ISceneService)
+            AuditBuildSettingsScenes(errors);
+
+            // 5. FrameworkSettings Release Save Integrity Salt check
             AuditAllProjectFrameworkSettings(isReleaseBuild: true, warnings);
 
-            // 5. IL2CPP High-stripping DI constructor check across runtime assemblies
+            // 6. IL2CPP High-stripping DI constructor check across runtime assemblies + installer registrations
             ScanRuntimeAssembliesForIl2CppDi(errors);
 
-            // 6. DI composition-root boundary check (no IObjectResolver / IContainerBuilder leakage outside Installers/LifetimeScopes)
+            // 7. DI composition-root boundary check (no IObjectResolver / IContainerBuilder leakage outside Installers/LifetimeScopes)
             ScanRuntimeAssembliesForDiBoundary(errors);
 
             if (errors.Count == 0 && warnings.Count == 0)
@@ -109,7 +108,7 @@ namespace HCGF.Editor
         /// Checks whether <paramref name="type"/> is a DI-managed class whose parameterized constructor would be stripped
         /// under IL2CPP <see cref="ManagedStrippingLevel.High"/> unless annotated with <c>[Inject]</c> or <c>[Preserve]</c>.
         /// </summary>
-        public static bool AuditTypeForIl2CppDi(Type type, out string reason)
+        public static bool AuditTypeForIl2CppDi(Type type, out string reason, bool forceDiCandidate = false)
         {
             reason = null;
             if (type == null || !type.IsClass || type.IsAbstract || type.ContainsGenericParameters)
@@ -117,7 +116,7 @@ namespace HCGF.Editor
             if (typeof(UnityEngine.Object).IsAssignableFrom(type) || typeof(Attribute).IsAssignableFrom(type) || typeof(Exception).IsAssignableFrom(type))
                 return true;
 
-            if (!IsDiCandidateType(type))
+            if (!forceDiCandidate && !IsDiCandidateType(type))
                 return true;
 
             var ctors = type.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
@@ -243,12 +242,219 @@ namespace HCGF.Editor
             }
         }
 
+        public static void AuditProjectResourcesAssets(List<string> errors, List<string> warnings)
+        {
+            foreach (var guid in AssetDatabase.FindAssets("", new[] { "Assets" }))
+            {
+                var path = AssetDatabase.GUIDToAssetPath(guid);
+                if (string.IsNullOrEmpty(path) || !path.Contains("/Resources/") || AssetDatabase.IsValidFolder(path))
+                    continue;
+
+                if (IsThirdPartyAssetPath(path))
+                {
+                    warnings?.Add($"[ThirdParty Resources/] {path} — keep third-party Resources minimal so it does not bloat the <4MB first package.");
+                }
+                else
+                {
+                    errors?.Add($"[Forbidden Resources/ Asset] {path} — Assets/Resources/ is strictly forbidden; move to Assets/Game/Data/ or a YooAsset collector.");
+                }
+            }
+        }
+
+        public static bool AuditScenePaths(IReadOnlyList<(string path, bool enabled)> scenes, out string error)
+        {
+            error = null;
+            if (scenes == null) return true;
+
+            var enabledBootCount = 0;
+            for (var i = 0; i < scenes.Count; i++)
+            {
+                var (path, enabled) = scenes[i];
+                if (!enabled || string.IsNullOrEmpty(path)) continue;
+                // Ignore ephemeral scene injected by Unity PlayMode TestRunner
+                if (path.IndexOf("InitTestScene", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+
+                if (path.IndexOf("/Features/", StringComparison.Ordinal) >= 0)
+                {
+                    error = $"[Build Settings Scene] '{path}' is enabled in Build Settings. Gameplay/feature scenes must NEVER be added to Build Settings; load them via ISceneService so they stay out of the <4MB first package.";
+                    return false;
+                }
+
+                enabledBootCount++;
+                if (enabledBootCount > 1)
+                {
+                    error = $"[Build Settings Scene] Multiple scenes are enabled in Build Settings (found '{path}'). Only Assets/Game/Scenes/Boot.unity may be enabled in Build Settings.";
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        public static void AuditBuildSettingsScenes(List<string> errors)
+        {
+            var raw = EditorBuildSettings.scenes;
+            var list = new List<(string path, bool enabled)>(raw.Length);
+            for (var i = 0; i < raw.Length; i++) list.Add((raw[i].path, raw[i].enabled));
+            if (!AuditScenePaths(list, out var error))
+                errors.Add(error);
+        }
+
+        private static bool IsThirdPartyAssetPath(string path)
+        {
+            return path.StartsWith("Assets/WX-WASM-SDK", StringComparison.Ordinal) ||
+                   path.StartsWith("Assets/Plugins/", StringComparison.Ordinal) ||
+                   path.StartsWith("Assets/ThirdParty/", StringComparison.Ordinal) ||
+                   path.StartsWith("Assets/Packages/", StringComparison.Ordinal) ||
+                   path.StartsWith("Assets/TextMesh Pro/", StringComparison.Ordinal);
+        }
+
         public static void ScanRuntimeAssembliesForIl2CppDi(List<string> errors)
         {
+            var runtimeTypes = new List<Type>();
             foreach (var type in EnumerateProjectRuntimeTypes())
+                runtimeTypes.Add(type);
+
+            var installerRegistered = DiscoverInstallerRegisteredTypes(runtimeTypes);
+            var seen = new HashSet<Type>();
+
+            for (var i = 0; i < runtimeTypes.Count; i++)
             {
-                if (!AuditTypeForIl2CppDi(type, out var reason))
+                var type = runtimeTypes[i];
+                if (!seen.Add(type)) continue;
+                var forceCandidate = installerRegistered.Contains(type);
+                if (!AuditTypeForIl2CppDi(type, out var reason, forceCandidate))
                     errors.Add(reason);
+            }
+        }
+
+        /// <summary>
+        /// Walks IL method bodies of any <see cref="IInstaller"/> or <see cref="LifetimeScope"/> type
+        /// (such as <c>ConfigureGame</c>) and extracts generic type arguments passed to <c>Register*</c> methods,
+        /// catching custom DI domain services that lack class-level <c>[Preserve]</c> and role interfaces.
+        /// </summary>
+        public static HashSet<Type> DiscoverInstallerRegisteredTypes(IEnumerable<Type> typesToScan)
+        {
+            var result = new HashSet<Type>();
+            if (typesToScan == null) return result;
+
+            const BindingFlags methodFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+            foreach (var type in typesToScan)
+            {
+                if (type == null || type.IsAbstract && !typeof(LifetimeScope).IsAssignableFrom(type)) continue;
+                if (!typeof(IInstaller).IsAssignableFrom(type) && !typeof(LifetimeScope).IsAssignableFrom(type))
+                    continue;
+
+                foreach (var method in type.GetMethods(methodFlags))
+                {
+                    CollectRegisteredTypesFromMethodIl(type, method, result);
+                }
+            }
+
+            return result;
+        }
+
+        private static void CollectRegisteredTypesFromMethodIl(Type declaringType, MethodInfo method, HashSet<Type> output)
+        {
+            byte[] il;
+            try
+            {
+                il = method.GetMethodBody()?.GetILAsByteArray();
+            }
+            catch
+            {
+                return;
+            }
+
+            if (il == null || il.Length == 0) return;
+
+            var module = declaringType.Module;
+            var typeArgs = declaringType.IsGenericType ? declaringType.GetGenericArguments() : Type.EmptyTypes;
+            var methodArgs = method.IsGenericMethod ? method.GetGenericArguments() : Type.EmptyTypes;
+
+            var pos = 0;
+            while (pos < il.Length)
+            {
+                var opByte = il[pos++];
+                OpCode op;
+                if (opByte == 0xFE)
+                {
+                    if (pos >= il.Length) break;
+                    op = TwoByteOpCodes[il[pos++]];
+                }
+                else
+                {
+                    op = SingleByteOpCodes[opByte];
+                }
+
+                switch (op.OperandType)
+                {
+                    case OperandType.InlineNone:
+                        break;
+                    case OperandType.ShortInlineBrTarget:
+                    case OperandType.ShortInlineI:
+                    case OperandType.ShortInlineVar:
+                        pos += 1;
+                        break;
+                    case OperandType.InlineVar:
+                        pos += 2;
+                        break;
+                    case OperandType.InlineI8:
+                    case OperandType.InlineR:
+                        pos += 8;
+                        break;
+                    case OperandType.InlineSwitch:
+                        if (pos + 4 > il.Length) return;
+                        var cases = BitConverter.ToInt32(il, pos);
+                        pos += 4 + cases * 4;
+                        break;
+                    case OperandType.InlineMethod:
+                    {
+                        if (pos + 4 > il.Length) return;
+                        var token = BitConverter.ToInt32(il, pos);
+                        pos += 4;
+                        try
+                        {
+                            var called = module.ResolveMethod(token, typeArgs, methodArgs);
+                            if (called != null && called.IsGenericMethod &&
+                                called.Name.StartsWith("Register", StringComparison.Ordinal) &&
+                                !string.Equals(called.Name, "RegisterInstance", StringComparison.Ordinal))
+                            {
+                                foreach (var arg in called.GetGenericArguments())
+                                {
+                                    if (arg != null && arg.IsClass && !arg.IsAbstract)
+                                        output.Add(arg);
+                                }
+                            }
+                        }
+                        catch
+                        {
+                            // Ignore unresolvable external tokens
+                        }
+                        break;
+                    }
+                    default:
+                        // InlineBrTarget, InlineField, InlineI, InlineSig, InlineString, InlineTok, InlineType, ShortInlineR = 4 bytes
+                        pos += 4;
+                        break;
+                }
+            }
+        }
+
+        private static readonly OpCode[] SingleByteOpCodes = new OpCode[256];
+        private static readonly OpCode[] TwoByteOpCodes = new OpCode[256];
+
+        static MiniGameAssetValidator()
+        {
+            foreach (var field in typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static))
+            {
+                if (field.FieldType != typeof(OpCode)) continue;
+                var op = (OpCode)field.GetValue(null);
+                var val = (ushort)op.Value;
+                if (val < 0x100)
+                    SingleByteOpCodes[val] = op;
+                else if ((val & 0xFF00) == 0xFE00)
+                    TwoByteOpCodes[val & 0xFF] = op;
             }
         }
 
@@ -334,7 +540,8 @@ namespace HCGF.Editor
                 if (iface.IsGenericType)
                 {
                     var defName = iface.GetGenericTypeDefinition().Name;
-                    if (defName.StartsWith("ICommandHandler`", StringComparison.Ordinal))
+                    if (defName.StartsWith("ICommandHandler`", StringComparison.Ordinal) ||
+                        defName.StartsWith("IAsyncCommandHandler`", StringComparison.Ordinal))
                         return true;
                 }
             }
@@ -369,6 +576,8 @@ namespace HCGF.Editor
             var warnings = new List<string>();
             var errors = new List<string>();
 
+            MiniGameAssetValidator.AuditProjectResourcesAssets(errors, warnings);
+            MiniGameAssetValidator.AuditBuildSettingsScenes(errors);
             MiniGameAssetValidator.AuditAllProjectFrameworkSettings(isRelease, warnings);
             MiniGameAssetValidator.ScanRuntimeAssembliesForIl2CppDi(errors);
             MiniGameAssetValidator.ScanRuntimeAssembliesForDiBoundary(errors);
@@ -376,8 +585,17 @@ namespace HCGF.Editor
             for (var i = 0; i < warnings.Count; i++)
                 Debug.LogWarning($"[HCGF Build Guardrail] {warnings[i]}");
 
-            for (var i = 0; i < errors.Count; i++)
-                Debug.LogError($"[HCGF Build Guardrail] {errors[i]}");
+            if (errors.Count > 0)
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine($"[HCGF Build Guardrail] Aborting build due to {errors.Count} compliance error(s):");
+                for (var i = 0; i < errors.Count; i++)
+                {
+                    Debug.LogError($"[HCGF Build Guardrail] {errors[i]}");
+                    sb.AppendLine($"  - {errors[i]}");
+                }
+                throw new BuildFailedException(sb.ToString());
+            }
         }
     }
 }

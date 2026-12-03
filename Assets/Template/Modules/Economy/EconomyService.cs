@@ -5,7 +5,7 @@ using VContainer.Unity;
 
 namespace HCGF.Template.Economy
 {
-    /// <summary>Published on every inventory credit/debit so Quest, Feedback (flying coins), and Analytics stay decoupled.</summary>
+    /// <summary>Published on every inventory credit/debit so Quests, Feedback (flying coins), and Analytics stay decoupled.</summary>
     public readonly struct ItemChangedEvent
     {
         public readonly string ItemId;
@@ -27,11 +27,11 @@ namespace HCGF.Template.Economy
         void Grant(string itemId, long amount, string source = "gameplay");
         void GrantBundle(ItemStack[] items, string source = "reward");
         bool TrySpend(string itemId, long cost, string sink = "upgrade");
+        bool TrySpendBundle(ItemStack[] costs, string sink = "upgrade");
     }
 
     /// <summary>
     /// Direct, zero-generic-bloat domain service for item/currency credits &amp; debits.
-    /// Replaces per-action CommandBus structs so F12 jumps straight to business logic and IL2CPP generates zero extra generics.
     /// </summary>
     [UnityEngine.Scripting.Preserve]
     public sealed class EconomyService : IEconomyService
@@ -68,26 +68,47 @@ namespace HCGF.Template.Economy
         public bool TrySpend(string itemId, long cost, string sink = "upgrade")
         {
             if (!_inventory.TrySpendInternal(itemId, cost)) return false;
-            _bus.Publish(new ItemChangedEvent(itemId, -cost, _inventory.Get(itemId), sink));
+            if (cost > 0)
+            {
+                _bus.Publish(new ItemChangedEvent(itemId, -cost, _inventory.Get(itemId), sink));
+            }
+            return true;
+        }
+
+        public bool TrySpendBundle(ItemStack[] costs, string sink = "upgrade")
+        {
+            if (!_inventory.TrySpendBundleInternal(costs)) return false;
+            if (costs != null)
+            {
+                for (var i = 0; i < costs.Length; i++)
+                {
+                    var id = costs[i].ItemId;
+                    var cost = costs[i].Amount;
+                    if (cost > 0)
+                    {
+                        _bus.Publish(new ItemChangedEvent(id, -cost, _inventory.Get(id), sink));
+                    }
+                }
+            }
             return true;
         }
     }
 
     [UnityEngine.Scripting.Preserve]
-    internal sealed class EnergyRegenTicker : ITickable
+    internal sealed class ResourceRegenTicker : ITickable
     {
         private readonly InventoryModel _inventory;
         private float _accum;
 
         [UnityEngine.Scripting.Preserve]
-        public EnergyRegenTicker(InventoryModel inventory) => _inventory = inventory;
+        public ResourceRegenTicker(InventoryModel inventory) => _inventory = inventory;
 
         public void Tick()
         {
             _accum += Time.unscaledDeltaTime;
             if (_accum < 1f) return;
             _accum = 0f;
-            _inventory.TickEnergyRegen();
+            _inventory.TickAllRegens();
         }
     }
 }

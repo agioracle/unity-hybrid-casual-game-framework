@@ -4,18 +4,33 @@ using VContainer.Unity;
 
 namespace HCGF.Template.LiveOps
 {
-    public sealed class LiveOpsInstaller : IInstaller
+    /// <summary>Installs only the policy-free Daily Check-In state machine.</summary>
+    public sealed class CheckInInstaller : IInstaller
     {
-        private readonly LiveOpsSettings _settings;
+        private readonly CheckInSettings _settings;
 
-        public LiveOpsInstaller(LiveOpsSettings settings = null) => _settings = settings ?? new LiveOpsSettings();
+        public CheckInInstaller(CheckInSettings settings = null) => _settings = settings ?? new CheckInSettings();
 
         public void Install(IContainerBuilder builder)
         {
             builder.RegisterInstance(_settings);
-            builder.RegisterSaveable<ProgressionModel>();
-            builder.RegisterSaveable<QuestModel>();
-            builder.Register<LiveOpsService>(Lifetime.Singleton).As<ILiveOpsService>().AsSelf();
+            builder.RegisterSaveable<DailyCheckInModel>();
+            builder.Register<CheckInService>(Lifetime.Singleton).As<ICheckInService>().AsSelf();
+        }
+    }
+
+    /// <summary>Installs only the policy-free Daily Quest tracker kernel.</summary>
+    public sealed class QuestInstaller : IInstaller
+    {
+        private readonly QuestSettings _settings;
+
+        public QuestInstaller(QuestSettings settings = null) => _settings = settings ?? new QuestSettings();
+
+        public void Install(IContainerBuilder builder)
+        {
+            builder.RegisterInstance(_settings);
+            builder.RegisterSaveable<QuestTrackerModel>();
+            builder.Register<QuestService>(Lifetime.Singleton).As<IQuestService>().AsSelf();
         }
     }
 }

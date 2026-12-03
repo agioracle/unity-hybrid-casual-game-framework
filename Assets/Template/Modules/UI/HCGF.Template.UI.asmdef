@@ -3,7 +3,6 @@
   "rootNamespace": "HCGF.Template.UI",
   "references": [
     "HCGF.Core",
-    "HCGF.Config",
     "HCGF.UI",
     "UniTask",
     "VContainer",

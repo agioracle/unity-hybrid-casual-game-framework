@@ -2,10 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using Cysharp.Threading.Tasks;
-using HCGF.Config;
-using HCGF.Core.Events;
 using HCGF.UI;
-using R3;
 using UnityEngine;
 using UnityEngine.UI;
 using VContainer.Unity;
@@ -14,76 +11,54 @@ using Object = UnityEngine.Object;
 namespace HCGF.Template.UI
 {
     /// <summary>
-    /// Reusable uGUI Red-Dot badge component bound to framework <see cref="IRedDotService"/>.
-    /// Zero per-frame polling; reacts strictly when the bound path's aggregated count changes.
+    /// Base view for customizable Toast prefabs. Assign a prefab implementing this in <see cref="TemplateUISettings.toastPrefab"/>
+    /// to replace the built-in procedural prototype toast with production art/TMP.
     /// </summary>
-    public sealed class RedDotBadgeWidget : MonoBehaviour
+    public abstract class ToastViewBase : MonoBehaviour
     {
-        [SerializeField] private string path;
-        [SerializeField] private GameObject badgeVisual;
-        [SerializeField] private Text countLabel;
-
-        private IDisposable _subscription;
-
-        /// <summary>Optional runtime wiring for procedurally constructed UI (Inspector prefabs assign serialized fields directly).</summary>
-        public void Configure(GameObject visual, Text label = null)
-        {
-            badgeVisual = visual;
-            countLabel = label;
-        }
-
-        public void Bind(IRedDotService redDots, string overridePath = null)
-        {
-            _subscription?.Dispose();
-            if (!string.IsNullOrEmpty(overridePath)) path = overridePath;
-            if (redDots == null || string.IsNullOrEmpty(path)) return;
-
-            _subscription = redDots.Observe(path).Subscribe(count =>
-            {
-                if (badgeVisual != null) badgeVisual.SetActive(count > 0);
-                if (countLabel != null) countLabel.text = count > 99 ? "99+" : count.ToString();
-            });
-        }
-
-        private void OnDestroy() => _subscription?.Dispose();
+        public abstract CanvasGroup CanvasGroup { get; }
+        public abstract void SetMessage(string message);
+        public virtual void SetFont(Font font) { }
     }
 
-    /// <summary>Template-layer localization widget binding <see cref="ILocalizationService"/> to a UI Text.</summary>
-    [RequireComponent(typeof(Text))]
-    public sealed class LocalizedTextWidget : MonoBehaviour
+    internal sealed class DefaultToastView : ToastViewBase
     {
-        [SerializeField] private string localizationKey;
-        private ILocalizationService _loc;
-        private IDisposable _langSub;
-        private Text _text;
+        private CanvasGroup _group;
+        private Text _label;
 
-        public void Bind(ILocalizationService localization, IEventBus bus, string key = null)
+        public override CanvasGroup CanvasGroup => _group;
+
+        public void Setup(CanvasGroup group, Text label)
         {
-            _langSub?.Dispose();
-            _loc = localization;
-            if (!string.IsNullOrEmpty(key)) localizationKey = key;
-            _text ??= GetComponent<Text>();
-            Refresh();
-            if (bus != null) _langSub = bus.Subscribe<LanguageChangedEvent>(_ => Refresh());
+            _group = group;
+            _label = label;
         }
 
-        public void Refresh()
+        public override void SetMessage(string message)
         {
-            if (_text != null && _loc != null && !string.IsNullOrEmpty(localizationKey))
-                _text.text = _loc.Get(localizationKey);
+            if (_label != null) _label.text = message;
         }
 
-        private void OnDestroy() => _langSub?.Dispose();
+        public override void SetFont(Font font)
+        {
+            if (_label != null && font != null) _label.font = font;
+        }
     }
 
     [Serializable]
     public sealed class TemplateUISettings
     {
-        [Tooltip("Optional CJK-capable font for WebGL / WeChat / Douyin Toasts (LegacyRuntime.ttf lacks Chinese glyphs on WASM).")]
+        [Tooltip("Optional CJK-capable font for WebGL / WeChat / Douyin fallback Toasts.")]
         public Font customFont;
+
+        [Tooltip("Optional production Toast prefab implementing ToastViewBase. Falls back to a procedural bar when unset.")]
+        public ToastViewBase toastPrefab;
+
+        [Tooltip("Optional production flying icon prefab. Falls back to a procedural 36x36 Image when unset.")]
+        public Image flyingIconPrefab;
     }
 
-    /// <summary>Lightweight floating Toast notification rendered on <see cref="UILayer.Toast"/> (no prefab setup required).</summary>
+    /// <summary>Lightweight floating Toast notification rendered on <see cref="UILayer.Toast"/>.</summary>
     public interface IToastService
     {
         void SetFont(Font font);
@@ -94,23 +69,23 @@ namespace HCGF.Template.UI
     public sealed class ToastService : IToastService, IDisposable
     {
         private readonly UIRoot _root;
+        private readonly TemplateUISettings _settings;
         private Font _font;
-        private GameObject _go;
-        private CanvasGroup _group;
-        private Text _label;
+        private ToastViewBase _view;
         private CancellationTokenSource _cts;
 
         [UnityEngine.Scripting.Preserve]
         public ToastService(UIRoot root, TemplateUISettings settings = null)
         {
             _root = root;
-            _font = settings?.customFont;
+            _settings = settings ?? new TemplateUISettings();
+            _font = _settings.customFont;
         }
 
         public void SetFont(Font font)
         {
             _font = font;
-            if (_label != null && font != null) _label.font = font;
+            if (_view != null && font != null) _view.SetFont(font);
         }
 
         public void Show(string message, float durationSeconds = 1.6f)
@@ -127,43 +102,63 @@ namespace HCGF.Template.UI
         {
             _cts?.Cancel();
             _cts?.Dispose();
-            if (_go != null) Object.Destroy(_go);
+            if (_view != null)
+            {
+                if (Application.isPlaying) Object.Destroy(_view.gameObject);
+                else Object.DestroyImmediate(_view.gameObject);
+            }
         }
 
         private async UniTaskVoid ShowAsync(string message, float duration, CancellationToken ct)
         {
-            _label.text = message;
-            _go.SetActive(true);
-            _group.alpha = 1f;
+            _view.SetMessage(message);
+            _view.gameObject.SetActive(true);
+            var group = _view.CanvasGroup;
+            if (group != null) group.alpha = 1f;
+
             try
             {
                 await UniTask.Delay(TimeSpan.FromSeconds(Mathf.Max(0.3f, duration)), ignoreTimeScale: true, cancellationToken: ct);
-                var t = 0f;
-                const float fade = 0.25f;
-                while (t < fade)
+                if (group != null)
                 {
-                    t += Time.unscaledDeltaTime;
-                    _group.alpha = 1f - Mathf.Clamp01(t / fade);
-                    await UniTask.Yield(PlayerLoopTiming.Update, ct);
+                    var t = 0f;
+                    const float fade = 0.25f;
+                    while (t < fade)
+                    {
+                        t += Time.unscaledDeltaTime;
+                        group.alpha = 1f - Mathf.Clamp01(t / fade);
+                        await UniTask.Yield(PlayerLoopTiming.Update, ct);
+                    }
                 }
-                _go.SetActive(false);
+                _view.gameObject.SetActive(false);
             }
             catch (OperationCanceledException) { }
         }
 
         private void EnsureView()
         {
-            if (_go != null) return;
-            _go = new GameObject("[Template.Toast]", typeof(RectTransform), typeof(CanvasGroup), typeof(Image));
-            var rect = (RectTransform)_go.transform;
-            rect.SetParent(_root.GetLayer(UILayer.Toast), false);
+            if (_view != null) return;
+
+            var toastLayer = _root.GetLayer(UILayer.Toast);
+            if (_settings.toastPrefab != null)
+            {
+                _view = Object.Instantiate(_settings.toastPrefab, toastLayer, false);
+                if (_font != null) _view.SetFont(_font);
+                _view.gameObject.SetActive(false);
+                return;
+            }
+
+            // Zero-asset prototype fallback
+            var go = new GameObject("[Template.Toast]", typeof(RectTransform), typeof(CanvasGroup), typeof(Image));
+            var rect = (RectTransform)go.transform;
+            rect.SetParent(toastLayer, false);
             rect.anchorMin = new Vector2(0.5f, 0.78f);
             rect.anchorMax = new Vector2(0.5f, 0.78f);
             rect.sizeDelta = new Vector2(780, 96);
 
-            _group = _go.GetComponent<CanvasGroup>();
-            _group.blocksRaycasts = false;
-            var bg = _go.GetComponent<Image>();
+            var group = go.GetComponent<CanvasGroup>();
+            group.blocksRaycasts = false;
+            var bg = go.GetComponent<Image>();
             bg.color = new Color(0.06f, 0.07f, 0.11f, 0.90f);
             bg.raycastTarget = false;
 
@@ -175,23 +170,57 @@ namespace HCGF.Template.UI
             txtRect.offsetMin = new Vector2(20, 8);
             txtRect.offsetMax = new Vector2(-20, -8);
 
-            _label = txtGo.GetComponent<Text>();
-            _label.font = _font != null ? _font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            _label.fontSize = 30;
-            _label.alignment = TextAnchor.MiddleCenter;
-            _label.color = Color.white;
-            _label.raycastTarget = false;
-            _go.SetActive(false);
+            var label = txtGo.GetComponent<Text>();
+            label.font = _font != null ? _font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            label.fontSize = 30;
+            label.alignment = TextAnchor.MiddleCenter;
+            label.color = Color.white;
+            label.raycastTarget = false;
+
+            var fallback = go.AddComponent<DefaultToastView>();
+            fallback.Setup(group, label);
+            _view = fallback;
+            go.SetActive(false);
+        }
+    }
+
+    public readonly struct FlyingRewardRequest
+    {
+        public readonly Vector2 FromAnchoredPos;
+        public readonly Vector2 ToAnchoredPos;
+        public readonly Color Tint;
+        public readonly Sprite Sprite;
+        public readonly int Count;
+        public readonly Action OnEachArrived;
+        public readonly Action OnAllArrived;
+
+        public FlyingRewardRequest(
+            Vector2 fromAnchoredPos,
+            Vector2 toAnchoredPos,
+            Color tint,
+            int count = 8,
+            Sprite sprite = null,
+            Action onEachArrived = null,
+            Action onAllArrived = null)
+        {
+            FromAnchoredPos = fromAnchoredPos;
+            ToAnchoredPos = toAnchoredPos;
+            Tint = tint;
+            Sprite = sprite;
+            Count = count;
+            OnEachArrived = onEachArrived;
+            OnAllArrived = onAllArrived;
         }
     }
 
     /// <summary>
-    /// Pooled quadratic-bezier reward burst (e.g., coins flying to the top HUD bar) rendered on <see cref="UILayer.Overlay"/>.
-    /// Completely decoupled from economy math: currency is already persisted before the visual plays.
+    /// Pooled quadratic-bezier reward burst rendered on <see cref="UILayer.Overlay"/>.
+    /// Supports custom icon prefabs, per-burst sprites, and arrival callbacks for HUD punch/SFX/counter roll-up.
     /// </summary>
     public interface IFlyingRewardService
     {
         void PlayBurst(Vector2 fromAnchoredPos, Vector2 toAnchoredPos, Color color, int count = 8);
+        void PlayBurst(in FlyingRewardRequest request);
     }
 
     [UnityEngine.Scripting.Preserve]
@@ -200,31 +229,45 @@ namespace HCGF.Template.UI
         private const float FlightDuration = 0.45f;
 
         private readonly UIRoot _root;
+        private readonly TemplateUISettings _settings;
         private readonly Stack<Image> _pool = new Stack<Image>(16);
         private readonly List<ActiveFlight> _active = new List<ActiveFlight>(24);
 
         [UnityEngine.Scripting.Preserve]
-        public FlyingRewardService(UIRoot root) => _root = root;
+        public FlyingRewardService(UIRoot root, TemplateUISettings settings = null)
+        {
+            _root = root;
+            _settings = settings ?? new TemplateUISettings();
+        }
 
         public void PlayBurst(Vector2 fromAnchoredPos, Vector2 toAnchoredPos, Color color, int count = 8)
         {
-            var clamped = Mathf.Clamp(count, 1, 20);
+            PlayBurst(new FlyingRewardRequest(fromAnchoredPos, toAnchoredPos, color, count));
+        }
+
+        public void PlayBurst(in FlyingRewardRequest request)
+        {
+            var clamped = Mathf.Clamp(request.Count, 1, 20);
+            var batch = request.OnAllArrived != null ? new BurstTracker(clamped, request.OnAllArrived) : null;
+
             for (var i = 0; i < clamped; i++)
             {
-                var icon = Rent(color);
-                icon.rectTransform.anchoredPosition = fromAnchoredPos;
-                icon.enabled = i == 0; // staggered icons stay hidden until their delay elapses
-                var control = (fromAnchoredPos + toAnchoredPos) * 0.5f +
+                var icon = Rent(request.Tint, request.Sprite);
+                icon.rectTransform.anchoredPosition = request.FromAnchoredPos;
+                icon.enabled = i == 0;
+                var control = (request.FromAnchoredPos + request.ToAnchoredPos) * 0.5f +
                               new Vector2(UnityEngine.Random.Range(-180f, 180f), UnityEngine.Random.Range(-80f, 140f));
 
                 _active.Add(new ActiveFlight
                 {
                     Icon = icon,
-                    From = fromAnchoredPos,
+                    From = request.FromAnchoredPos,
                     Control = control,
-                    To = toAnchoredPos,
+                    To = request.ToAnchoredPos,
                     Delay = i * 0.035f,
                     Elapsed = 0f,
+                    OnArrived = request.OnEachArrived,
+                    Batch = batch,
                 });
             }
         }
@@ -260,6 +303,8 @@ namespace HCGF.Template.UI
                 {
                     Return(f.Icon);
                     _active.RemoveAt(i);
+                    f.OnArrived?.Invoke();
+                    f.Batch?.NotifyOneArrived();
                 }
                 else
                 {
@@ -272,29 +317,45 @@ namespace HCGF.Template.UI
         {
             for (var i = 0; i < _active.Count; i++)
             {
-                if (_active[i].Icon != null) Object.Destroy(_active[i].Icon.gameObject);
+                if (_active[i].Icon != null) DestroyObject(_active[i].Icon.gameObject);
             }
             _active.Clear();
             while (_pool.Count > 0)
             {
                 var img = _pool.Pop();
-                if (img != null) Object.Destroy(img.gameObject);
+                if (img != null) DestroyObject(img.gameObject);
             }
         }
 
-        private Image Rent(Color color)
+        private static void DestroyObject(Object obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) Object.Destroy(obj);
+            else Object.DestroyImmediate(obj);
+        }
+
+        private Image Rent(Color color, Sprite sprite)
         {
             Image img = null;
             while (_pool.Count > 0 && img == null) img = _pool.Pop();
             if (img == null)
             {
-                var go = new GameObject("FlyIcon", typeof(RectTransform), typeof(Image));
-                var rect = (RectTransform)go.transform;
-                rect.SetParent(_root.GetLayer(UILayer.Overlay), false);
-                rect.sizeDelta = new Vector2(36, 36);
-                img = go.GetComponent<Image>();
+                var overlay = _root.GetLayer(UILayer.Overlay);
+                if (_settings.flyingIconPrefab != null)
+                {
+                    img = Object.Instantiate(_settings.flyingIconPrefab, overlay, false);
+                }
+                else
+                {
+                    var go = new GameObject("FlyIcon", typeof(RectTransform), typeof(Image));
+                    var rect = (RectTransform)go.transform;
+                    rect.SetParent(overlay, false);
+                    rect.sizeDelta = new Vector2(36, 36);
+                    img = go.GetComponent<Image>();
+                }
                 img.raycastTarget = false;
             }
+            if (sprite != null) img.sprite = sprite;
             img.color = color;
             img.gameObject.SetActive(true);
             return img;
@@ -307,6 +368,23 @@ namespace HCGF.Template.UI
             _pool.Push(img);
         }
 
+        private sealed class BurstTracker
+        {
+            private int _remaining;
+            private readonly Action _onAllArrived;
+
+            public BurstTracker(int total, Action onAllArrived)
+            {
+                _remaining = total;
+                _onAllArrived = onAllArrived;
+            }
+
+            public void NotifyOneArrived()
+            {
+                if (--_remaining <= 0) _onAllArrived?.Invoke();
+            }
+        }
+
         private struct ActiveFlight
         {
             public Image Icon;
@@ -315,6 +393,8 @@ namespace HCGF.Template.UI
             public Vector2 To;
             public float Delay;
             public float Elapsed;
+            public Action OnArrived;
+            public BurstTracker Batch;
         }
     }
 }

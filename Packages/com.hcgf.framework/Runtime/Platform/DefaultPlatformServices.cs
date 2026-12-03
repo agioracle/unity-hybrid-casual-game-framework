@@ -63,11 +63,18 @@ namespace HCGF.Platform
             }
         }
 
-        public async UniTask<AdResult> TryShowInterstitialAsync(string placement = "default", CancellationToken cancellationToken = default)
+        public UniTask<AdResult> TryShowInterstitialAsync(string placement = "default", CancellationToken cancellationToken = default)
+        {
+            if (_showing) return UniTask.FromResult(AdResult.Failed);
+            if (Time.realtimeSinceStartup - _lastInterstitialTime < _settings.interstitialCooldownSeconds)
+                return UniTask.FromResult(AdResult.Cooldown);
+
+            return ShowInterstitialAsync(placement, cancellationToken);
+        }
+
+        public async UniTask<AdResult> ShowInterstitialAsync(string placement = "default", CancellationToken cancellationToken = default)
         {
             if (_showing) return AdResult.Failed;
-            if (Time.realtimeSinceStartup - _lastInterstitialTime < _settings.interstitialCooldownSeconds)
-                return AdResult.Cooldown;
             if (!_provider.IsInterstitialReady(placement))
                 return AdResult.NotReady;
 

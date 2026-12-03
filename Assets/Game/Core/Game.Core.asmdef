@@ -3,7 +3,8 @@
   "rootNamespace": "Game.Core",
   "references": [
     "HCGF.Core",
-    "UniTask"
+    "UniTask",
+    "R3.Unity"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],

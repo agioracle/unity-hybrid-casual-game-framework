@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using Game.Bootstrap;
 using Game.Core;
 using Game.Core.Configs;
@@ -35,7 +36,10 @@ namespace Game.Tests
                 new PlatformInstaller(new PlatformSettings()).Install(builder);
                 builder.RegisterInstance<IKeyValueStorage>(storage);
                 new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
-                new EconomyInstaller(new EconomySettings { initialCoins = 100 }).Install(builder);
+                new EconomyInstaller(new EconomySettings
+                {
+                    initialItems = new[] { new ItemStack(ItemIds.Coin, 100) },
+                }).Install(builder);
                 builder.RegisterSaveable<HeroUpgradeModel>();
 
                 using var resolver = builder.Build();
@@ -139,13 +143,16 @@ namespace Game.Tests
             var storage = new InMemoryKeyValueStorage();
             var builder = new ContainerBuilder();
             new CoreInstaller().Install(builder);
-            builder.RegisterInstance<IKeyValueStorage>(storage);
             new PlatformInstaller(new PlatformSettings { mockAdDelaySeconds = 0f }).Install(builder);
+            builder.RegisterInstance<IKeyValueStorage>(storage);
             builder.RegisterInstance(manifest);
             builder.Register<ProceduralSampleAssetService>(Lifetime.Singleton).As<IAssetService>();
             new ConfigInstaller().Install(builder);
             new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
-            new EconomyInstaller(new EconomySettings { initialCoins = 0, initialGems = 20 }).Install(builder);
+            new EconomyInstaller(new EconomySettings
+            {
+                initialItems = new[] { new ItemStack(ItemIds.Gem, 20) },
+            }).Install(builder);
             new MonetizationInstaller().Install(builder);
             builder.Register<GameConfigBootStep>(Lifetime.Singleton);
             builder.Register<ShopService>(Lifetime.Singleton).As<IShopService>();
@@ -166,6 +173,35 @@ namespace Game.Tests
             Assert.IsFalse(monetization.HasNoAds.CurrentValue);
             Assert.IsTrue(shop.TryPurchaseOfferAsync("remove_ads").GetAwaiter().GetResult());
             Assert.IsTrue(monetization.HasNoAds.CurrentValue);
+        }
+
+        [Test]
+        public void PeerFeatures_HaveZeroCrossSiblingNamespaceReferences()
+        {
+            var featuresRoot = Path.GetFullPath("Assets/Game/Features");
+            Assert.IsTrue(Directory.Exists(featuresRoot), $"Missing {featuresRoot}");
+
+            var violations = new List<string>();
+            foreach (var featureDir in Directory.GetDirectories(featuresRoot))
+            {
+                var featureName = Path.GetFileName(featureDir);
+                foreach (var csFile in Directory.GetFiles(featureDir, "*.cs", SearchOption.AllDirectories))
+                {
+                    foreach (var line in File.ReadAllLines(csFile))
+                    {
+                        var trimmed = line.Trim();
+                        if (!trimmed.StartsWith("using Game.Features.", StringComparison.Ordinal)) continue;
+                        var expectedSelf = $"using Game.Features.{featureName}";
+                        if (!trimmed.StartsWith(expectedSelf + ";", StringComparison.Ordinal) &&
+                            !trimmed.StartsWith(expectedSelf + ".", StringComparison.Ordinal))
+                        {
+                            violations.Add($"{Path.GetFileName(csFile)}: '{trimmed}'");
+                        }
+                    }
+                }
+            }
+
+            Assert.IsEmpty(violations, "Peer features must communicate via Game.Core contracts or IEventBus:\n" + string.Join("\n", violations));
         }
 
         private sealed class InMemoryKeyValueStorage : IKeyValueStorage

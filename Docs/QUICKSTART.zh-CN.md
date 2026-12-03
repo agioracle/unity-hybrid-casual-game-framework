@@ -2,7 +2,7 @@
 
 [English](QUICKSTART.md) | 简体中文
 
-5 分钟内在 **Unity 2022.3.62f3** 中跑通 HCGF 框架与混合休闲游戏模板，并掌握新建游戏特性以及切换原生 App / 微信小游戏 / 抖音小游戏构建配置的标准流程。
+5 分钟内在 **Unity 2022.3.62f3** 中跑通 HCGF 框架、模板套件与混合休闲起步游戏，并掌握符合规范的业务模块开发流程与 App / 微信小游戏 / 抖音小游戏多端配置切换。
 
 ---
 
@@ -11,39 +11,40 @@
 1. 安装 **Unity 2022.3.62f3**（按需勾选 **Android**、**iOS** 与 **WebGL** 构建模块）。
 2. 在 Unity Hub 中打开仓库根目录（`ProjectSettings/ProjectVersion.txt` 已锁定版本为 `2022.3.62f3`）。
 3. 等待 UPM 自动解析 `UniTask`、`VContainer`、`YooAsset`、`R3.Unity` 与 `Test Framework`。
-   - `R3 1.3.1` 核心 NuGet DLL 已预置在 `Assets/Packages/`，首次打开即可零报错进入编辑器，不会触发 Safe Mode。
+   - `R3 1.3.1` 核心 NuGet DLL 已预置在 `Assets/Packages/`，首次克隆打开即可零报错进入编辑器，不会触发 Safe Mode。
 
 ---
 
-## 2. 运行内置混合休闲示例（2 分钟）
+## 2. 运行内置混合休闲起步游戏（2 分钟）
 
-1. 在 Unity 中直接打开 `Assets/Game/Scenes/Boot.unity`（已预置 `Main Camera` 与挂载 **`Game.Bootstrap.GameLifetimeScope`** 的 `Bootstrap` 节点，详见 [Assets/Game/README.zh-CN.md](../Assets/Game/README.zh-CN.md)）。
+1. 打开 `Assets/Game/Scenes/Boot.unity`（`Build Settings` 唯一勾选场景，仅含 `Main Camera` 与 `Game.Bootstrap.GameLifetimeScope`，详见 [Assets/Game/README.zh-CN.md](../Assets/Game/README.zh-CN.md)）。
 2. 点击 **Play**：
-   - **大厅（Home）**：实时查看 R3 绑定的金币/钻石/体力，点击 **CLAIM DAILY BONUS** 体验红点消除、Toast 提示与飞金币动效，或点击 **UPGRADE POWER** 升级攻击力。
-   - **核心战斗（Gameplay）**：消耗 5 点体力进入 Boss 战，点击 **ATTACK** 与 **UNDO MOVE**（体验 `CommandHistory` 撤回操作）。
-   - **结算与变现（Result）**：点击模拟 **x3 激励视频广告**（`ClaimAdRewardCommand`），再经由 `HybridAdsGate` 返回大厅。
-   - **GM 面板**：点击左上角 `GM | 60 FPS` 浮窗，一键加资源、跳关、触发低内存清理或重置存档。
+   - **大厅（`HomePresenter`）**：查看 R3 实时绑定的金币/钻石/体力，点击 **LANG: EN / ZH** 实时切换多语言（`ILocalizationService`），点击 **CLAIM DAILY BONUS** 体验签到领奖、Toast 与贝塞尔飞币动效，点击 **UPGRADE TAP POWER** 升级伤害（`IHeroUpgradeService`），达成消费后领取任务消除红点（`IQuestService` + `RedDotBadgeView`），或打开**商店弹窗**（`ShopPopupPresenter`）。
+   - **核心玩法（`GameplayState`）**：消耗 5 点体力进入 Boss 战，点击 **TAP TO ATTACK**（触发 `IGameObjectPool` 池化飘字）与 **UNDO MOVE**（体验 `CommandHistory` 撤回操作）。
+   - **结算与变现（`ResultPopupPresenter`）**：点击模拟 **x3 激励视频广告**（`IMonetizationService.ShowRewardedAsync`），再经插屏频控门禁（`TryShowInterstitialAsync`）返回大厅。
+   - **GM 调试浮窗**：点击左上角 `GM | 60 FPS` 状态胶囊，体验基于 `IDebugCommandRegistry` 注册的加金币、加体力、一键通关、模拟低内存回收与重置全部存档。
 
 ---
 
-## 3. 运行 EditMode 单元测试
+## 3. 运行单元与集成测试
 
 1. 打开 **Window -> General -> Test Runner**。
-2. 切换到 **EditMode** 页签并点击 **Run All**。
-3. 框架层（`HCGF.Tests`）、模板层（`HCGF.Template.Tests`）与业务层（`Game.Tests`）测试将全部运行通过。
+2. 在 **EditMode** 页签点击 **Run All**，验证框架层（`HCGF.Tests`）、模板层（`HCGF.Template.Tests`）与业务层（`Game.Tests`）全部通过。
+3. 切换到 **PlayMode** 页签运行 `BootScene_EndToEnd_FullHybridCasualLoop`（`Game.Tests.PlayMode`），自动回归验证完整启动至结算闭环。
 
 ---
 
-## 4. 基于「框架 + 模板」开发新游戏
+## 4. 基于 HCGF 开发你的游戏业务
 
-### 第一步：创建根 `LifetimeScope`
+### 第一步：配置根装配容器（`Assets/Game/Bootstrap/`）
 
-在轻量启动场景 `Boot.unity` 中创建继承自 `FrameworkLifetimeScope` 的根容器，并挂载 `FrameworkSettings` 资产（可通过 **HCGF -> Create Preset FrameworkSettings Assets** 一键生成）：
+在轻量启动场景 `Boot.unity` 中继承 `FrameworkLifetimeScope`，并挂载 `FrameworkSettings` 资产（可通过 **HCGF -> Create Preset FrameworkSettings Assets** 一键生成）：
 
 ```csharp
 using HCGF.Bootstrap;
 using HCGF.Core;
 using HCGF.Core.Lifecycle;
+using HCGF.Save;
 using HCGF.Template.DebugTools;
 using HCGF.Template.Economy;
 using HCGF.Template.LiveOps;
@@ -56,14 +57,17 @@ public sealed class MyGameLifetimeScope : FrameworkLifetimeScope
 {
     protected override void ConfigureGame(IContainerBuilder builder)
     {
-        // 1. 按需插拔模板特性套件（不需要的直接删掉对应行与目录）
+        // 1. 按需选装零耦合模板套件（不需要的直接删除安装行与目录）
         new EconomyInstaller().Install(builder);
         new MonetizationInstaller().Install(builder);
-        new LiveOpsInstaller().Install(builder);
+        new CheckInInstaller(new CheckInSettings { cycleDays = 7 }).Install(builder);
+        new QuestInstaller(new QuestSettings()).Install(builder);
         new TemplateUIInstaller().Install(builder);
         new DebugToolsInstaller().Install(builder);
 
-        // 2. 注册你的 MVP 窗口、状态机状态、业务模型与入口
+        // 2. 注册持久化 Model、直观 Domain Service、MVP 窗口、宏观状态与 IGameEntry
+        builder.RegisterSaveable<MyHeroModel>();
+        builder.Register<MyHeroService>(Lifetime.Singleton).As<IMyHeroService>();
         builder.RegisterWindow<MyLobbyPresenter>(new UIWindowConfig("UI/MyLobbyView", UILayer.Screen) { Fullscreen = true });
         builder.RegisterState<MyLobbyState>();
         builder.Register<MyGameEntry>(Lifetime.Singleton).As<IGameEntry>();
@@ -71,28 +75,27 @@ public sealed class MyGameLifetimeScope : FrameworkLifetimeScope
 }
 ```
 
-### 第二步：按 MVP + Command + R3 规范新增业务功能
+### 第二步：遵循「Passive MVP + Domain Service + R3」开发新特性
 
-1. **View (`MonoBehaviour`)**：继承 `ViewBase`（预制体根节点挂 `Canvas + GraphicRaycaster + CanvasGroup`），只暴露按钮与文本组件，不写业务逻辑。
-2. **Model (`SaveableModel<TDto>`)**：持有 `[Serializable]` DTO 与 `R3.ReactiveProperty<T>`，数据变动调用 `MarkDirty()`，通过 `builder.RegisterSaveable<T>()` 注册。
-3. **Command (`readonly struct` + Handler)**：所有状态修改封装在 `ICommandHandler<TCmd, TRes>` 中，通过 `builder.RegisterCommandHandlers<THandler>()` 注册。
-4. **Presenter (`Presenter<TView>` / `Presenter<TView, TArgs>`)**：在 `OnBind` 绑定视图事件到 `Bindings`，在 `OnOpenAsync` 订阅模型属性到 `OpenBindings`，通过 `ICommandBus` 派发意图。
+1. **Model（`SaveableModel<TDto>`）**：持有 `[Serializable]` DTO 与 `R3.ReactiveProperty<T>`，对外只暴露 `ReadOnlyReactiveProperty<T>`，修改状态设为 `internal` 并调用 `MarkDirty()`，声明全局唯一的 `SaveKey`。
+2. **Domain Service（普通业务方法）**：常规业务修改（扣费、升级、领奖）直接编写普通 C# 服务方法——**严禁为每个按钮创建冗余的 `XxxCommand + XxxCommandHandler`**；仅在需要撤销/重做（`IUndoableCommand`）或串行异步队列（`AsyncCommandQueue`）时使用命令模式。
+3. **View（`ViewBase`）**：预制体根节点挂载 `Canvas + GraphicRaycaster + CanvasGroup`，内部交互区放入 `SafeAreaFitter` 容器；只序列化引用 UI 控件，零业务逻辑。
+4. **Presenter（`Presenter<TView>` / `Presenter<TView, TArgs>`）**：有参构造函数**必须**标注 `[UnityEngine.Scripting.Preserve]`（防小游戏 IL2CPP 裁剪）；在 `OnBind()` 绑定按钮点击（`.AddTo(Bindings)`），在 `OnOpenAsync(...)` 订阅模型数据流（`.AddTo(OpenBindings)`），异步调用传入 `OpenToken`。
+5. **同级特性零互引**：跨 Feature 共享的接口与事件统一定义在 `Assets/Game/Core/`，`Assets/Game/Features/` 下的兄弟目录严禁互相 `using`。
+
+完整可复制代码骨架请直接参阅 [业务研发实战手册 (Cookbook)](FEATURE_COOKBOOK.zh-CN.md)。
 
 ---
 
-## 5. 多端配置切换与小游戏隔离工程规范
+## 5. 多端配置切换与小游戏隔离工程
 
-> **重要提醒 — 不同小游戏平台 SDK 不可共存**：微信小游戏 SDK 与抖音小游戏 SDK 存在冲突（WebGL 模板、`.jslib` 插件、转换工具等），**不能同时导入到同一个 Unity 项目中**。构建不同小游戏平台包时，请使用各自独立的隔离项目目录（例如独立的 `git worktree` 或 CI 构建空间），在对应项目中仅导入该平台的 SDK：
-> - **微信小游戏 SDK**：[官方安装指引](https://developers.weixin.qq.com/minigame/dev/guide/game-engine/unity-webgl-transform/Design/SDKInstaller.html)
-> - **抖音小游戏 SDK**：[官方安装指引](https://developer.open-douyin.com/docs/resource/zh-CN/mini-game/develop/guide/game-engine/rd-to-SCgame/unity-game-access/install-connect/install-sdk)
+> **重要红线 — 严禁混装小游戏 SDK**：微信（`WX-WASM-SDK-V2`）与抖音（`com.bytedance.starksdk`）SDK 底层互斥，**严禁同时导入同一 Unity 工程或提交进主干 `Assets/`**。请通过 `Tools/sync_isolated_projects.sh` 将主干代码单向同步至 `IsolatedProjects/WeChatMiniGame` 与 `IsolatedProjects/DouyinMiniGame` 独立工程分别导入对应 SDK 构建（详见 [多端 SDK 对接与小游戏提审发布手册](PLATFORM_SDK_AND_RELEASE.zh-CN.md)）。
 
-在各自隔离工程的 Unity 顶部菜单栏使用 **HCGF** 工具集：
-
-| 目标平台 | 菜单操作 | 说明 |
+| 目标操作 | Unity 顶部菜单 | 作用说明 |
 |---|---|---|
-| **Android / iOS 原生 App** | `HCGF -> Switch Profile -> Native App (Android / iOS)` | 配置 IL2CPP、ARM64、Medium 裁剪；在 `IAdProvider` 后对接 AppLovin MAX / LevelPlay。 |
-| **微信小游戏** | `HCGF -> Switch Profile -> WeChat Mini Game (WebGL)` | 设置 `HCGF_WECHAT_MINIGAME`、High 裁剪、关闭 WASM C++ 异常、256 MB 内存；安装 `com.qq.weixin.minigame` 自动激活 `HCGF.Platform.WeChat`。 |
-| **抖音小游戏** | `HCGF -> Switch Profile -> Douyin Mini Game (WebGL)` | 设置 `HCGF_DOUYIN_MINIGAME` 与小游戏 WebGL 参数；安装 `com.bytedance.starksdk` 自动激活 `HCGF.Platform.Douyin`（含录屏与侧边栏）。 |
-| **小游戏资源质检** | `HCGF -> Validate Mini-Game Assets` | 自动扫描 `Assets/` 中的 Read/Write 纹理、超大贴图、PCM 长音频与 `Resources/` 残留文件。 |
+| **Android / iOS 原生 App** | `HCGF -> Switch Profile -> Native App (Android / iOS)` | 配置 IL2CPP、ARM64、Medium 代码裁剪，清除小游戏宏定义。 |
+| **微信小游戏** | `HCGF -> Switch Profile -> WeChat Mini Game (WebGL)` | 配置 `HCGF_WECHAT_MINIGAME`、High 裁剪、`ExplicitlyThrownExceptionsOnly` 与 256 MB 线性内存。 |
+| **抖音小游戏** | `HCGF -> Switch Profile -> Douyin Mini Game (WebGL)` | 配置 `HCGF_DOUYIN_MINIGAME` 与 WebGL 小游戏参数，安装 `TTSDK` 后自动激活录屏与侧边栏适配。 |
+| **出包前合规质检** | `HCGF -> Validate Mini-Game Assets` | 一键扫描 IL2CPP DI 构造函数、DI 边界泄漏、违规 `Resources/`、`Build Settings` 场景、贴图/音频规格与 Release 存档默认盐值。 |
 
-继续阅读：[项目介绍与模块索引](INTRODUCTION.zh-CN.md) 或 [架构与多端工程指南](ARCHITECTURE.zh-CN.md)。
+继续阅读：[核心契约与时序速查表](CHEATSHEET.zh-CN.md) · [业务研发实战手册](FEATURE_COOKBOOK.zh-CN.md) · [架构设计指南](ARCHITECTURE.zh-CN.md)

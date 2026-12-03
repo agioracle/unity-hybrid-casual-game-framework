@@ -1,104 +1,399 @@
 using System.Collections.Generic;
+using HCGF.Assets;
 using HCGF.Config;
 using HCGF.Core;
+using HCGF.Core.Events;
 using HCGF.Core.Storage;
 using HCGF.Platform;
 using HCGF.Save;
+using HCGF.Template.DebugTools;
 using HCGF.Template.Economy;
 using HCGF.Template.LiveOps;
 using HCGF.Template.Monetization;
 using HCGF.UI;
 using NUnit.Framework;
+using UnityEngine;
 using VContainer;
 
 namespace HCGF.Template.Tests
 {
-    /// <summary>Integration &amp; unit tests for modular Game Template feature kits (Economy, Monetization, LiveOps).</summary>
+    /// <summary>
+    /// Unit &amp; independence tests for policy-free Tier 2 Template kernels
+    /// (Economy, Monetization, LiveOps CheckIn/Quest, Debug, and Tier 1 RedDotViewBase).
+    /// </summary>
     public sealed class TemplateEditModeTests
     {
         [Test]
-        public void EconomyAndLiveOps_QuestsAdvanceViaEventsAndBubbleRedDots()
-        {
-            var fakeTime = new FakeTimeService { UtcNowSeconds = 86400L * 20 }; // Day 20
-            var storage = new MemoryKeyValueStorage();
-            var builder = new ContainerBuilder();
-            new CoreInstaller().Install(builder);
-            builder.RegisterInstance<ITimeService>(fakeTime);
-            new PlatformInstaller(new PlatformSettings { mockAdDelaySeconds = 0f }).Install(builder);
-            builder.RegisterInstance<IKeyValueStorage>(storage);
-            new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
-            builder.Register<RemoteConfigService>(Lifetime.Singleton).As<IRemoteConfigService>();
-            builder.Register<RedDotService>(Lifetime.Singleton).As<IRedDotService>();
-            new EconomyInstaller(new EconomySettings { initialCoins = 100, maxEnergy = 20 }).Install(builder);
-            new MonetizationInstaller().Install(builder);
-            new LiveOpsInstaller().Install(builder);
-
-            using var resolver = builder.Build();
-            resolver.Resolve<ISaveService>().LoadAll();
-            resolver.Resolve<QuestModel>(); // constructor automatically subscribes to EventBus
-
-            var economy = resolver.Resolve<IEconomyService>();
-            var liveOps = resolver.Resolve<ILiveOpsService>();
-            var monetization = resolver.Resolve<IMonetizationService>();
-            var inventory = resolver.Resolve<InventoryModel>();
-            var redDots = resolver.Resolve<IRedDotService>();
-
-            // Day 20 -> DailyCheckIn red dot is active (1)
-            Assert.AreEqual(1, redDots.GetCount(LiveOpsRedDots.DailyCheckIn));
-            Assert.AreEqual(1, redDots.GetCount(LiveOpsRedDots.LobbyRoot));
-
-            // Spending 40 coins via EconomyService automatically completes the "spend_coins" quest via ItemChangedEvent!
-            Assert.IsTrue(economy.TrySpend(ItemIds.Coin, 40, "test"));
-            Assert.AreEqual(1, redDots.GetCount(LiveOpsRedDots.Quests));
-            Assert.AreEqual(2, redDots.GetCount(LiveOpsRedDots.LobbyRoot));
-
-            // Claiming the quest grants 80 coins and clears quest red dot
-            Assert.IsTrue(liveOps.TryClaimQuest("spend_coins"));
-            Assert.AreEqual(140, inventory.Get(ItemIds.Coin));
-            Assert.AreEqual(0, redDots.GetCount(LiveOpsRedDots.Quests));
-
-            // Purchasing NoAds suppresses interstitials via MonetizationService
-            Assert.IsTrue(monetization.PurchaseNoAdsAsync("remove_ads").GetAwaiter().GetResult());
-            Assert.IsTrue(resolver.Resolve<MonetizationModel>().HasNoAds.CurrentValue);
-            Assert.AreEqual(AdResult.Dismissed, monetization.TryShowInterstitialAsync().GetAwaiter().GetResult());
-        }
-
-        [Test]
-        public void OfflineEarnings_AccumulatesAndCapsCleanly()
+        public void Economy_AtomicBundleSpend_AndMultiResourceDynamicRegen()
         {
             var fakeTime = new FakeTimeService { UtcNowSeconds = 10_000L };
             var storage = new MemoryKeyValueStorage();
+            var dynamicEnergyCap = 20L;
 
-            void BuildAndRun(long nowSec, System.Action<IObjectResolver> act)
+            var builder = new ContainerBuilder();
+            new CoreInstaller().Install(builder);
+            builder.RegisterInstance<ITimeService>(fakeTime);
+            builder.RegisterInstance<IKeyValueStorage>(storage);
+            new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
+            new EconomyInstaller(new EconomySettings
             {
-                fakeTime.UtcNowSeconds = nowSec;
-                var b = new ContainerBuilder();
-                new CoreInstaller().Install(b);
-                b.RegisterInstance<ITimeService>(fakeTime);
-                new PlatformInstaller(new PlatformSettings()).Install(b);
-                b.RegisterInstance<IKeyValueStorage>(storage);
-                new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(b);
-                b.Register<RedDotService>(Lifetime.Singleton).As<IRedDotService>();
-                new EconomyInstaller(new EconomySettings { initialCoins = 0 }).Install(b);
-                new LiveOpsInstaller(new LiveOpsSettings { offlineCoinsPerMinute = 10, offlineMinClaimMinutes = 5, offlineMaxMinutes = 60 }).Install(b);
-                using var r = b.Build();
-                r.Resolve<ISaveService>().LoadAll();
-                act(r);
-                r.Resolve<ISaveService>().SaveDirty();
+                initialItems = new[]
+                {
+                    new ItemStack(ItemIds.Coin, 100),
+                    new ItemStack(ItemIds.Gem, 5),
+                    new ItemStack(ItemIds.Energy, 20),
+                    new ItemStack(ItemIds.Ticket, 3),
+                },
+                regenRules = new[]
+                {
+                    new RegenRule { itemId = ItemIds.Energy, defaultMax = 20, regenSeconds = 60 },
+                    new RegenRule { itemId = ItemIds.Ticket, defaultMax = 3, regenSeconds = 120 },
+                },
+                maxCapacityProvider = id => id == ItemIds.Energy ? dynamicEnergyCap : 0,
+            }).Install(builder);
+
+            using var resolver = builder.Build();
+            resolver.Resolve<ISaveService>().LoadAll();
+
+            var economy = resolver.Resolve<IEconomyService>();
+            var inventory = resolver.Resolve<InventoryModel>();
+
+            // Atomic bundle fails without deducting anything when one item is insufficient
+            Assert.IsFalse(economy.TrySpendBundle(new[]
+            {
+                new ItemStack(ItemIds.Coin, 50),
+                new ItemStack(ItemIds.Gem, 10),
+            }, "craft"));
+            Assert.AreEqual(100, inventory.Get(ItemIds.Coin));
+            Assert.AreEqual(5, inventory.Get(ItemIds.Gem));
+
+            // Duplicate itemIds in the same bundle are summed before affordability check
+            Assert.IsFalse(economy.TrySpendBundle(new[]
+            {
+                new ItemStack(ItemIds.Coin, 60),
+                new ItemStack(ItemIds.Coin, 60),
+            }, "double"));
+            Assert.AreEqual(100, inventory.Get(ItemIds.Coin));
+
+            // Valid atomic bundle succeeds
+            Assert.IsTrue(economy.TrySpendBundle(new[]
+            {
+                new ItemStack(ItemIds.Coin, 40),
+                new ItemStack(ItemIds.Gem, 2),
+            }, "craft"));
+            Assert.AreEqual(60, inventory.Get(ItemIds.Coin));
+            Assert.AreEqual(3, inventory.Get(ItemIds.Gem));
+
+            // Multi-resource regeneration + dynamic capacity override
+            Assert.IsTrue(economy.TrySpend(ItemIds.Energy, 5, "play"));
+            Assert.IsTrue(economy.TrySpend(ItemIds.Ticket, 2, "arena"));
+            Assert.AreEqual(15, inventory.Get(ItemIds.Energy));
+            Assert.AreEqual(1, inventory.Get(ItemIds.Ticket));
+
+            // Advance 180s -> +3 Energy (18), +1 Ticket (2)
+            fakeTime.UtcNowSeconds += 180;
+            inventory.TickAllRegens();
+            Assert.AreEqual(18, inventory.Get(ItemIds.Energy));
+            Assert.AreEqual(2, inventory.Get(ItemIds.Ticket));
+
+            // VIP raises Energy max to 25 -> advancing 600s caps at 25, Ticket caps at 3
+            dynamicEnergyCap = 25L;
+            fakeTime.UtcNowSeconds += 600;
+            inventory.TickAllRegens();
+            Assert.AreEqual(25, inventory.Get(ItemIds.Energy));
+            Assert.AreEqual(3, inventory.Get(ItemIds.Ticket));
+        }
+
+        [Test]
+        public void Monetization_Standalone_RewardedCallback_InterstitialCooldown_AndEntitlements()
+        {
+            var fakeTime = new FakeTimeService { UtcNowSeconds = 1_000L };
+            var storage = new MemoryKeyValueStorage();
+            var allowInterstitial = false;
+
+            var builder = new ContainerBuilder();
+            new CoreInstaller().Install(builder);
+            builder.RegisterInstance<ITimeService>(fakeTime);
+            new PlatformInstaller(new PlatformSettings { mockAdDelaySeconds = 0f, interstitialCooldownSeconds = 0f }).Install(builder);
+            builder.RegisterInstance<IKeyValueStorage>(storage);
+            new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
+            builder.Register<RemoteConfigService>(Lifetime.Singleton).As<IRemoteConfigService>();
+            new MonetizationInstaller(new MonetizationSettings
+            {
+                interstitialMinIntervalSeconds = 60f,
+                resetInterstitialCooldownOnRewarded = true,
+                interstitialGate = _ => allowInterstitial,
+            }).Install(builder);
+
+            // Notice: EconomyInstaller is NOT installed -> Monetization works standalone.
+            using var resolver = builder.Build();
+            resolver.Resolve<ISaveService>().LoadAll();
+
+            var monetization = resolver.Resolve<IMonetizationService>();
+            var model = resolver.Resolve<MonetizationModel>();
+
+            // Tutorial gate blocks interstitial
+            Assert.AreEqual(AdResult.Dismissed, monetization.TryShowInterstitialAsync("post_level").GetAwaiter().GetResult());
+
+            // Gate opens -> interstitial shows
+            allowInterstitial = true;
+            Assert.AreEqual(AdResult.Dismissed, monetization.TryShowInterstitialAsync("post_level").GetAwaiter().GetResult());
+
+            // Within 60s cooldown -> suppressed with Cooldown
+            fakeTime.UtcNowSeconds += 30;
+            Assert.AreEqual(AdResult.Cooldown, monetization.TryShowInterstitialAsync("post_level").GetAwaiter().GetResult());
+
+            // Watching rewarded ad executes arbitrary callback (e.g., revive) and resets interstitial cooldown
+            var revived = false;
+            Assert.IsTrue(monetization.ShowRewardedAsync("revive", () => revived = true).GetAwaiter().GetResult());
+            Assert.IsTrue(revived);
+            Assert.AreEqual(1, model.RewardedAdsWatched.CurrentValue);
+
+            fakeTime.UtcNowSeconds += 40; // only 40s since rewarded -> still in cooldown
+            Assert.AreEqual(AdResult.Cooldown, monetization.TryShowInterstitialAsync("post_level").GetAwaiter().GetResult());
+
+            fakeTime.UtcNowSeconds += 25; // 65s since rewarded -> allowed again
+            Assert.AreEqual(AdResult.Dismissed, monetization.TryShowInterstitialAsync("post_level").GetAwaiter().GetResult());
+
+            // Generic entitlement + NoAds purchase
+            var vipRes = monetization.PurchaseProductAsync("vip_pass", isEntitlement: true).GetAwaiter().GetResult();
+            Assert.IsTrue(vipRes.Success);
+            Assert.IsTrue(model.HasEntitlement("vip_pass"));
+            Assert.IsFalse(model.HasNoAds.CurrentValue);
+
+            Assert.IsTrue(monetization.PurchaseNoAdsAsync().GetAwaiter().GetResult());
+            Assert.IsTrue(model.HasNoAds.CurrentValue);
+            fakeTime.UtcNowSeconds += 120;
+            Assert.AreEqual(AdResult.Dismissed, monetization.TryShowInterstitialAsync("post_level").GetAwaiter().GetResult());
+        }
+
+        [Test]
+        public void LiveOps_CheckInAndQuest_WorkIndependently_WithTimezoneAndOneShotCycle()
+        {
+            // UTC 2026-01-01 16:30 -> UTC+8 2026-01-02 00:30
+            var fakeTime = new FakeTimeService { UtcNowSeconds = 86400L * 20 + 16 * 3600 + 1800 };
+            var storage = new MemoryKeyValueStorage();
+
+            var builder = new ContainerBuilder();
+            new CoreInstaller().Install(builder);
+            builder.RegisterInstance<ITimeService>(fakeTime);
+            builder.RegisterInstance<IKeyValueStorage>(storage);
+            new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
+            builder.Register<RedDotService>(Lifetime.Singleton).As<IRedDotService>();
+            new CheckInInstaller(new CheckInSettings
+            {
+                cycleDays = 2,
+                loopAfterComplete = false,
+                utcOffsetHours = 8,
+                redDotPath = "Home/Newbie7Day",
+            }).Install(builder);
+            new QuestInstaller(new QuestSettings
+            {
+                utcOffsetHours = 8,
+                redDotPath = "Home/DailyTask",
+                dailyQuests = new[] { new QuestDefinition { id = "play_1", target = 1 } },
+            }).Install(builder);
+
+            using var resolver = builder.Build();
+            resolver.Resolve<ISaveService>().LoadAll();
+
+            var checkIn = resolver.Resolve<ICheckInService>();
+            var checkInModel = resolver.Resolve<DailyCheckInModel>();
+            var quests = resolver.Resolve<IQuestService>();
+            var redDots = resolver.Resolve<IRedDotService>();
+
+            Assert.AreEqual(1, redDots.GetCount("Home/Newbie7Day"));
+            Assert.IsTrue(checkIn.TryClaim(out var day1));
+            Assert.AreEqual(1, day1);
+            Assert.IsFalse(checkIn.TryClaim(out _));
+            Assert.AreEqual(0, redDots.GetCount("Home/Newbie7Day"));
+
+            // Next day in UTC+8 -> Day 2 completes the one-shot cycle permanently
+            fakeTime.UtcNowSeconds += 86400L;
+            checkIn.Refresh();
+            Assert.IsTrue(checkIn.TryClaim(out var day2));
+            Assert.AreEqual(2, day2);
+            Assert.IsTrue(checkInModel.IsCompleted.CurrentValue);
+
+            fakeTime.UtcNowSeconds += 86400L;
+            checkIn.Refresh();
+            Assert.IsFalse(checkIn.CanClaim);
+
+            // Quest advances via explicit call & updates custom red-dot path
+            quests.Advance("play_1", 1);
+            Assert.AreEqual(1, redDots.GetCount("Home/DailyTask"));
+            Assert.IsTrue(quests.TryClaim("play_1"));
+            Assert.AreEqual(0, redDots.GetCount("Home/DailyTask"));
+        }
+
+        [Test]
+        public void DebugTools_WorksStandalone_WithoutEconomyOrLiveOps()
+        {
+            var storage = new MemoryKeyValueStorage();
+            var builder = new ContainerBuilder();
+            new CoreInstaller().Install(builder);
+            builder.RegisterInstance<IKeyValueStorage>(storage);
+            new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
+            builder.RegisterInstance<IMemoryPressureService>(new StubMemoryPressureService());
+            new DebugToolsInstaller().Install(builder);
+
+            using var resolver = builder.Build();
+            var registry = resolver.Resolve<IDebugCommandRegistry>();
+            Assert.IsNotNull(registry);
+
+            var invoked = false;
+            using (registry.Register("Test", "Ping", () => invoked = true))
+            {
+                Assert.IsFalse(invoked);
             }
+        }
 
-            // First session anchors offline timestamp at 10,000s
-            BuildAndRun(10_000L, r => Assert.AreEqual(0, r.Resolve<ProgressionModel>().GetPendingOfflineCoins()));
-
-            // 2 hours later -> capped at 60 min * 10 = 600 coins; claiming x2 grants 1200 coins
-            BuildAndRun(10_000L + 7200L, r =>
+        [Test]
+        public void RedDotViewBase_SupportsCustomStyleSubclasses()
+        {
+            var redDots = new RedDotService();
+            var go = new GameObject("CustomArrowRedDot");
+            try
             {
-                var prog = r.Resolve<ProgressionModel>();
-                Assert.AreEqual(600, prog.GetPendingOfflineCoins());
-                var claimed = r.Resolve<ILiveOpsService>().ClaimOfflineEarnings(multiplier: 2);
-                Assert.AreEqual(1200, claimed);
-                Assert.AreEqual(1200, r.Resolve<InventoryModel>().Get(ItemIds.Coin));
-            });
+                var custom = go.AddComponent<CustomArrowRedDotView>();
+                custom.Bind(redDots, "Lobby/Hero");
+                Assert.AreEqual(0, custom.LastCount);
+
+                redDots.SetLeafCount("Lobby/Hero", 3);
+                Assert.AreEqual(3, custom.LastCount);
+                Assert.IsTrue(custom.ArrowVisible);
+
+                redDots.SetLeafCount("Lobby/Hero", 0);
+                Assert.AreEqual(0, custom.LastCount);
+                Assert.IsFalse(custom.ArrowVisible);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        private sealed class CustomArrowRedDotView : RedDotViewBase
+        {
+            public int LastCount { get; private set; } = -1;
+            public bool ArrowVisible { get; private set; }
+
+            protected override void OnRedDotChanged(int count)
+            {
+                LastCount = count;
+                ArrowVisible = count > 0;
+            }
+        }
+
+        [Test]
+        public void Monetization_HonorsOwnCooldownOverPlatformDefault_HandlesClockRollback_AndAvoidsDuplicateAnalytics()
+        {
+            var fakeTime = new FakeTimeService { UtcNowSeconds = 10_000L };
+            var storage = new MemoryKeyValueStorage();
+            var analytics = new RecordingAnalyticsService();
+
+            var builder = new ContainerBuilder();
+            new CoreInstaller().Install(builder);
+            builder.RegisterInstance<ITimeService>(fakeTime);
+            // Keep default PlatformSettings.interstitialCooldownSeconds = 45f while MonetizationSettings uses 20f & resetOnRewarded = false
+            new PlatformInstaller(new PlatformSettings { mockAdDelaySeconds = 0f, interstitialCooldownSeconds = 45f }).Install(builder);
+            builder.RegisterInstance<IAnalyticsService>(analytics);
+            builder.RegisterInstance<IKeyValueStorage>(storage);
+            new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
+            builder.Register<RemoteConfigService>(Lifetime.Singleton).As<IRemoteConfigService>();
+            new MonetizationInstaller(new MonetizationSettings
+            {
+                interstitialMinIntervalSeconds = 20f,
+                resetInterstitialCooldownOnRewarded = false,
+            }).Install(builder);
+
+            using var resolver = builder.Build();
+            resolver.Resolve<ISaveService>().LoadAll();
+            var monetization = resolver.Resolve<IMonetizationService>();
+
+            // 1. Rewarded ad emits "ad_rewarded" once (AdsService) and "ad_reward_claimed" once (MonetizationService)
+            Assert.IsTrue(monetization.ShowRewardedAsync("bonus").GetAwaiter().GetResult());
+            Assert.AreEqual(1, analytics.CountEvent("ad_rewarded"));
+            Assert.AreEqual(1, analytics.CountEvent("ad_reward_claimed"));
+
+            // 2. Because resetInterstitialCooldownOnRewarded == false, interstitial is immediately allowed despite PlatformSettings 45f
+            Assert.AreEqual(AdResult.Dismissed, monetization.TryShowInterstitialAsync("post_level").GetAwaiter().GetResult());
+
+            // 3. Simulate backward clock rollback (-3600s): anchor clamps to nowUtc instead of freezing interstitials for 1h
+            fakeTime.UtcNowSeconds -= 3600L;
+            Assert.AreEqual(AdResult.Cooldown, monetization.TryShowInterstitialAsync("post_level").GetAwaiter().GetResult());
+            fakeTime.UtcNowSeconds += 25L; // 25s >= 20s MonetizationSettings interval (and < 45s PlatformSettings default)
+            Assert.AreEqual(AdResult.Dismissed, monetization.TryShowInterstitialAsync("post_level").GetAwaiter().GetResult());
+        }
+
+        [Test]
+        public void LiveOps_RefreshesOnAppResumeAcrossMidnight_AndEmptyQuestsDoNotDirtyRepeatedly()
+        {
+            var fakeTime = new FakeTimeService { UtcNowSeconds = 86400L * 10 };
+            var storage = new MemoryKeyValueStorage();
+
+            var builder = new ContainerBuilder();
+            new CoreInstaller().Install(builder);
+            builder.RegisterInstance<ITimeService>(fakeTime);
+            builder.RegisterInstance<IKeyValueStorage>(storage);
+            new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
+            builder.Register<RedDotService>(Lifetime.Singleton).As<IRedDotService>();
+            new CheckInInstaller(new CheckInSettings { redDotPath = "Lobby/DailyCheckIn" }).Install(builder);
+            new QuestInstaller(new QuestSettings { redDotPath = "Lobby/Quests" }).Install(builder); // empty dailyQuests
+
+            using var resolver = builder.Build();
+            var save = resolver.Resolve<ISaveService>();
+            save.LoadAll();
+            save.SaveAll();
+
+            var bus = resolver.Resolve<IEventBus>();
+            var checkIn = resolver.Resolve<ICheckInService>();
+            var checkInModel = resolver.Resolve<DailyCheckInModel>();
+            var questModel = resolver.Resolve<QuestTrackerModel>();
+            var redDots = resolver.Resolve<IRedDotService>();
+
+            // Empty dailyQuests must not re-dirty QuestTrackerModel on repeated EnsureDailyReset() calls
+            Assert.IsFalse(questModel.IsDirty);
+            questModel.EnsureDailyReset();
+            Assert.IsFalse(questModel.IsDirty);
+
+            // Claim Day 1 -> CanClaim & red-dot drop to false/0
+            Assert.IsTrue(checkIn.TryClaim(out _));
+            Assert.IsFalse(checkInModel.CanClaim.CurrentValue);
+            Assert.AreEqual(0, redDots.GetCount("Lobby/DailyCheckIn"));
+
+            // Advance 24h while suspended in background, then publish AppPauseEvent(false) (WX.OnShow / TT.OnShow)
+            fakeTime.UtcNowSeconds += 86400L;
+            bus.Publish(new AppPauseEvent(false));
+
+            Assert.IsTrue(checkInModel.CanClaim.CurrentValue);
+            Assert.AreEqual(1, redDots.GetCount("Lobby/DailyCheckIn"));
+        }
+
+        private sealed class RecordingAnalyticsService : IAnalyticsService
+        {
+            private readonly List<string> _events = new List<string>();
+            public void Track(string eventName) => _events.Add(eventName);
+            public void Track(string eventName, IReadOnlyDictionary<string, object> properties) => _events.Add(eventName);
+            public void SetUserProperty(string key, object value) { }
+            public int CountEvent(string eventName)
+            {
+                var n = 0;
+                for (var i = 0; i < _events.Count; i++)
+                {
+                    if (_events[i] == eventName) n++;
+                }
+                return n;
+            }
+        }
+
+        private sealed class StubMemoryPressureService : IMemoryPressureService
+        {
+            public void Register(IMemoryReleasable releasable) { }
+            public void Unregister(IMemoryReleasable releasable) { }
+            public void SetGarbageCollector(System.Action gcCallback) { }
+            public Cysharp.Threading.Tasks.UniTask TrimMemoryAsync(int level = 0) =>
+                Cysharp.Threading.Tasks.UniTask.CompletedTask;
         }
 
         private sealed class FakeTimeService : ITimeService

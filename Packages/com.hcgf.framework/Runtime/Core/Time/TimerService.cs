@@ -32,6 +32,7 @@ namespace HCGF.Core
     {
         private readonly List<TimerEntry> _entries = new List<TimerEntry>(32);
         private int _nextId = 1;
+        private int _stepDepth;
 
         public TimerHandle Schedule(float delaySeconds, Action onComplete, bool unscaled = false)
         {
@@ -80,7 +81,22 @@ namespace HCGF.Core
             }
         }
 
-        public void CancelAll() => _entries.Clear();
+        public void CancelAll()
+        {
+            if (_stepDepth > 0)
+            {
+                for (var i = 0; i < _entries.Count; i++)
+                {
+                    var entry = _entries[i];
+                    entry.Cancelled = true;
+                    entry.Callback = null;
+                    _entries[i] = entry;
+                }
+                return;
+            }
+
+            _entries.Clear();
+        }
 
         public void Tick() => Step(Time.deltaTime, Time.unscaledDeltaTime);
 
@@ -90,57 +106,73 @@ namespace HCGF.Core
             var count = _entries.Count;
             var anyDead = false;
 
-            for (var i = 0; i < count; i++)
+            _stepDepth++;
+            try
             {
-                var entry = _entries[i];
-                if (entry.Cancelled)
+                for (var i = 0; i < count && i < _entries.Count; i++)
                 {
-                    anyDead = true;
-                    continue;
-                }
-
-                entry.Remaining -= entry.Unscaled ? unscaledDelta : scaledDelta;
-                if (entry.Remaining <= 0f)
-                {
-                    var cb = entry.Callback;
-                    if (entry.Repeating)
+                    var entry = _entries[i];
+                    if (entry.Cancelled)
                     {
-                        entry.Remaining += entry.Interval;
-                        if (entry.Remaining < 0f) entry.Remaining = entry.Interval;
+                        anyDead = true;
+                        continue;
+                    }
+
+                    entry.Remaining -= entry.Unscaled ? unscaledDelta : scaledDelta;
+                    if (entry.Remaining <= 0f)
+                    {
+                        var cb = entry.Callback;
+                        if (entry.Repeating)
+                        {
+                            entry.Remaining += entry.Interval;
+                            if (entry.Remaining < 0f) entry.Remaining = entry.Interval;
+                        }
+                        else
+                        {
+                            entry.Cancelled = true;
+                            entry.Callback = null;
+                            anyDead = true;
+                        }
+
+                        _entries[i] = entry;
+                        try
+                        {
+                            cb?.Invoke();
+                        }
+                        catch (Exception e)
+                        {
+                            Log.Exception(e);
+                        }
                     }
                     else
                     {
-                        entry.Cancelled = true;
-                        entry.Callback = null;
-                        anyDead = true;
+                        _entries[i] = entry;
                     }
-
-                    _entries[i] = entry;
-                    try
-                    {
-                        cb?.Invoke();
-                    }
-                    catch (Exception e)
-                    {
-                        Log.Exception(e);
-                    }
-                }
-                else
-                {
-                    _entries[i] = entry;
                 }
             }
-
-            if (anyDead)
+            finally
             {
-                for (var i = _entries.Count - 1; i >= 0; i--)
+                _stepDepth--;
+                if (_stepDepth == 0 && (anyDead || HasCancelledEntries()))
                 {
-                    if (_entries[i].Cancelled) _entries.RemoveAt(i);
+                    for (var i = _entries.Count - 1; i >= 0; i--)
+                    {
+                        if (_entries[i].Cancelled) _entries.RemoveAt(i);
+                    }
                 }
             }
         }
 
-        public void Dispose() => _entries.Clear();
+        public void Dispose() => CancelAll();
+
+        private bool HasCancelledEntries()
+        {
+            for (var i = 0; i < _entries.Count; i++)
+            {
+                if (_entries[i].Cancelled) return true;
+            }
+            return false;
+        }
 
         private struct TimerEntry
         {

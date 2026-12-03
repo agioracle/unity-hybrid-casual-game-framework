@@ -8,7 +8,6 @@ using Game.Features.Result;
 using Game.Features.Shop;
 using Game.Gameplay;
 using HCGF.Assets;
-using HCGF.Template.UI;
 using HCGF.UI;
 using UnityEngine;
 using UnityEngine.UI;
@@ -177,8 +176,9 @@ namespace Game.Bootstrap
             badgeRect.anchoredPosition = new Vector2(340, 42);
             badgeGo.GetComponent<Image>().color = new Color(0.95f, 0.22f, 0.22f, 1f);
             badgeGo.SetActive(false);
-            view.QuestRedDotBadge = view.QuestButton.gameObject.AddComponent<RedDotBadgeWidget>();
-            view.QuestRedDotBadge.Configure(badgeGo);
+            var badge = view.QuestButton.gameObject.AddComponent<RedDotBadgeView>();
+            badge.Configure(badgeGo);
+            view.QuestRedDotBadge = badge;
             return root;
         }
 

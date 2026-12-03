@@ -2,15 +2,18 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Unity Editor productivity, pre-build poka-yoke guardrails, and compliance tooling exposed under the `HCGF/` top menu bar.
+Editor tooling under the top `HCGF/` menu for one-click multi-platform profile switching, build-time poka-yoke guardrails, and mini-game asset compliance scanning.
 
-## Menu Commands & Build Guardrails
+## Menu Commands & Pre-Build Guardrails
 
-- **`HCGF/Switch Profile/Native App (Android | iOS)`**: Switches build target, sets IL2CPP + ARM64 + Medium stripping, and clears mini-game defines.
-- **`HCGF/Switch Profile/WeChat Mini Game (WebGL)`** / **`Douyin Mini Game (WebGL)`**: Switches to WebGL, enables `High` managed stripping, configures `ExplicitlyThrownExceptionsOnly` for safe `UniTask`/save/network `try/catch` handling in Wasm, disables redundant Unity compression, sets single-threaded 256 MB WASM memory, toggles `HCGF_WECHAT_MINIGAME` / `HCGF_DOUYIN_MINIGAME`, and warns if conflicting WeChat + Douyin SDKs are detected in the same project (each mini-game platform must be built from an isolated project/worktree with only its own SDK installed).
+- **`HCGF/Switch Profile/Native App (Android | iOS)`**: Switches active build target, configures IL2CPP + ARM64 + Medium stripping, and clears mini-game defines.
+- **`HCGF/Switch Profile/WeChat Mini Game (WebGL)`** / **`Douyin Mini Game (WebGL)`**: Switches to WebGL, configures `High` stripping, `ExplicitlyThrownExceptionsOnly`, single-threaded 256 MB memory, syncs `HCGF_*_SDK_INSTALLED` defines, and detects conflicting WeChat + Douyin SDK co-installations.
 - **`HCGF/Create Preset FrameworkSettings Assets`**: Generates `FrameworkSettings_App.asset` and `FrameworkSettings_MiniGame.asset` under `Assets/Settings/`.
-- **`HCGF/Validate Mini-Game Assets`**: Scans `Assets/` and runtime assemblies for mini-game memory, stripping, and production pitfalls:
-  - Textures with `Read/Write` enabled or `maxTextureSize > 2048px`, uncompressed PCM audio clips `> 2s`, and stray `Resources/` assets.
-  - **IL2CPP `High`-stripping DI constructor check**: Detects DI-managed runtime classes (`IState`, `IPresenter`, `ISaveable`, `IBootStep`, `IGameEntry`, VContainer entry points, `ICommandHandler`, or `[Preserve]` classes) whose parameterized constructors lack `[VContainer.Inject]` or `[UnityEngine.Scripting.Preserve]`.
-  - **Release Save Salt check**: Warns if any `FrameworkSettings` asset still uses `SaveSettings.DefaultIntegritySalt` (`"hcgf-change-me-per-game"`).
-- **`HcgfBuildPreprocessor` (`IPreprocessBuildWithReport`)**: Automatically runs the IL2CPP DI constructor and Release save-salt checks before every Unity / WeChat / Douyin player build.
+- **`HCGF/Validate Mini-Game Assets`** (`MiniGameAssetValidator`):
+  1. **Texture & Audio Budgets**: Warns on Texture `Read/Write`, `maxTextureSize > 2048`, and uncompressed PCM audio `> 2s`.
+  2. **Forbidden `Resources/` Check**: Flags project assets inside `Assets/**/Resources/` as hard **Errors** (warns on third-party SDK `Resources/`).
+  3. **`Build Settings` Single-Scene Check**: Flags gameplay scenes under `Features/` or multiple enabled boot scenes in `EditorBuildSettings.scenes` as hard **Errors**.
+  4. **IL2CPP `High` Stripping DI Constructor Scanner**: Scans both DI role interfaces (`IState`, `IPresenter`, `ISaveable`, `IBootStep`, `IGameEntry`, VContainer entry points, `ICommandHandler`, `IAsyncCommandHandler`) AND CIL method bodies of all `IInstaller` / `LifetimeScope` `Register*<T>()` calls to catch parameterized constructors missing `[Inject]` or `[Preserve]`.
+  5. **Composition-Root Boundary Check**: Flags any runtime class outside `*Installer` / `LifetimeScope` / `*ContainerBuilderExtensions` that injects or stores `IObjectResolver` or `IContainerBuilder`.
+  6. **Release Save Salt Check**: Warns if `FrameworkSettings` still uses `SaveSettings.DefaultIntegritySalt` (`"hcgf-change-me-per-game"`).
+- **`HcgfBuildPreprocessor` (`IPreprocessBuildWithReport`)**: Runs automatically before every player/mini-game build and throws `BuildFailedException` when any hard compliance error is detected.

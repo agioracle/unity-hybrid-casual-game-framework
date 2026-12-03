@@ -2,20 +2,16 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Pluggable Game Template kit providing a flexible, string-ID driven persistent inventory, reward bundles, and offline/online energy regeneration with zero generic CommandBus bloat.
+Policy-free, zero-cross-kit-dependency Template Feature Kit providing a string-ID persistent inventory, atomic multi-item bundle debits, and multi-resource offline/online regeneration.
 
 ## Key Components
 
-- **`InventoryModel` (`SaveableModel<InventorySaveDto>`)**: Stores arbitrary item/currency balances by `string` ID (`ItemIds.Coin / Gem / Energy / Ticket`, or any custom ID like `"hero_shard"`), exposing `ReadOnlyReactiveProperty<long> Observe(string itemId)` via R3.
-- **`IEconomyService` / `EconomyService`**: Direct, transparent domain methods (`Grant`, `GrantBundle`, `TrySpend`) that mutate `InventoryModel` and publish `ItemChangedEvent` so `Template.LiveOps`, `Template.Monetization`, and `Template.UI` stay 100% decoupled.
-- **Offline/Online Energy Regen**: Powered by `OfflineRegenClock` + `ITimeService` and ticked once per second by `EnergyRegenTicker`.
-- **`EconomyInstaller`**: Installs `EconomySettings`, `InventoryModel`, `EconomyService`, and `EnergyRegenTicker`.
-
-## Quick Usage
-
-```csharp
-new EconomyInstaller(new EconomySettings { initialCoins = 100, maxEnergy = 30 }).Install(builder);
-
-if (_economy.TrySpend(ItemIds.Coin, 50, "upgrade"))
-    _economy.Grant("hero_shard", 3, "chest");
-```
+- **`InventoryModel` (`SaveableModel<InventorySaveDto>`)**:
+  - Stores arbitrary currencies, consumables, keys, and shards keyed by `string` IDs (`ItemIds.Coin / Gem / Energy / Ticket`, extensible with any custom string ID without touching framework enums).
+  - Exposes `ReadOnlyReactiveProperty<long> Observe(string itemId)` and `ReadOnlyReactiveProperty<int> ObserveSecondsToNextRegen(string itemId)` via R3.
+  - Evaluates multiple independent `RegenRule` entries (`defaultMax`, `regenSeconds`) with optional dynamic VIP/pass overrides via `EconomySettings.maxCapacityProvider`.
+- **`IEconomyService` / `EconomyService`**:
+  - Direct, zero-generic-bloat domain methods: `Grant`, `GrantBundle`, `TrySpend`, and atomic `TrySpendBundle` (sums duplicate item IDs before deducting).
+  - Publishes `ItemChangedEvent(itemId, delta, balance, source)` on every credit/debit so quests, flying-coin VFX, and analytics subscribe without coupling.
+- **`ResourceRegenTicker`**: Allocation-free `ITickable` ticking `InventoryModel.TickAllRegens()` once per unscaled second via `OfflineRegenClock` (clock-rollback safe).
+- **`EconomyInstaller`**: Registers `EconomySettings`, `InventoryModel`, `IEconomyService`, and `ResourceRegenTicker`.

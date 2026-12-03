@@ -3,6 +3,7 @@
   "rootNamespace": "HCGF.Template.Tests",
   "references": [
     "HCGF.Core",
+    "HCGF.Assets",
     "HCGF.Config",
     "HCGF.Save",
     "HCGF.UI",
@@ -10,6 +11,7 @@
     "HCGF.Template.Economy",
     "HCGF.Template.Monetization",
     "HCGF.Template.LiveOps",
+    "HCGF.Template.Debug",
     "UniTask",
     "VContainer",
     "R3.Unity",

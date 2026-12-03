@@ -2,48 +2,49 @@
 
 English | [简体中文](QUICKSTART.zh-CN.md)
 
-Get the HCGF framework and Game Template running in **Unity 2022.3.62f3** in under 5 minutes, then learn how to scaffold your first game feature and switch between Native App, WeChat Mini Game, and Douyin Mini Game builds.
+Get the HCGF framework, Feature Kits, and starter game running in **Unity 2022.3.62f3** in under 5 minutes, then learn the standard workflow for building features and switching between Native App, WeChat Mini Game, and Douyin Mini Game profiles.
 
 ---
 
 ## 1. Prerequisites & Opening the Project
 
-1. Install **Unity 2022.3.62f3** (with **Android**, **iOS**, and **WebGL** build support modules as needed).
-2. Open the repository root folder in Unity Hub (`ProjectSettings/ProjectVersion.txt` locks the version to `2022.3.62f3`).
+1. Install **Unity 2022.3.62f3** (include **Android**, **iOS**, and **WebGL** build support modules as needed).
+2. Open the repository root in Unity Hub (`ProjectSettings/ProjectVersion.txt` locks the version to `2022.3.62f3`).
 3. Wait for UPM package resolution (`UniTask`, `VContainer`, `YooAsset`, `R3.Unity`, `Test Framework`).
-   - Core `R3 1.3.1` NuGet DLLs are pre-bundled under `Assets/Packages/`, so the project opens cleanly without entering Safe Mode.
+   - Core `R3 1.3.1` NuGet DLLs are pre-bundled under `Assets/Packages/`, so fresh clones open with zero Safe Mode errors.
 
 ---
 
-## 2. Run the Built-in Hybrid-Casual Sample (2 Minutes)
+## 2. Run the Built-in Hybrid-Casual Starter Game (2 Minutes)
 
-1. Open `Assets/Game/Scenes/Boot.unity` in Unity (pre-configured with `Main Camera` + `Game.Bootstrap.GameLifetimeScope`, see [Assets/Game/README.md](../Assets/Game/README.md)).
+1. Open `Assets/Game/Scenes/Boot.unity` (the **only** scene in `Build Settings`, containing `Main Camera` + `Game.Bootstrap.GameLifetimeScope` — see [Assets/Game/README.md](../Assets/Game/README.md)).
 2. Press **Play**:
-   - **Home Lobby**: View live R3 currency balances, click **CLAIM DAILY BONUS** (watch the Red-Dot clear, Toast appear, and flying coins burst to the HUD), or **UPGRADE POWER**.
-   - **Gameplay**: Spend 5 Energy to enter Boss combat; tap **ATTACK** and test **UNDO MOVE** (`CommandHistory`).
-   - **Result Popup**: Watch the simulated **x3 Rewarded Ad** (`ClaimAdRewardCommand`), then continue through `HybridAdsGate` back to Home.
-   - **GM Panel**: Click the top-left `GM | 60 FPS` pill to add coins/energy, skip levels, trigger low-memory trim, or reset saves.
+   - **Home Lobby (`HomePresenter`)**: Observe live R3 currency balances (`Coins / Gems / Energy`), toggle **LANG: EN / ZH** (`ILocalizationService`), click **CLAIM DAILY BONUS** (`ICheckInService` + `IFlyingRewardService` + `IToastService`), upgrade hero power (`IHeroUpgradeService`), claim ready quests (`IQuestService` + `RedDotBadgeView`), or open the **Shop Popup** (`ShopPopupPresenter`).
+   - **Gameplay (`GameplayState`)**: Spend 5 Energy to enter Boss combat; tap **ATTACK** (spawning pooled `FloatingDamageText` via `IGameObjectPool`) and test **UNDO MOVE** (`CommandHistory`).
+   - **Result (`ResultPopupPresenter`)**: Watch a simulated **x3 Rewarded Ad** (`IMonetizationService.ShowRewardedAsync`), pass through post-level interstitial gating (`TryShowInterstitialAsync`), and return to Home.
+   - **GM Debug Overlay**: Click the top-left `GM | 60 FPS` pill to invoke commands registered on `IDebugCommandRegistry` (`+500 Coins`, `+10 Energy`, `Win Current Level`, `Trigger LowMemory Trim`, `Reset All Saves`).
 
 ---
 
-## 3. Run EditMode Unit Tests
+## 3. Run Unit & Integration Tests
 
 1. Open **Window -> General -> Test Runner**.
-2. Switch to the **EditMode** tab and click **Run All**.
-3. All three EditMode test suites (`HCGF.Tests` for Tier 1 Framework, `HCGF.Template.Tests` for Tier 2 Template Kits, and `Game.Tests` for Tier 3 Game) will execute and pass.
+2. Run **EditMode** tests (`HCGF.Tests`, `HCGF.Template.Tests`, and `Game.Tests`).
+3. Switch to **PlayMode** and run `BootScene_EndToEnd_FullHybridCasualLoop` (`Game.Tests.PlayMode`) to verify the full boot-to-gameplay loop automatically.
 
 ---
 
-## 4. Build Your Own Game on Top of Framework + Template
+## 4. Build Your Own Game on HCGF
 
-### Step A: Create Your Root `LifetimeScope`
+### Step A: Configure Your Root `LifetimeScope` (`Assets/Game/Bootstrap/`)
 
-Create a `Boot.unity` scene with one `GameObject` carrying your subclass of `FrameworkLifetimeScope`, and assign a `FrameworkSettings` asset (generate presets via **HCGF -> Create Preset FrameworkSettings Assets**):
+Subclass `FrameworkLifetimeScope` in `Boot.unity` and assign a `FrameworkSettings` asset (create presets via **HCGF -> Create Preset FrameworkSettings Assets**):
 
 ```csharp
 using HCGF.Bootstrap;
 using HCGF.Core;
 using HCGF.Core.Lifecycle;
+using HCGF.Save;
 using HCGF.Template.DebugTools;
 using HCGF.Template.Economy;
 using HCGF.Template.LiveOps;
@@ -56,14 +57,17 @@ public sealed class MyGameLifetimeScope : FrameworkLifetimeScope
 {
     protected override void ConfigureGame(IContainerBuilder builder)
     {
-        // 1. Pick only the Template Feature Kits your game needs
+        // 1. Install only the policy-free Template Feature Kits your game needs
         new EconomyInstaller().Install(builder);
         new MonetizationInstaller().Install(builder);
-        new LiveOpsInstaller().Install(builder);
+        new CheckInInstaller(new CheckInSettings { cycleDays = 7 }).Install(builder);
+        new QuestInstaller(new QuestSettings()).Install(builder);
         new TemplateUIInstaller().Install(builder);
         new DebugToolsInstaller().Install(builder);
 
-        // 2. Register your MVP Windows, States, Models, Commands, and Entry
+        // 2. Register persistent Models, direct Domain Services, MVP Windows, States, and IGameEntry
+        builder.RegisterSaveable<MyHeroModel>();
+        builder.Register<MyHeroService>(Lifetime.Singleton).As<IMyHeroService>();
         builder.RegisterWindow<MyLobbyPresenter>(new UIWindowConfig("UI/MyLobbyView", UILayer.Screen) { Fullscreen = true });
         builder.RegisterState<MyLobbyState>();
         builder.Register<MyGameEntry>(Lifetime.Singleton).As<IGameEntry>();
@@ -71,28 +75,27 @@ public sealed class MyGameLifetimeScope : FrameworkLifetimeScope
 }
 ```
 
-### Step B: Add a Feature Using Passive MVP + Command + R3
+### Step B: Add Features Using Passive MVP + Domain Service + R3
 
-1. **View (`MonoBehaviour`)**: Subclass `ViewBase` on a prefab with `Canvas + GraphicRaycaster + CanvasGroup`; expose buttons and labels only.
-2. **Model (`SaveableModel<TDto>`)**: Hold `[Serializable]` state + `R3.ReactiveProperty<T>`, call `MarkDirty()` on mutation, and register via `builder.RegisterSaveable<T>()`.
-3. **Command (`readonly struct` + Handler)**: Mutate models strictly inside `ICommandHandler<TCmd, TRes>` registered via `builder.RegisterCommandHandlers<THandler>()`.
-4. **Presenter (`Presenter<TView>` or `Presenter<TView, TArgs>`)**: Wire `View` clicks into `Bindings`, subscribe to `Model` reactive properties in `OpenBindings`, and send commands via `ICommandBus`.
+1. **Model (`SaveableModel<TDto>`)**: Hold `[Serializable]` state + `R3.ReactiveProperty<T>`, expose `ReadOnlyReactiveProperty<T>` publicly, keep mutators `internal`, call `MarkDirty()` after changes, and declare a unique `SaveKey`.
+2. **Domain Service**: Write plain C# methods (e.g., `bool TryUpgrade()`) for standard business logic—**do NOT create boilerplate `Command + Handler` pairs for normal UI actions**. Reserve `IUndoableCommand` for Undo/Redo and `AsyncCommandQueue` for serialized presentation sequences.
+3. **View (`ViewBase`)**: Attach to a prefab root with `Canvas + GraphicRaycaster + CanvasGroup` and place interactive children inside a `SafeAreaFitter` container. Hold serialized widget references only—zero game logic.
+4. **Presenter (`Presenter<TView>` / `Presenter<TView, TArgs>`)**: Annotate its constructor with `[UnityEngine.Scripting.Preserve]`, wire clicks in `OnBind()` (`.AddTo(Bindings)`), subscribe to model properties in `OnOpenAsync(...)` (`.AddTo(OpenBindings)`), and pass `OpenToken` to async calls.
+5. **Peer Isolation**: Place cross-feature interfaces/events in `Assets/Game/Core/` so sibling folders under `Assets/Game/Features/` never reference each other directly.
+
+For complete copy-pasteable code templates, see [Feature Development Cookbook](FEATURE_COOKBOOK.md).
 
 ---
 
-## 5. Multi-Platform Target Switching & Isolated Mini-Game Workspaces
+## 5. Multi-Platform Switching & Isolated Mini-Game Workspaces
 
-> **Important — Do Not Mix Mini-Game SDKs in One Unity Project**: WeChat and Douyin Mini-Game SDKs conflict (WebGL templates, `.jslib` plugins, exporter scripts) and **cannot be imported into the same Unity project simultaneously**. Maintain isolated per-platform build workspaces (e.g., separate `git worktree`s or CI build clones) where each workspace imports only its target platform's SDK:
-> - **WeChat Mini-Game SDK**: [Official Installation Guide](https://developers.weixin.qq.com/minigame/dev/guide/game-engine/unity-webgl-transform/Design/SDKInstaller.html)
-> - **Douyin Mini-Game SDK**: [Official Installation Guide](https://developer.open-douyin.com/docs/resource/zh-CN/mini-game/develop/guide/game-engine/rd-to-SCgame/unity-game-access/install-connect/install-sdk)
+> **Important — Never Mix Mini-Game SDKs**: WeChat (`WX-WASM-SDK-V2`) and Douyin (`com.bytedance.starksdk`) SDKs conflict and **must never be imported into the same Unity project or committed to trunk `Assets/`**. Maintain isolated workspaces (`IsolatedProjects/WeChatMiniGame` and `IsolatedProjects/DouyinMiniGame`, synced via `Tools/sync_isolated_projects.sh` — see [Platform SDK & Release Guide](PLATFORM_SDK_AND_RELEASE.md)).
 
-Use the **HCGF** Unity top menu bar inside each target workspace:
-
-| Target Platform | Menu Action | Notes |
+| Action | Unity Menu | Purpose |
 |---|---|---|
-| **Android / iOS App** | `HCGF -> Switch Profile -> Native App (Android / iOS)` | Configures IL2CPP, ARM64, Medium stripping; plug in AppLovin MAX / LevelPlay behind `IAdProvider`. |
-| **WeChat Mini Game** | `HCGF -> Switch Profile -> WeChat Mini Game (WebGL)` | Sets `HCGF_WECHAT_MINIGAME`, High stripping, no WASM C++ exceptions, 256 MB memory. Install `com.qq.weixin.minigame` to activate `HCGF.Platform.WeChat`. |
-| **Douyin Mini Game** | `HCGF -> Switch Profile -> Douyin Mini Game (WebGL)` | Sets `HCGF_DOUYIN_MINIGAME` + WebGL mini-game settings. Install `com.bytedance.starksdk` to activate `HCGF.Platform.Douyin` (including recorder & sidebar). |
-| **Asset Compliance** | `HCGF -> Validate Mini-Game Assets` | Scans `Assets/` for Read/Write textures, `>2048px` textures, long PCM audio clips, and `Resources/` leftovers before exporting. |
+| **Android / iOS App** | `HCGF -> Switch Profile -> Native App (Android / iOS)` | Sets IL2CPP, ARM64, Medium stripping, and clears mini-game defines. |
+| **WeChat Mini Game** | `HCGF -> Switch Profile -> WeChat Mini Game (WebGL)` | Sets `HCGF_WECHAT_MINIGAME`, High stripping, `ExplicitlyThrownExceptionsOnly`, 256 MB WASM heap. |
+| **Douyin Mini Game** | `HCGF -> Switch Profile -> Douyin Mini Game (WebGL)` | Sets `HCGF_DOUYIN_MINIGAME` + WebGL mini-game settings; activates recorder & sidebar adapters when `TTSDK` is present. |
+| **Pre-Build Guardrail** | `HCGF -> Validate Mini-Game Assets` | Audits IL2CPP DI constructors, DI boundary leaks, forbidden `Resources/`, `Build Settings` scenes, texture/audio budgets, and Release save salts. |
 
-Next, read [INTRODUCTION.md](INTRODUCTION.md) for the full documentation map or [ARCHITECTURE.md](ARCHITECTURE.md) for deep-dive diagrams and performance rules.
+Next: [API & Event Cheatsheet](CHEATSHEET.md) · [Feature Development Cookbook](FEATURE_COOKBOOK.md) · [Architecture Guide](ARCHITECTURE.md)

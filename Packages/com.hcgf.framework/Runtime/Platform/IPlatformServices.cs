@@ -106,6 +106,7 @@ namespace HCGF.Platform
     {
         bool IsRewardedReady(string placement = "default");
         UniTask<AdResult> ShowRewardedAsync(string placement = "default", CancellationToken cancellationToken = default);
+        UniTask<AdResult> ShowInterstitialAsync(string placement = "default", CancellationToken cancellationToken = default);
         UniTask<AdResult> TryShowInterstitialAsync(string placement = "default", CancellationToken cancellationToken = default);
         void ShowBanner(string placement = "default");
         void HideBanner();

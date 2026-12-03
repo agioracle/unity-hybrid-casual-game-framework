@@ -4,15 +4,18 @@ using VContainer.Unity;
 namespace HCGF.Template.DebugTools
 {
     /// <summary>
-    /// Installs the in-game GM / FPS / Memory debug overlay ONLY in Editor and Development Builds.
-    /// Compiles to a zero-overhead no-op in Release / Mini-Game production builds.
+    /// Installs the extensible GM / FPS / Memory debug overlay in Editor and Development Builds.
+    /// In Release / Mini-Game production builds, registers a zero-overhead no-op <see cref="IDebugCommandRegistry"/>.
     /// </summary>
     public sealed class DebugToolsInstaller : IInstaller
     {
         public void Install(IContainerBuilder builder)
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+            builder.Register<DebugCommandRegistry>(Lifetime.Singleton).As<IDebugCommandRegistry>().AsSelf();
             builder.RegisterEntryPoint<GMDebugOverlay>();
+#else
+            builder.Register<NullDebugCommandRegistry>(Lifetime.Singleton).As<IDebugCommandRegistry>();
 #endif
         }
     }

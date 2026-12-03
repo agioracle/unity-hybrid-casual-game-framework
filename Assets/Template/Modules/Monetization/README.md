@@ -2,14 +2,15 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Pluggable Game Template kit implementing Hybrid-Casual IAA + IAP monetization policies and automatic funnel analytics.
+Policy-free IAA + IAP monetization Feature Kit completely decoupled from `Template.Economy` so rewarded ads and purchases can grant any game-specific outcome (revives, rerolls, x3 coins, speed-ups, VIP passes, or NoAds).
 
 ## Key Components
 
-- **`MonetizationModel`**: Persists `HasNoAds` (`ReadOnlyReactiveProperty<bool>`), `RewardedAdsWatched`, and `TotalPurchases`.
+- **`MonetizationModel` (`SaveableModel<MonetizationSaveDto>`)**:
+  - Persists generic non-consumable `ownedEntitlements` (`ObserveEntitlement(id)`, `HasEntitlement(id)`, `HasNoAds`), `RewardedAdsWatched`, and `TotalPurchases`.
 - **`IMonetizationService` / `MonetizationService`**:
-  - `ClaimAdRewardAsync(reward, placement, ct)`: Shows a rewarded video ad, credits items via `IEconomyService`, persists immediately, and publishes `RewardedAdCompletedEvent`.
-  - `PurchaseNoAdsAsync(productId, ct)`: Calls `IIapService.PurchaseAsync`, unlocks `HasNoAds`, hides banners, and tracks `iap_purchase`.
-  - `TryShowInterstitialAsync(placement, ct)` & `TryShowBanner(placement)`: Automatically suppresses forced ads for `NoAds` buyers and honors the remote A/B flag `ads.interstitial_enabled`.
-- **`EconomyAnalyticsBridge`**: Subscribes to `ItemChangedEvent` and automatically reports `economy_earn` / `economy_spend` funnels.
-- **`MonetizationInstaller`**: Single-line installer.
+  - `ShowRewardedAsync(placement, onRewarded, ct)`: Shows a rewarded video ad via `IAdsService`; on `AdResult.Rewarded`, increments lifetime counters, invokes `onRewarded`, flushes dirty saves, publishes `RewardedAdCompletedEvent`, tracks `"ad_reward_claimed"`, and optionally resets the interstitial timer (`resetInterstitialCooldownOnRewarded`).
+  - `PurchaseProductAsync(productId, isEntitlement, onGranted, ct)` & `PurchaseNoAdsAsync(productId, ct)`: Executes `IIapService.PurchaseAsync`, records entitlements, hides banners on `NoAds`, publishes `EntitlementGrantedEvent`, and tracks `"iap_purchase"`.
+  - `RestoreEntitlements(entitlementIds)`: Restores non-consumables on iOS / account login.
+  - `TryShowInterstitialAsync(placement, ct)` & `TryShowBanner(placement)`: Suppresses ads when `HasNoAds` is owned, checks `IRemoteConfigService` (`ads.interstitial_enabled`), evaluates optional `MonetizationSettings.interstitialGate` (e.g., tutorial level grace period), and enforces clock-rollback-safe `interstitialMinIntervalSeconds`.
+- **`MonetizationInstaller`**: Standalone installer requiring only Tier 1 framework contracts.

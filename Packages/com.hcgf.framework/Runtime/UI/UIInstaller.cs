@@ -14,7 +14,9 @@ namespace HCGF.UI
         {
             builder.RegisterInstance(_settings);
             builder.Register<UIRegistry>(Lifetime.Singleton);
-            builder.Register(_ => UIRoot.Create(_settings), Lifetime.Singleton);
+            builder.Register(r => UIRoot.Create(_settings, r.Resolve<HCGF.Core.Events.IEventBus>()), Lifetime.Singleton)
+                .AsSelf()
+                .As<System.IDisposable>();
             builder.Register<UIService>(Lifetime.Singleton).As<IUIService>();
             builder.Register<RedDotService>(Lifetime.Singleton).As<IRedDotService>();
             builder.Register<PopupQueue>(Lifetime.Singleton).As<IPopupQueue>();

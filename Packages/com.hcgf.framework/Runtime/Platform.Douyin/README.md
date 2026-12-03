@@ -8,7 +8,7 @@ Douyin Mini Game (`TTSDK.TT`) adapter package. Compiled only when `HCGF_DOUYIN_M
 
 - **`DouyinStorage`**: Synchronous `TT.Save` / `TT.LoadSaving` KV storage.
 - **`DouyinPlatformService`**: Bridges `TT.GetAppLifeCycle().OnShow`/`OnHide` -> `AppPauseEvent` (unsubscribed on `Dispose()`), computes safe area, and binds `TT.Login`, `TT.ShareAppMessage`, and `TT.TriggerGC`.
-- **`DouyinAdProvider`**: Placement-keyed `TTRewardedVideoAd` cache with clean `OnClose` + `OnError` unsubscription per impression.
+- **`DouyinAdProvider`**: Placement-keyed `TTRewardedVideoAd` slots (single listener registration per slot, cancellation-safe) and single-use `TTInterstitialAd` lifecycle with error fallbacks.
 - **`DouyinGameRecorderService`**: Implements `IGameRecorderService` via `TT.GetGameRecorder()` for Douyin viral gameplay clip recording & sharing.
 - **`DouyinSidebarService`**: Implements `ISidebarService` (`LaunchOptions.Scene == "021036"` + `TT.NavigateToScene("sidebar")`) for Douyin sidebar revisit rewards.
 

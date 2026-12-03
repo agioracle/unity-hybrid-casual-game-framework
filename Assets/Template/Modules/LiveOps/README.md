@@ -2,11 +2,14 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Pluggable Game Template kit for Hybrid-Casual meta retention systems: level progression, 7-day check-in, event-driven daily quests, and offline idle earnings—all wired to `IRedDotService`.
+Policy-free retention state-machine kernels for **Daily Check-In** and **Daily Quests**, supporting custom timezones/reset hours, automatic `IRedDotService` badge updates, and overnight app-resume (`AppPauseEvent(false)`) refresh. Concrete reward tables and genre-specific stage progression stay cleanly in `Assets/Game/`.
 
 ## Key Components
 
-- **`ProgressionModel`**: Persists `CurrentLevel`, `HighestUnlockedLevel`, `WinStreak`, 7-day `CheckInDay`, and `OfflineEarnings` anchor. Automatically updates `LiveOpsRedDots.DailyCheckIn` and `LiveOpsRedDots.OfflineEarnings`.
-- **`QuestModel`**: Resets daily via `ITimeService.UtcDayIndex` using data-driven `LiveOpsSettings.dailyQuests` definitions, and subscribes directly to `LevelFinishedEvent` and `ItemChangedEvent` via `IEventBus` (zero coupling to gameplay classes). Automatically updates `LiveOpsRedDots.Quests`.
-- **`ILiveOpsService` / `LiveOpsService`**: Clean domain methods (`CompleteLevel`, `TryClaimDailyCheckIn`, `TryClaimQuest`, `ClaimOfflineEarnings`) replacing per-button CommandBus boilerplate.
-- **`LiveOpsInstaller`**: Single-line installer (delete the folder and remove this line if your game does not need these retention systems).
+- **`DayKeyUtility`**: Computes timezone- and reset-hour-shifted day keys (`GetDayIndex(utcNowSeconds, utcOffsetHours, resetHourOfDay)`), e.g., `UTC+8` resetting at `05:00`.
+- **Daily Check-In Kernel (`CheckInInstaller`)**:
+  - `DailyCheckInModel` & `ICheckInService` (`CheckInService`): Supports configurable `cycleDays` (7-day, 14-day, 30-day) and `loopAfterComplete` (`true` for recurring login calendars, `false` for one-shot newbie check-ins).
+  - Automatically syncs `CheckInSettings.redDotPath` and publishes `DailyCheckInClaimedEvent(dayNumber)`.
+- **Daily Quest Kernel (`QuestInstaller`)**:
+  - `QuestTrackerModel` & `IQuestService` (`QuestService`): Resets `QuestSettings.dailyQuests` across daily boundaries, advances quest progress via `Advance(questId, delta)`, claims completed quests via `TryClaim(questId)`, updates `QuestSettings.redDotPath`, and publishes `QuestClaimedEvent(questId)`.
+- **Independent Installation**: Install either `new CheckInInstaller(settings).Install(builder)` or `new QuestInstaller(settings).Install(builder)` (or both).

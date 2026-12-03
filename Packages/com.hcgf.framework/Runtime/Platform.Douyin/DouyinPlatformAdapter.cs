@@ -151,68 +151,111 @@ namespace HCGF.Platform.Douyin
     public sealed class DouyinAdProvider : IAdProvider
     {
         private readonly PlatformSettings _settings;
-        private readonly System.Collections.Generic.Dictionary<string, TTRewardedVideoAd> _rewardedAds =
-            new System.Collections.Generic.Dictionary<string, TTRewardedVideoAd>();
+        private readonly Dictionary<string, RewardedSlot> _rewardedSlots =
+            new Dictionary<string, RewardedSlot>();
 
         [UnityEngine.Scripting.Preserve]
         public DouyinAdProvider(PlatformSettings settings) => _settings = settings;
 
         public UniTask InitializeAsync(CancellationToken cancellationToken)
         {
-            if (!string.IsNullOrEmpty(_settings.rewardedAdUnitId)) GetOrCreateRewarded(_settings.rewardedAdUnitId);
+            if (DouyinPlatformService.IsSdkInitialized && !string.IsNullOrEmpty(_settings.rewardedAdUnitId))
+                GetOrCreateRewarded(_settings.rewardedAdUnitId);
             return UniTask.CompletedTask;
         }
 
-        public bool IsRewardedReady(string placement) => !string.IsNullOrEmpty(_settings.ResolveRewardedUnitId(placement));
-        public bool IsInterstitialReady(string placement) => !string.IsNullOrEmpty(_settings.ResolveInterstitialUnitId(placement));
+        public bool IsRewardedReady(string placement)
+            => DouyinPlatformService.IsSdkInitialized && !string.IsNullOrEmpty(_settings.ResolveRewardedUnitId(placement));
+
+        public bool IsInterstitialReady(string placement)
+            => DouyinPlatformService.IsSdkInitialized && !string.IsNullOrEmpty(_settings.ResolveInterstitialUnitId(placement));
 
         public UniTask<AdResult> ShowRewardedAsync(string placement, CancellationToken cancellationToken)
         {
             var unitId = _settings.ResolveRewardedUnitId(placement);
-            if (string.IsNullOrEmpty(unitId)) return UniTask.FromResult(AdResult.NotReady);
+            if (!DouyinPlatformService.IsSdkInitialized || string.IsNullOrEmpty(unitId))
+                return UniTask.FromResult(AdResult.NotReady);
 
-            var ad = GetOrCreateRewarded(unitId);
-            var tcs = new UniTaskCompletionSource<AdResult>();
-
-            void Cleanup()
-            {
-                ad.OnClose -= OnClose;
-                ad.OnError -= OnError;
-            }
-
-            void OnClose(bool ended, int count)
-            {
-                Cleanup();
-                tcs.TrySetResult(ended ? AdResult.Rewarded : AdResult.Dismissed);
-            }
-
-            void OnError(int code, string msg)
-            {
-                Cleanup();
-                Log.Warning("Douyin.Ads", $"Rewarded error {code} ({unitId}): {msg}");
-                tcs.TrySetResult(AdResult.Failed);
-            }
-
-            ad.OnClose += OnClose;
-            ad.OnError += OnError;
-            ad.Show();
-            return tcs.Task.AttachExternalCancellation(cancellationToken);
+            return GetOrCreateRewarded(unitId).ShowAsync(cancellationToken);
         }
 
-        public UniTask<AdResult> ShowInterstitialAsync(string placement, CancellationToken cancellationToken)
-            => UniTask.FromResult(AdResult.NotReady);
+        public async UniTask<AdResult> ShowInterstitialAsync(string placement, CancellationToken cancellationToken)
+        {
+            var unitId = _settings.ResolveInterstitialUnitId(placement);
+            if (!DouyinPlatformService.IsSdkInitialized || string.IsNullOrEmpty(unitId))
+                return AdResult.NotReady;
+
+            var tcs = new UniTaskCompletionSource<AdResult>();
+            TTInterstitialAd ad = null;
+            ad = TT.CreateInterstitialAd(
+                unitId,
+                (code, msg) =>
+                {
+                    Log.Warning("Douyin.Ads", $"Interstitial error {code} ({unitId}): {msg}");
+                    tcs.TrySetResult(AdResult.Failed);
+                },
+                () => tcs.TrySetResult(AdResult.Dismissed),
+                () => ad?.Show());
+
+            using var reg = cancellationToken.Register(() =>
+            {
+                try { ad?.Destroy(); } catch { /* ignored */ }
+                tcs.TrySetCanceled(cancellationToken);
+            });
+
+            return await tcs.Task;
+        }
 
         public void ShowBanner(string placement) { }
         public void HideBanner() { }
 
-        private TTRewardedVideoAd GetOrCreateRewarded(string unitId)
+        private RewardedSlot GetOrCreateRewarded(string unitId)
         {
-            if (!_rewardedAds.TryGetValue(unitId, out var ad))
+            if (!_rewardedSlots.TryGetValue(unitId, out var slot))
             {
-                ad = TT.CreateRewardedVideoAd(unitId, null, null);
-                _rewardedAds[unitId] = ad;
+                slot = new RewardedSlot(unitId);
+                _rewardedSlots[unitId] = slot;
             }
-            return ad;
+            return slot;
+        }
+
+        private sealed class RewardedSlot
+        {
+            private readonly TTRewardedVideoAd _ad;
+            private UniTaskCompletionSource<AdResult> _pending;
+
+            public RewardedSlot(string unitId)
+            {
+                _ad = TT.CreateRewardedVideoAd(unitId, null, null);
+                // Subscribed once per slot so canceled or overlapping impressions never leak listeners.
+                _ad.OnClose += (ended, _) =>
+                {
+                    var tcs = _pending;
+                    _pending = null;
+                    tcs?.TrySetResult(ended ? AdResult.Rewarded : AdResult.Dismissed);
+                };
+                _ad.OnError += (code, msg) =>
+                {
+                    Log.Warning("Douyin.Ads", $"Rewarded error {code} ({unitId}): {msg}");
+                    var tcs = _pending;
+                    _pending = null;
+                    tcs?.TrySetResult(AdResult.Failed);
+                };
+            }
+
+            public async UniTask<AdResult> ShowAsync(CancellationToken ct)
+            {
+                _pending?.TrySetResult(AdResult.Failed);
+                var tcs = new UniTaskCompletionSource<AdResult>();
+                _pending = tcs;
+                using var reg = ct.Register(() =>
+                {
+                    if (ReferenceEquals(_pending, tcs)) _pending = null;
+                    tcs.TrySetCanceled(ct);
+                });
+                _ad.Show();
+                return await tcs.Task;
+            }
         }
     }
 
@@ -307,6 +350,7 @@ namespace HCGF.Platform.Douyin
 
         public UniTask<bool> NavigateToSidebarAsync(CancellationToken cancellationToken = default)
         {
+            if (!DouyinPlatformService.IsSdkInitialized) return UniTask.FromResult(false);
             var tcs = new UniTaskCompletionSource<bool>();
             var data = new JsonData { ["scene"] = "sidebar" };
             TT.NavigateToScene(

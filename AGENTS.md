@@ -3,8 +3,13 @@
 This document is the authoritative engineering guide for both **AI coding agents** and **human developers** working on projects built with **HCGF (Unity Hybrid-Casual Game Framework)** and its **Game Template Feature Kits**.
 
 > **Authoritative Reference Docs**:
+> - API, Boot Timeline & Event Cheatsheet: [Docs/CHEATSHEET.md](Docs/CHEATSHEET.md) ([简体中文](Docs/CHEATSHEET.zh-CN.md))
 > - Architecture & Multi-Platform Guide: [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md) ([简体中文](Docs/ARCHITECTURE.zh-CN.md))
 > - Directory Structure Specification: [Docs/PROJECT_STRUCTURE.md](Docs/PROJECT_STRUCTURE.md) ([简体中文](Docs/PROJECT_STRUCTURE.zh-CN.md))
+> - Feature Development Cookbook: [Docs/FEATURE_COOKBOOK.md](Docs/FEATURE_COOKBOOK.md) ([简体中文](Docs/FEATURE_COOKBOOK.zh-CN.md))
+> - YooAsset, Fonts & Subpackage Guide: [Docs/ASSET_AND_YOOASSET_GUIDE.md](Docs/ASSET_AND_YOOASSET_GUIDE.md) ([简体中文](Docs/ASSET_AND_YOOASSET_GUIDE.zh-CN.md))
+> - SDK Integration & Mini-Game Release Guide: [Docs/PLATFORM_SDK_AND_RELEASE.md](Docs/PLATFORM_SDK_AND_RELEASE.md) ([简体中文](Docs/PLATFORM_SDK_AND_RELEASE.zh-CN.md))
+> - Troubleshooting & QA Checklist: [Docs/TROUBLESHOOTING_AND_QA.md](Docs/TROUBLESHOOTING_AND_QA.md) ([简体中文](Docs/TROUBLESHOOTING_AND_QA.zh-CN.md))
 > - Module Index & Quickstart: [Docs/INTRODUCTION.md](Docs/INTRODUCTION.md) | [Docs/QUICKSTART.md](Docs/QUICKSTART.md)
 
 ---
@@ -55,16 +60,16 @@ Follow [Docs/PROJECT_STRUCTURE.md](Docs/PROJECT_STRUCTURE.md) strictly when crea
   - `Sources/ConfigSource/`: Excel / Luban source spreadsheets & export scripts.
   - `Sources/ArtSource/`: Raw DCC files (`.psd`, `.blend`, `.max`, `.aep`, uncompressed master audio). Never place raw DCC files or Excel files inside `Assets/`.
 - **`Assets/Game/`**:
-  - `Bootstrap/`: Only `GameLifetimeScope` (subclassing `FrameworkLifetimeScope`) and `GameEntry` (`IGameEntry`).
+  - `Bootstrap/`: Only `GameLifetimeScope` (subclassing `FrameworkLifetimeScope`), `GameEntry` (`IGameEntry`), `GameFlowNavigator` (`IGameFlowNavigator`), and boot registration steps (`GameConfigBootStep`).
   - `Core/`: Cross-feature contracts, shared events, and `Core/Configs/Generated/` (auto-generated C# config schemas — never hand-edit).
-  - `Features/<FeatureName>/`: Vertical feature slices containing that feature's `Model`, `Service`, `View`, `Presenter`, and `State`.
+  - `Features/<FeatureName>/`: Vertical feature slices organized as `Scripts/` + `Prefabs/` (large slices like `Gameplay/` group `Scripts/{Core,Entities,UI}/` and hold `Levels/` or `Scenes/`).
+    - Gameplay `.unity` scenes under `Features/Gameplay/Scenes/` must **NEVER** be added to Unity `Build Settings` (they are loaded via `ISceneService`).
+  - `Shared/`: Sibling to `Features/` holding cross-feature reusable entry assets (`Prefabs/`: common popups, Toast, FlyingReward, shared fonts & base atlases) and shared UI widgets (`Scripts/`).
   - `Scenes/Boot.unity`: **The ONLY scene checked in Unity `Build Settings`**. Must contain only `Main Camera` + `GameLifetimeScope`.
   - `Data/`: In-package config data (`Data/Configs/Tables/`, `Data/Configs/Localization/`, and `Data/ConfigManifest.asset`).
-  - `Art/`: Unity-imported art sub-assets (`Models/`, `Materials/`, `Textures/`, `Audio/`) referenced by Prefabs/Scenes/Atlases via GUID.
-  - `Bundles/`: YooAsset Collector root (`Boot/`, `Common/`, `Features/<Name>/`, `Scenes/`, `Levels/`).
-    - Business/level `.unity` scenes under `Bundles/Scenes/` must **NEVER** be added to Unity `Build Settings` (they are loaded via `ISceneService`).
+  - `Art/`: Unity-imported art sub-assets (`Models/`, `Materials/`, `Textures/`, `Audio/`) referenced by Prefabs/Scenes/Atlases via GUID (never loaded directly as YooAsset MainAssets).
   - `Editor/`: Project-specific editor tools (`Game.Editor.asmdef`, Editor platform only).
-  - `Tests/`: `EditMode` unit tests and `PlayMode` integration tests (`Game.Tests.asmdef`).
+  - `Tests/`: `EditMode` unit tests and `PlayMode` integration tests (`Game.Tests.asmdef` / `Game.Tests.PlayMode.asmdef`).
 - **`Assets/Resources/` is STRICTLY FORBIDDEN**: Never place any asset in any `Resources/` folder; it bloats the `< 4 MB` mini-game main package and fails `MiniGameAssetValidator`.
 
 ---
@@ -83,7 +88,7 @@ Follow [Docs/PROJECT_STRUCTURE.md](Docs/PROJECT_STRUCTURE.md) strictly when crea
 - **Root Composition**: Override `ConfigureGame(IContainerBuilder)` in your `FrameworkLifetimeScope` subclass (`Configure` is `sealed`). Always register an `IGameEntry` (`builder.Register<MyGameEntry>(Lifetime.Singleton).As<IGameEntry>()`), otherwise container build fails fast with an actionable error.
 
 ### 4.2 Command Pattern — Avoid Unnecessary Complexity
-- **Prefer direct domain service methods** for standard business actions (e.g., `IEconomyService.Grant/TrySpend`, `ILiveOpsService.CompleteLevel/TryClaimDailyCheckIn`, `IMonetizationService.ClaimAdRewardAsync`, or `HeroUpgradeModel.TryUpgrade`). Do NOT create a boilerplate `XxxCommand` + `XxxCommandHandler` pair for every button click.
+- **Prefer direct domain service methods** for standard business actions (e.g., `IEconomyService.Grant/TrySpend/TrySpendBundle`, `ICheckInService.TryClaim`, `IQuestService.Advance/TryClaim`, `IMonetizationService.ShowRewardedAsync/PurchaseProductAsync`, or `IHeroUpgradeService.TryUpgrade`). Do NOT create a boilerplate `XxxCommand` + `XxxCommandHandler` pair for every button click.
 - **Use `IUndoableCommand` + `CommandHistory`** where Undo/Redo is genuinely required (puzzle/merge/sort/combat undo boosters).
 - **Use `AsyncCommandQueue`** for serialized async presentation sequences (e.g., sequential reward reveals).
 - **Use `ICommandBus`** only when cross-cutting `ICommandInterceptor` pipelines (auditing/throttling/telemetry) are explicitly needed.
@@ -104,12 +109,12 @@ Follow [Docs/PROJECT_STRUCTURE.md](Docs/PROJECT_STRUCTURE.md) strictly when crea
 - **Before any Release / Mini-Game build**: Override `SaveSettings.integritySalt` in `FrameworkSettings` from the default `"hcgf-change-me-per-game"` to a unique project-specific secret.
 
 ### 4.5 Template Feature Kits (`Assets/Template/Modules/`)
-- Install only the kits your game needs inside `ConfigureGame(builder)`:
-  - `new EconomyInstaller().Install(builder);` — string-ID inventory (`ItemIds`), offline/online energy regeneration (`OfflineRegenClock`).
-  - `new MonetizationInstaller().Install(builder);` — NoAds entitlement, rewarded/interstitial/IAP flows, `EconomyAnalyticsBridge`.
-  - `new LiveOpsInstaller().Install(builder);` — level progression/streak, 7-day check-in, data-driven daily quests (`LiveOpsSettings.dailyQuests`), offline earnings.
-  - `new TemplateUIInstaller().Install(builder);` — `IToastService`, `IFlyingRewardService`, `RedDotBadgeWidget`, `LocalizedTextWidget`.
-  - `new DebugToolsInstaller().Install(builder);` — dev-only GM / FPS / Memory overlay (compiles to a zero-byte no-op in Release).
+- All 5 kits are policy-free and mutually decoupled (no cross-kit `.asmdef` dependencies). Install only the kits your game needs inside `ConfigureGame(builder)`:
+  - `new EconomyInstaller(settings).Install(builder);` — string-ID inventory (`ItemIds`), atomic `TrySpendBundle`, and multi-resource configurable regeneration (`RegenRule` + dynamic `maxCapacityProvider`).
+  - `new MonetizationInstaller(settings).Install(builder);` — generic `ShowRewardedAsync(placement, onRewarded)`, interstitial cooldown/gate policy, and generic non-consumable entitlements (`ownedEntitlements` + `HasNoAds`).
+  - `new CheckInInstaller(settings).Install(builder);` / `new QuestInstaller(settings).Install(builder);` — independent timezone-aware Daily Check-In and Quest state-machine kernels (concrete reward tables, event bridging, and stage progression live in `Assets/Game/`).
+  - `new TemplateUIInstaller(settings).Install(builder);` — customizable prefab-backed `IToastService` and `IFlyingRewardService` with arrival callbacks (domain-agnostic `RedDotViewBase` / `LocalizedTextViewBase` live in Tier 1 `HCGF.UI`).
+  - `new DebugToolsInstaller().Install(builder);` — extensible `IDebugCommandRegistry` + dev-only GM / FPS / Memory overlay (zero-overhead no-op in Release).
 - Extend item/currency types by defining new string IDs (never modify framework enums).
 
 ### 4.6 Config & Network
@@ -123,11 +128,11 @@ Follow [Docs/PROJECT_STRUCTURE.md](Docs/PROJECT_STRUCTURE.md) strictly when crea
 1. **Single-Threaded WASM Only**: Never use `System.Threading.Thread`, `Task.Run`, `.Result`, or `.Wait()`. Always use `UniTask` and `CancellationToken`.
 2. **IL2CPP `ManagedStrippingLevel.High` Constructor Preservation**:
    - Putting `[UnityEngine.Scripting.Preserve]` on a `class` ONLY preserves its parameterless constructor, **NOT** parameterized constructors!
-   - **MANDATORY**: Every DI-resolved class with parameterized constructor(s) (`IState`, `IPresenter`, `ISaveable`, `IBootStep`, `IGameEntry`, VContainer entry points, `ICommandHandler`, or any `[Preserve]` service) MUST annotate its constructor directly with `[VContainer.Inject]` or `[UnityEngine.Scripting.Preserve]`.
+   - **MANDATORY**: Every DI-resolved class with parameterized constructor(s) (`IState`, `IPresenter`, `ISaveable`, `IBootStep`, `IGameEntry`, VContainer entry points, `ICommandHandler`, `IAsyncCommandHandler`, or any custom service registered via `Register*<T>()`) MUST annotate its constructor directly with `[VContainer.Inject]` or `[UnityEngine.Scripting.Preserve]` (enforced via IL scanning in `MiniGameAssetValidator`).
 3. **WebGL Exception Support**: Keep `PlayerSettings.WebGL.exceptionSupport = WebGLExceptionSupport.ExplicitlyThrownExceptionsOnly` (configured automatically by `PlatformBuildMenu`) so `UniTask` cancellation and save/network `try/catch` blocks do not trigger Emscripten `abort()`.
 4. **WeChat & Douyin SDK Isolation**:
    - **NEVER** import both WeChat (`WX-WASM-SDK-V2`) and Douyin (`com.bytedance.starksdk`) SDKs into the same Unity project or commit either into the main trunk `Assets/`.
-   - Use separate isolated projects or `git worktree`s per mini-game platform.
+   - Use separate isolated projects (`IsolatedProjects/WeChatMiniGame`, `IsolatedProjects/DouyinMiniGame`, synced via `Tools/sync_isolated_projects.sh`) or `git worktree`s per mini-game platform.
 5. **Memory & GC Hygiene**:
    - Use `Log.Verbose` / `Log.Info` (`[Conditional]` stripped in Release) instead of raw `Debug.Log` with string interpolation.
    - Dispose `AssetLease<T>` deterministically; set `CacheOnClose = false` on heavy or infrequent popups; trigger `IPlatformService.TriggerGC()` on macro state transitions (e.g., entering `HomeState`).

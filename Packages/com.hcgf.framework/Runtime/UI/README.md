@@ -6,22 +6,13 @@ High-performance **Passive View MVP** UI framework built on uGUI, R3, UniTask, a
 
 ## Key Components
 
-- **`ViewBase` / `IView`**: Passive `MonoBehaviour` on a nested `Canvas`. Toggles `Canvas.enabled`, `GraphicRaycaster.enabled`, and `CanvasGroup.blocksRaycasts` instead of `GameObject.SetActive` to eliminate layout rebuilds, hidden raycast traversal, and GC spikes. Supports pluggable `IViewTransition` (e.g. `FadeScaleTransition`).
-- **`Presenter<TView>` & `Presenter<TView, TArgs>`**: Pure C# constructor-injected presenters with `Bindings` (view lifetime), `OpenBindings` (open lifetime), and `OpenToken` (cancelled on close). `IPresenter<TArgs>` enables zero-boxing struct argument passing.
+- **`ViewBase` / `IView`**: Passive `MonoBehaviour` attached to a nested `Canvas`; toggles `Canvas.enabled` + `GraphicRaycaster.enabled` + `CanvasGroup.blocksRaycasts` instead of `GameObject.SetActive` to avoid layout rebuilds and GC spikes; supports pluggable `IViewTransition` (`FadeScaleTransition`).
+- **`Presenter<TView>` / `Presenter<TView, TArgs>`**: Pure C# constructor-injected Presenter providing `Bindings` (view lifetime), `OpenBindings` (open scope), and `OpenToken` (auto-canceled on close). `IPresenter<TArgs>` passes struct payloads with zero boxing.
 - **`IUIService` / `UIService`**:
-  - Multi-layer stack (`Background`, `Screen`, `Popup`, `Overlay`, `Toast`, `Loading`).
-  - Automatic occlusion culling (`SetCovered(true)`) for windows behind `Fullscreen = true` screens.
-  - Transition input blocker (`PushInputBlock`/`PopInputBlock`, disabling its Canvas/Raycaster when idle) and safe close-then-reopen + isolated cancellation handling.
-- **`UIRoot` & `SafeAreaFitter`**: Full-bleed (`0..1`) multi-canvas layer hierarchy so fullscreen backgrounds and dimmers cover notches/capsules cleanly, paired with `UIRoot.CreateSafeAreaContainer` / `SafeAreaFitter` for inner window content (re-querying `SafeAreaProvider` only when screen dimensions or revision change—zero per-frame WASM-to-JS bridge polling).
-- **`IRedDotService` / `RedDotService`**: Pure C# Trie prefix-tree with R3 reactive aggregation (`"Lobby/Shop/Daily"` bubbles to `"Lobby/Shop"` and `"Lobby"`).
-- **`IPopupQueue` / `PopupQueue`**: Priority-ordered async popup scheduler with dynamic `canShow` predicates.
-
-## Quick Usage
-
-```csharp
-// Register in ConfigureGame()
-builder.RegisterWindow<ResultPopupPresenter>(new UIWindowConfig("UI/ResultPopupView", UILayer.Popup));
-
-// Open with zero-boxing struct payload
-await _ui.OpenAsync<ResultPopupPresenter, LevelOutcomeArgs>(new LevelOutcomeArgs(true, 50), ct);
-```
+  - Multi-layer stack (`Background / Screen / Popup / Overlay / Toast / Loading`).
+  - Full-screen occlusion culling (`Fullscreen = true` calls `SetCovered(true)` on covered windows below to eliminate overdraw).
+  - Reference-counted transition `InputBlocker`, safe reopen-while-closing handling, and multi-waiter creation deduplication (`UniTaskCompletionSource`).
+- **`UIRoot` & `SafeAreaFitter`**: Full-bleed (`0..1`) layer canvases paired with inner `UIRoot.CreateSafeAreaContainer` / `SafeAreaFitter` that automatically re-applies on `BootPipeline` SDK init and `AppPauseEvent(false)` (`WX.OnShow` / `TT.OnShow`) without per-frame JS bridge polling, and disposes cleanly with the root `LifetimeScope`.
+- **`IRedDotService` & `RedDotViewBase` (`RedDotBadgeView`)**: O(depth) Trie-based reactive notification badge service and extensible UI binder base class.
+- **`LocalizedTextViewBase` (`LocalizedTextView`)**: Extensible localization text binder refreshing automatically on `LanguageChangedEvent`.
+- **`IPopupQueue` / `PopupQueue`**: Priority-ordered sequential popup scheduler with lazy `canShow` predicates and `Pause / Resume / Clear`.

@@ -24,6 +24,7 @@ namespace HCGF.Assets
     {
         void Register(IMemoryReleasable releasable);
         void Unregister(IMemoryReleasable releasable);
+        void SetGarbageCollector(Action gcCallback);
         UniTask TrimMemoryAsync(int level = 0);
     }
 
@@ -33,6 +34,7 @@ namespace HCGF.Assets
         private readonly IAssetService _assets;
         private readonly IEventBus _bus;
         private readonly List<IMemoryReleasable> _releasables = new List<IMemoryReleasable>(16);
+        private Action _gcCallback = GC.Collect;
         private IDisposable _warningSub;
         private bool _trimming;
 
@@ -56,6 +58,8 @@ namespace HCGF.Assets
 
         public void Unregister(IMemoryReleasable releasable) => _releasables.Remove(releasable);
 
+        public void SetGarbageCollector(Action gcCallback) => _gcCallback = gcCallback ?? GC.Collect;
+
         public async UniTask TrimMemoryAsync(int level = 0)
         {
             if (_trimming) return;
@@ -76,7 +80,7 @@ namespace HCGF.Assets
                 }
 
                 await _assets.UnloadUnusedAsync();
-                GC.Collect();
+                _gcCallback?.Invoke();
             }
             finally
             {

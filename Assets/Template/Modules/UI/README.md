@@ -2,19 +2,14 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Pluggable Game Template kit containing reusable uGUI widgets and pooled visual feedback services.
+Pluggable Template Feature Kit providing customizable Toast notifications and pooled quadratic-bezier flying-reward animations (note: domain-agnostic `RedDotViewBase` / `RedDotBadgeView` and `LocalizedTextViewBase` / `LocalizedTextView` live in Tier 1 `HCGF.UI`).
 
 ## Key Components
 
-- **`RedDotBadgeWidget`**: Binds a UI dot + count label to `IRedDotService.Observe(path)` (zero per-frame polling; auto-disposes on destroy).
-- **`LocalizedTextWidget`**: Binds a `UnityEngine.UI.Text` to `ILocalizationService` and auto-refreshes on `LanguageChangedEvent`.
-- **`IToastService` / `ToastService`**: Zero-prefab floating toast message rendered on `UILayer.Toast` with smooth unscaled fade-out.
-- **`IFlyingRewardService` / `FlyingRewardService`**: Pooled quadratic-bezier coin/gem burst rendered on `UILayer.Overlay`. Completely decoupled from economy math (currency is persisted before the animation plays).
-- **`TemplateUIInstaller`**: Registers `IToastService` and `IFlyingRewardService`.
-
-## Quick Usage
-
-```csharp
-_toast.Show("Daily Check-In claimed!");
-_flying.PlayBurst(fromAnchoredPos, toAnchoredPos, Color.yellow, count: 10);
-```
+- **`IToastService` / `ToastService` (`ToastViewBase`)**:
+  - Renders floating non-blocking notifications on `UILayer.Toast` with smooth fade-out.
+  - Works out-of-the-box with zero assets (procedural fallback bar + optional CJK `TemplateUISettings.customFont`), and swaps cleanly to production art/TMP prefabs via `TemplateUISettings.toastPrefab`.
+- **`IFlyingRewardService` / `FlyingRewardService` (`FlyingRewardRequest`)**:
+  - Pooled quadratic-bezier icon bursts rendered on `UILayer.Overlay`, completely decoupled from economy ledger persistence.
+  - Supports custom `TemplateUISettings.flyingIconPrefab`, per-burst `Sprite` and `Tint`, plus `OnEachArrived` and `OnAllArrived` callbacks for HUD counter roll-ups, punch animations, and throttled SFX.
+- **`TemplateUIInstaller`**: Registers `TemplateUISettings`, `IToastService`, and `IFlyingRewardService`.

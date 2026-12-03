@@ -2,10 +2,10 @@
 
 [English](README.md) | 简体中文
 
-一个模块化、可复用、高性能的 Unity (`2022.3.62f3`) 混合休闲（Hybrid-Casual）游戏框架与模板工程，原生支持一套代码多端发布：
+一个模块化、可复用、高性能的 Unity (`2022.3.62f3`) **三层架构**混合休闲（Hybrid-Casual）游戏框架与起步工程，原生支持一套代码多端交付：
 - **原生移动端 App**（iOS & Android — IL2CPP、60–120 FPS、CDN 热更或单机内置包）
-- **微信小游戏**（WebGL/WASM 单线程、`<4 MB` 首包、流式按需加载、`WX` 同步存储/登录/广告/胶囊安全区/内存预警）
-- **抖音小游戏**（WebGL/WASM、`TTSDK` 同步存储/登录/广告、录屏分享、侧边栏复访入口）
+- **微信小游戏**（WebGL/WASM 单线程、`<4 MB` 首包、流式按需加载、`WX` 同步存储/登录/多广告位/胶囊安全区/低内存预警）
+- **抖音小游戏**（WebGL/WASM、`TTSDK` 同步存储/登录/激励与插屏广告、录屏裂变分享、侧边栏复访领奖）
 
 ---
 
@@ -13,76 +13,70 @@
 
 | 层级 | 选用库 | 选型原因（混合休闲 & 小游戏） |
 |---|---|---|
-| **异步模型** | **UniTask** (`com.cysharp.unitask`) | 零分配结构体 `UniTask<T>`，全程运行在 Unity 主线程 `PlayerLoop`，不依赖 `Thread`，100% 兼容 WebGL / WASM。 |
-| **依赖注入 (IoC)** | **VContainer** (`jp.hadashikick.vcontainer`) | 比 Zenject 快 5–10 倍，极低反射与包体开销，显式 `LifetimeScope` 作用域，对 IL2CPP 裁剪友好。 |
-| **资源管理与热更** | **YooAsset** (`com.tuyoogame.yooasset` 2.3.x) | 原生覆盖编辑器模拟、单机包、App CDN 热更与微信/抖音小游戏虚拟文件系统缓存。 |
-| **响应式状态绑定** | **R3** (`Cysharp.R3` + `R3.Unity`) | 新一代高性能响应式属性（`ReadOnlyReactiveProperty<T>`），实现零轮询的 Model -> Presenter 数据绑定。 |
-| **配置表管线** | `IConfigService`（支持 **Luban** / JSON / 二进制） | 启动期并行异步解析配置表后立即释放原始 `TextAsset` 句柄，节省常驻内存。 |
+| **异步模型** | **UniTask** (`com.cysharp.unitask`) | 零分配结构体 `UniTask<T>`，全程运行在 Unity 主线程 `PlayerLoop`，零 `Thread` 依赖，100% 兼容 WebGL / WASM。 |
+| **依赖注入 (IoC)** | **VContainer** (`jp.hadashikick.vcontainer`) | 严格隔离在装配根（`*Installer` / `Bootstrap`），领域服务保持纯 C#，极低反射开销且对 IL2CPP `High` 裁剪友好。 |
+| **资源管理与热更** | **YooAsset** (`com.tuyoogame.yooasset` 2.3.x) | 经 `IAssetService` 统一封装编辑器模拟、内置包、App CDN 热更与微信/抖音小游戏虚拟文件系统缓存。 |
+| **响应式状态绑定** | **R3** (`Cysharp.R3` + `R3.Unity`) | 高性能 `ReadOnlyReactiveProperty<T>`，实现零每帧轮询的 Model -> Presenter 单向数据绑定。 |
+| **配置表管线** | `IConfigService`（支持 **Luban** / JSON / 二进制） | 启动期并行解析配置表后立即释放原始 `TextAsset` 句柄，最小化小游戏常驻内存。 |
 
 ---
 
-## 采用的设计模式
+## 核心设计理念与模式
 
-1. **MVP 模式（Passive View）**：`SaveableModel<TData>` + 被动 `ViewBase` + 纯 C# `Presenter<TView, TArgs>`，配合 R3 单向数据流与零装箱参数传递。
-2. **命令模式（双形态）**：零 GC 结构体 `ICommandBus`（支持作用域化与全局拦截器）+ `CommandHistory`（撤回/重做）+ `AsyncCommandQueue`（串行异步流程）。
-3. **状态模式（`IGameStateMachine`）**：队列化异步宏观游戏流状态机（`Home -> Gameplay -> Result`）。
-4. **观察者模式（`IEventBus`）**：派发期可安全退订的零分配 `struct` 事件总线。
-5. **策略与适配器模式**：跨端无缝切换 App / 微信 / 抖音底层能力，业务层零平台判断。
-6. **对象池模式（`Pool<T>` / `IGameObjectPool`）**：分帧预算预热（`2.5 ms/帧`）+ 作用域注入与资源句柄自动回收。
-7. **责任链启动管线（`BootPipeline` + `IBootStep`）**：按序加权汇总进度，支持网络阶段自动退避重试。
+1. **三层单向依赖架构**：L1 领域无关 UPM 框架包 -> L2 无策略耦合可插拔模板套件 -> L3 具体游戏业务纵切。
+2. **被动视图 MVP + 直观领域服务（反过度工程）**：
+   - **Model（`SaveableModel<TData>`）**：纯 C# 状态 + R3 响应式属性 + 脏标记与 `.bak` 双槽防损坏存档。
+   - **Domain Service**：90% 常规业务（扣货币、领签到、买礼包、升属性）直接调用普通接口方法（如 `IEconomyService.TrySpend`、`IMonetizationService.ShowRewardedAsync`），`F12` 一键直达逻辑，杜绝为每个按钮编写冗余 `Command + Handler`。
+   - **View（`ViewBase`）**：挂载在嵌套 `Canvas` 上的纯被动组件，通过 `Canvas.enabled` 切换显隐，零业务逻辑。
+   - **Presenter（`Presenter<TView, TArgs>`）**：纯 C# 协调层，区分常驻输入绑定（`Bindings`）、打开期数据订阅（`OpenBindings`）与关闭自动取消令牌（`OpenToken`）。
+3. **克制的命令模式**：仅在真正需要**撤销/重做**（`IUndoableCommand` + `CommandHistory`）、**串行异步演出**（`AsyncCommandQueue`）或跨模块审计拦截（`ICommandBus`）时按需使用。
+4. **队列化异步状态机（`IGameStateMachine`）**：宏观流程（`HomeState -> GameplayState -> ResultState`）串行切换防连点重入。
+5. **零分配结构体事件总线（`IEventBus`）**：静态槽位索引 O(1) 派发，支持回调内安全退订与跨同级特性解耦。
+6. **构建期防呆门禁（Poka-Yoke）**：`MiniGameAssetValidator` 与 `HcgfBuildPreprocessor` 在出包前自动拦截 IL2CPP DI 构造函数被裁剪、`IObjectResolver` 越界泄漏、违规 `Resources/`、多场景误勾选与 Release 默认存档盐值。
 
 ---
 
-## 仓库目录（两层模块化架构）
+## 仓库目录结构（三层架构）
 
 ```text
 unity-hybrid-casual-game-framework/
+├── Packages/
+│   ├── manifest.json                        # 锁定的 UPM 依赖清单（UniTask / VContainer / YooAsset / R3.Unity）
+│   └── com.hcgf.framework/                  # [L1 框架层] 领域无关 UPM 基础框架包 (v0.2.0)
+│       ├── Runtime/                         # Core, Network, Assets, Save, Config, Audio, UI, Platform(.WeChat/.Douyin), Bootstrap
+│       ├── Editor/                          # 多端配置一键切换 & MiniGameAssetValidator + 构建前置强门禁
+│       └── Tests/Editor/                    # 框架层 EditMode 单元测试（HCGF.Tests）
 ├── Assets/
-│   ├── Template/                            # 第二层：可插拔混合休闲游戏模板特性套件
+│   ├── Template/                            # [L2 模板层] 零业务策略耦合的可插拔商业化特性套件
 │   │   ├── Modules/
-│   │   │   ├── Economy/                     # 字符串 ID 通用背包、离线体力恢复、奖励包命令
-│   │   │   ├── Monetization/                # NoAds 权益、HybridAdsGate、激励视频/IAP、漏斗埋点
-│   │   │   ├── LiveOps/                     # 关卡进度/连胜、7 日签到、事件驱动每日任务、离线收益
-│   │   │   ├── UI/                          # 红点角标、多语言文本、Toast、对象池化飞金币动效
-│   │   │   └── Debug/                       # 仅开发期编译的 GM / FPS / 内存调试浮窗（Release 0 字节）
-│   │   └── Tests/Editor/                    # 模板层 EditMode 集成测试
-│   ├── Game/                                # 第三层：具体游戏业务层（Bootstrap / Core / Features / Scenes/Boot.unity / Data / Art / Bundles / Editor / Tests）
-│   ├── Settings/                            # 多端配置预设（FrameworkSettings_App / MiniGame、YooAsset、Rendering）
-│   ├── ThirdParty/                          # 非 UPM 第三方插件
-│   ├── Packages/                            # 预置 R3 1.3.1 NuGet DLL（首次打开零 Safe Mode 报错）
-│   ├── Plugins/                             # 原生插件（Android / iOS / WebGL .jslib）
-│   └── link.xml                             # IL2CPP 代码裁剪保护清单
-├── Sources/                                 # Unity 工程外：ConfigSource（策划源表）与 ArtSource（美术 DCC 源文件）
-├── Tools/                                   # CI/CD 与小游戏导出脚本
-├── Docs/
-│   ├── INTRODUCTION.zh-CN.md                # 总介绍与全模块文档索引
-│   ├── QUICKSTART.zh-CN.md                  # 5 分钟快速上手指南
-│   └── ARCHITECTURE.zh-CN.md                # 架构设计、数据流图与小游戏性能优化清单
-└── Packages/
-    ├── manifest.json                        # UPM 依赖清单
-    └── com.hcgf.framework/                  # 第一层：业务无关 UPM 框架包 (v0.2.0)
-        ├── Runtime/
-        │   ├── Core/                        # EventBus, 作用域 CommandBus, FSM, Pool, TimeService, OfflineRegenClock, TimerService
-        │   ├── Network/                     # WebGL 安全 IHttpService（UnityWebRequest + 重试 + 幂等保护）
-        │   ├── Assets/                      # YooAsset 封装、AssetLease<T>、作用域池、MemoryPressureService、PreloadService
-        │   ├── Save/                        # SaveService、SaveableModel<T> (+迁移)、HMAC 防篡改、ICloudSaveSync
-        │   ├── Config/                      # ConfigService、RemoteConfigService (A/B)、LocalizationService
-        │   ├── Audio/                       # 空闲优先通道池 AudioService、同音效节流、切后台/广告独立静音
-        │   ├── UI/                          # 被动 MVP ViewBase、零装箱 Presenter、UIService、RedDotService、PopupQueue
-        │   ├── Platform/                    # 跨端能力抽象（平台/广告/内购/震动/埋点/录屏/侧边栏）
-        │   ├── Platform.WeChat/             # 微信小游戏适配器（HCGF_WECHAT_MINIGAME）
-        │   ├── Platform.Douyin/             # 抖音小游戏适配器（HCGF_DOUYIN_MINIGAME）
-        │   └── Bootstrap/                   # FrameworkSettings、BootPipeline、FrameworkLifetimeScope
-        ├── Editor/                          # 一键切换 App/微信/抖音配置 & 小游戏资源合规检查器
-        └── Tests/Editor/                    # 框架层纯 EditMode 单元测试
+│   │   │   ├── Economy/                     # 字符串 ID 通用背包、原子组合扣费 TrySpendBundle、多资源离线/在线恢复
+│   │   │   ├── Monetization/                # 通用激励视频回调、内购与非消耗权益、插屏频控门禁与防回拨冷却
+│   │   │   ├── LiveOps/                     # 支时区每日签到（CheckIn）与每日任务（Quest）纯状态机内核 + 红点联动
+│   │   │   ├── UI/                          # 支持自定义 Prefab 的 ToastService 与贝塞尔飞币 FlyingRewardService
+│   │   │   └── Debug/                       # 可扩展命令注册表 IDebugCommandRegistry + 开发期 GM 浮窗（Release 0 字节）
+│   │   └── Tests/Editor/                    # 模板层独立性单元测试（HCGF.Template.Tests）
+│   ├── Game/                                # [L3 业务层] 起步游戏工程（Bootstrap / Core / Scenes/Boot.unity / Data / Art / Shared / Features / Editor / Tests）
+│   ├── Settings/                            # 多端配置预设（FrameworkSettings_App / MiniGame）
+│   ├── Packages/                            # 预置 R3 1.3.1 NuGet DLL（克隆后首次打开零 Safe Mode 报错）
+│   └── link.xml                             # 极简 IL2CPP 防裁剪配置
+├── Sources/                                 # Unity 工程外：ConfigSource（策划源表与导表脚本）与 ArtSource（美术 DCC 源文件）
+├── Tools/                                   # 小游戏隔离工程同步与 CI/CD 辅助脚本
+├── .agents/skills/                          # 项目级 AI Agent 技能包（新建特性脚手架、配表流、小游戏隔离验证）
+├── Docs/                                    # 中英双语完整工程文档、实战 Cookbook 与上线验收清单
+└── AGENTS.md                                # 面向 AI 编程助手与研发团队的权威开发规范与硬性约束
 ```
 
 ---
 
-## 文档导航
+## 文档全景导航
 
-- **[项目介绍与模块文档索引](Docs/INTRODUCTION.zh-CN.md)** — 两层架构理念与全部 18 个模块的 README 索引。
-- **[快速上手指南](Docs/QUICKSTART.zh-CN.md)** — 在 Unity `2022.3.62f3` 中运行示例、跑通测试、创建新游戏与切换多端配置。
-- **[架构与多端工程指南](Docs/ARCHITECTURE.zh-CN.md)** — 依赖拓扑、MVP+Command+R3 时序图与小游戏上线性能清单。
-- **[项目目录结构规范](Docs/PROJECT_STRUCTURE.zh-CN.md)** — 三层模块化目录树（`Sources/`、`Assets/Game/`、`Assets/Template/`、`Packages/`）、场景分包/配置/美术分层、`.asmdef` 依赖规划与多人协作门禁。
-- **[AGENTS.md](AGENTS.md)** — 面向 AI 编程助手与研发团队的完整项目开发指引、框架/模板使用准则与硬性工程约束。
+- **[框架总览与全模块索引](Docs/INTRODUCTION.zh-CN.md)** — 三层架构定位与全部 18 个子模块文档入口。
+- **[5 分钟快速上手指南](Docs/QUICKSTART.zh-CN.md)** — 运行内置游戏闭环、执行测试、开发首个模块与多端切换。
+- **[核心契约、启动时序与事件速查表](Docs/CHEATSHEET.zh-CN.md)** — 一页纸掌握 `BootOrder` 时序、`UILayer` 选型矩阵、全局事件字典与扩展点。
+- **[架构设计与多端工程指南](Docs/ARCHITECTURE.zh-CN.md)** — 依赖拓扑、MVP + Domain Service + R3 数据流与小游戏渲染/内存优化。
+- **[游戏项目目录结构规范](Docs/PROJECT_STRUCTURE.zh-CN.md)** — 场景分包、配置数据流、美术资产归位表、`.asmdef` 边界与协作门禁。
+- **[业务研发实战手册 (Cookbook)](Docs/FEATURE_COOKBOOK.zh-CN.md)** — 新建业务模块、弹窗队列编排、高频对象池、配置导表与存档迁移标准配方。
+- **[YooAsset 分包、热更与小游戏字体指南](Docs/ASSET_AND_YOOASSET_GUIDE.zh-CN.md)** — 从零资源原型平滑切换至真实 YooAsset 资源包、小游戏缓存与 TMP 中文字体方案。
+- **[多端 SDK 对接与小游戏提审发布手册](Docs/PLATFORM_SDK_AND_RELEASE.zh-CN.md)** — 真机广告/内购/埋点接入、微信抖音隔离工程同步导出与平台过审红线。
+- **[常见故障排错与跨职能 QA 验收清单](Docs/TROUBLESHOOTING_AND_QA.zh-CN.md)** — WebGL/IL2CPP/DI 高频报错速查，以及美术/策划/QA 提测上线核对表。
+- **[AGENTS.md](AGENTS.md)** — AI Agent 与人类开发者共同遵循的硬性工程红线。

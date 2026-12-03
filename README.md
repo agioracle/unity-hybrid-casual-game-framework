@@ -2,10 +2,10 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A modular, reusable, high-performance Unity framework purpose-built for **multi-platform Hybrid-Casual games** targeting:
+A modular, reusable, high-performance Unity (`2022.3.62f3`) framework and three-tier starter project purpose-built for **multi-platform Hybrid-Casual games** targeting:
 - **Native Mobile Apps** (iOS & Android — IL2CPP, 60–120 FPS, CDN hot-patching or offline bundles)
-- **WeChat Mini Games (微信小游戏)** (WebGL/WASM single-threaded, `<4 MB` first subpackage, instant streaming, `WX` SDK storage/login/ads/safe-area)
-- **Douyin Mini Games (抖音小游戏)** (WebGL/WASM, `TTSDK` storage/login/ads, gameplay screen recorder viral sharing)
+- **WeChat Mini Games (微信小游戏)** (WebGL/WASM single-threaded, `<4 MB` first package, on-demand streaming, `WX` sync storage/login/ads/capsule safe-area/memory warnings)
+- **Douyin Mini Games (抖音小游戏)** (WebGL/WASM, `TTSDK` sync storage/login/ads, gameplay video recorder sharing, sidebar revisit entry)
 
 ---
 
@@ -13,101 +13,70 @@ A modular, reusable, high-performance Unity framework purpose-built for **multi-
 
 | Layer | Library | Why Chosen for Hybrid-Casual & Mini-Games |
 |---|---|---|
-| **Async / Coroutine Replacement** | **UniTask** (`com.cysharp.unitask`) | Zero-allocation struct `UniTask<T>`, runs entirely on Unity's `PlayerLoop` without `System.Threading.Thread` (100% WebGL / WASM compatible). |
-| **Dependency Injection (IoC)** | **VContainer** (`jp.hadashikick.vcontainer`) | 5–10x faster than Zenject, minimal reflection/codegen footprint, explicit `LifetimeScope` hierarchy, IL2CPP-friendly. |
-| **Asset Management & Hot Update** | **YooAsset** (`com.tuyoogame.yooasset` 2.3.x) | First-class support for Editor simulation, Offline APK/IPA, CDN Host hot-update, and WeChat/Douyin WebGL virtual file-system caching. |
-| **Reactive State Binding** | **R3** (`Cysharp.R3` + `R3.Unity`) | Next-gen reactive properties (`ReadOnlyReactiveProperty<T>`) for zero-boilerplate Model-to-Presenter UI binding without per-frame polling. |
-| **Data / Config Pipeline** | `IConfigService` (**Luban** / JSON / Binary ready) | Pluggable `IConfigSource` loads config assets asynchronously during boot and releases raw `TextAsset` handles immediately. |
+| **Async Model** | **UniTask** (`com.cysharp.unitask`) | Zero-allocation struct `UniTask<T>` running 100% on Unity's main-thread `PlayerLoop` without `System.Threading.Thread` (WebGL / WASM safe). |
+| **Dependency Injection (IoC)** | **VContainer** (`jp.hadashikick.vcontainer`) | Lightweight explicit `LifetimeScope` composition isolated strictly to `*Installer` / `Bootstrap`, keeping domain code pure C# and IL2CPP-stripping friendly. |
+| **Asset Management & Hot Update** | **YooAsset** (`com.tuyoogame.yooasset` 2.3.x) | Unified support for Editor simulation, Offline APK/IPA, CDN Host hot-update, and WeChat/Douyin WebGL virtual file-system caching behind `IAssetService`. |
+| **Reactive State Binding** | **R3** (`Cysharp.R3` + `R3.Unity`) | High-performance `ReadOnlyReactiveProperty<T>` streams for zero-polling Model-to-Presenter UI binding. |
+| **Data / Config Pipeline** | `IConfigService` (**Luban** / JSON / Binary ready) | Parallel boot-time parsing that immediately releases raw `TextAsset` handles to minimize resident memory. |
 
 ---
 
-## Design Patterns Applied
+## Design Principles & Patterns
 
-1. **MVP (Model-View-Presenter — Passive View)**:
-   - **Model** (`SaveableModel<TData>`): Pure C# state + `R3.ReactiveProperty<T>` streams + dirty-flag persistence.
-   - **View** (`ViewBase` / `IView`): Passive `MonoBehaviour` on nested `Canvas`es; exposes `UnityEngine.UI` widgets and plays `IViewTransition` animations. Zero business logic.
-   - **Presenter** (`Presenter<TView>`): Plain C# class injected via VContainer; binds Model observables to View labels and View clicks to Commands.
-2. **Command Pattern (Dual Mode)**:
-   - **CQRS-lite Value Commands** (`ICommandBus`, struct commands + singleton handlers + `ICommandInterceptor`): Every state mutation (`SpendCurrencyCommand`, `CompleteLevelCommand`, `ClaimAdRewardCommand`) flows through one auditable, zero-GC pipeline with automatic analytics and save triggers.
-   - **Undoable & Queued Commands** (`CommandHistory` for puzzle/merge/sort undo boosters; `AsyncCommandQueue` for non-overlapping post-level reward/popup sequences).
-3. **State Pattern (`IGameStateMachine`)**:
-   - Async, DI-resolved macro flow (`Boot -> HomeState -> GameplayState -> ResultState -> HomeState`) with transition queuing and optional `ITickableState`.
-4. **Observer Pattern (`IEventBus`)**:
-   - Zero-allocation `struct` event bus safe against mid-dispatch unsubscription (`AppPauseEvent`, `CurrencyChangedEvent`, `AudioInterruptEvent`).
-5. **Strategy & Adapter Pattern (`HCGF.Platform.*`, `YooInitParametersFactory`, `IKeyValueStorage`)**:
-   - Swaps Native App (`PlayerPrefs`, Mock/MAX Ads, Handheld Haptics), WeChat (`WeChatWASM.WX`), and Douyin (`TTSDK.TT` + `IGameRecorderService`) without touching a single line of gameplay or UI code.
-6. **Object Pool Pattern (`Pool<T>`, `IGameObjectPool`)**:
-   - Frame-sliced async prewarming, VContainer `[Inject]` support on pooled prefabs, cached `IPoolable[]` components, and reference-counted YooAsset handle cleanup.
-7. **Pipeline / Chain of Responsibility (`BootPipeline` + `IBootStep`)**:
-   - Ordered, weighted startup steps with automatic exponential retry for network/CDN stages.
+1. **Three-Tier Unidirectional Architecture**: Domain-Agnostic UPM Framework (`Tier 1`) -> Policy-Free Template Feature Kits (`Tier 2`) -> Concrete Game Vertical Slices (`Tier 3`).
+2. **Passive View MVP + Direct Domain Services**:
+   - **Model** (`SaveableModel<TData>`): Pure C# state + `R3` reactive properties + dirty-flag `.bak`-safe persistence.
+   - **Domain Service**: Direct C# methods (`IEconomyService.TrySpend`, `ICheckInService.TryClaim`, `IMonetizationService.ShowRewardedAsync`) for 90% of business logic—`F12` jumps straight to implementation with zero CQRS generic bloat.
+   - **View** (`ViewBase`): Passive `MonoBehaviour` on nested `Canvas`es (`Canvas.enabled` visibility, zero `SetActive` rebuild spikes).
+   - **Presenter** (`Presenter<TView, TArgs>`): Pure C# class binding `View` inputs (`Bindings`), `Model` streams (`OpenBindings`), and `OpenToken` cancellation.
+3. **Pragmatic Command Pattern**: Reserved strictly for genuine **Undo/Redo** (`IUndoableCommand` + `CommandHistory`), **serialized async sequences** (`AsyncCommandQueue`), or optional cross-cutting interceptor pipelines (`ICommandBus`).
+4. **Queued Async State Machine (`IGameStateMachine`)**: Deterministic macro flow (`HomeState -> GameplayState -> ResultState -> HomeState`).
+5. **Zero-Allocation Struct EventBus (`IEventBus`)**: Array-indexed O(1) dispatch safe against mid-publish unsubscription.
+6. **Multi-Platform Adapter & Poka-Yoke Guardrails**: Build-time `MiniGameAssetValidator` + `HcgfBuildPreprocessor` catch IL2CPP constructor stripping, `IObjectResolver` leaks, forbidden `Resources/`, multi-scene mistakes, and default Release save salts before export.
 
 ---
 
-## Repository Layout (Two-Tier Modular Architecture)
+## Repository Layout (Three-Tier Architecture)
 
 ```text
 unity-hybrid-casual-game-framework/
+├── Packages/
+│   ├── manifest.json                        # Locked UPM dependencies (UniTask, VContainer, YooAsset, R3.Unity)
+│   └── com.hcgf.framework/                  # [Tier 1] Domain-Agnostic UPM Framework Package (v0.2.0)
+│       ├── Runtime/                         # Core, Network, Assets, Save, Config, Audio, UI, Platform(.WeChat/.Douyin), Bootstrap
+│       ├── Editor/                          # Profile switcher (App/WeChat/Douyin) & MiniGameAssetValidator + BuildPreprocessor
+│       └── Tests/Editor/                    # Framework EditMode unit tests (HCGF.Tests)
 ├── Assets/
-│   ├── Template/                            # Tier 2: Pluggable Hybrid-Casual Game Template Feature Kits
+│   ├── Template/                            # [Tier 2] Policy-Free, Mutually Decoupled Feature Kits
 │   │   ├── Modules/
-│   │   │   ├── Economy/                     # ID-driven InventoryModel, Energy regen, RewardBundle commands
-│   │   │   ├── Monetization/                # NoAds权益, HybridAdsGate, ClaimAdReward, IAP, Funnel analytics
-│   │   │   ├── LiveOps/                     # Progression, 7-day Check-In, Event-driven Quests, Offline Earnings
-│   │   │   ├── UI/                          # RedDotBadgeWidget, LocalizedTextWidget, Toast, FlyingReward bursts
-│   │   │   └── Debug/                       # Dev-only GM / FPS / Memory overlay (0 bytes in Release)
-│   │   └── Tests/Editor/                    # Template EditMode integration tests
-│   ├── Game/                                # Tier 3: Concrete Game (Bootstrap, Core, Features, Scenes/Boot.unity, Data, Art, Bundles, Editor, Tests)
-│   ├── Settings/                            # Multi-platform presets (FrameworkSettings_App / MiniGame, YooAsset, Rendering)
-│   ├── ThirdParty/                          # Non-UPM third-party plugins
+│   │   │   ├── Economy/                     # String-ID InventoryModel, atomic TrySpendBundle, multi-resource regen
+│   │   │   ├── Monetization/                # Generic ShowRewardedAsync, PurchaseProductAsync, entitlements & cooldown gate
+│   │   │   ├── LiveOps/                     # Timezone-aware DailyCheckInModel & QuestTrackerModel kernels + RedDot sync
+│   │   │   ├── UI/                          # Prefab-customizable ToastService & bezier FlyingRewardService
+│   │   │   └── Debug/                       # Extensible IDebugCommandRegistry + dev-only GM overlay (0 bytes in Release)
+│   │   └── Tests/Editor/                    # Template EditMode unit tests (HCGF.Template.Tests)
+│   ├── Game/                                # [Tier 3] Concrete Game Starter (Bootstrap, Core, Scenes/Boot.unity, Data, Art, Shared, Features, Editor, Tests)
+│   ├── Settings/                            # Multi-platform presets (FrameworkSettings_App / MiniGame)
 │   ├── Packages/                            # Pre-bundled R3 1.3.1 NuGet DLLs (zero Safe Mode on fresh clone)
-│   ├── Plugins/                             # Native plugins (Android / iOS / WebGL .jslib)
-│   └── link.xml                             # IL2CPP managed stripping preservation
-├── Sources/                                 # Outside Assets/: ConfigSource (Excel/Luban) & ArtSource (DCC masters)
-├── Tools/                                   # CI/CD & mini-game export scripts
-├── Docs/
-│   └── ARCHITECTURE.md                      # Deep-dive architecture, data flow, and mini-game optimization guide
-└── Packages/
-    ├── manifest.json                        # UPM dependencies (UniTask, VContainer, YooAsset, R3.Unity)
-    └── com.hcgf.framework/                  # Tier 1: Domain-Agnostic UPM Framework Package (v0.2.0)
-        ├── Runtime/
-        │   ├── Core/                        # EventBus, Scoped CommandBus, FSM, Pool, TimeService, OfflineRegenClock, TimerService
-        │   ├── Network/                     # WebGL-safe IHttpService (UnityWebRequest + retries + JSON)
-        │   ├── Assets/                      # YooAsset facade, AssetLease<T>, Scoped Pool, MemoryPressureService, PreloadService
-        │   ├── Save/                        # SaveService, SaveableModel<T> (+Migrate), IntegritySerializer (HMAC), ICloudSaveSync
-        │   ├── Config/                      # ConfigService, RemoteConfigService (A/B), LocalizationService
-        │   ├── Audio/                       # Voice-pooled AudioService, idle-first selection, ad/pause isolation
-        │   ├── UI/                          # MVP ViewBase, zero-boxing Presenter<TView,TArgs>, UIService, RedDotService, PopupQueue
-        │   ├── Platform/                    # IPlatformService, AdsService (+placements), IAP, Haptics, Sidebar
-        │   ├── Platform.WeChat/             # WeChat Mini Game adapter (HCGF_WECHAT_MINIGAME)
-        │   ├── Platform.Douyin/             # Douyin Mini Game adapter (HCGF_DOUYIN_MINIGAME)
-        │   └── Bootstrap/                   # FrameworkSettings, BootPipeline, FrameworkLifetimeScope
-        ├── Editor/                          # Profile switcher (App/WeChat/Douyin) & MiniGameAssetValidator
-        └── Tests/Editor/                    # Pure Framework EditMode unit tests
+│   └── link.xml                             # Minimal IL2CPP preservation
+├── Sources/                                 # Outside Assets/: ConfigSource (JSON/Excel/Luban) & ArtSource (raw DCC files)
+├── Tools/                                   # Isolated mini-game workspace sync & CI/CD helper scripts
+├── .agents/skills/                          # Workspace AI Agent skills (feature scaffolding, config pipeline, mini-game verification)
+├── Docs/                                    # Bilingual (EN / zh-CN) engineering guides, cookbooks, and release checklists
+└── AGENTS.md                                # Authoritative guide & hard constraints for AI agents and developers
 ```
 
 ---
 
-## Documentation
+## Documentation Map
 
-- **[Introduction & Module Index](Docs/INTRODUCTION.md)** — Full overview of the two-tier architecture and links to every module's `README.md`.
-- **[Quickstart Guide](Docs/QUICKSTART.md)** — Setup in Unity `2022.3.62f3`, running the Sample, creating a new game from Template kits, and switching App / WeChat / Douyin build profiles.
-- **[Architecture & Multi-Platform Guide](Docs/ARCHITECTURE.md)** — Dependency diagrams, MVP + Command + R3 data flow, UI optimization, and mini-game production checklist.
-- **[Project Directory Structure Specification](Docs/PROJECT_STRUCTURE.md)** — Modular three-tier directory layout (`Sources/`, `Assets/Game/`, `Assets/Template/`, `Packages/`), scene/config/art boundaries, `.asmdef` DAG, and team collaboration rules.
-- **[AGENTS.md](AGENTS.md)** — Complete development guide and hard engineering constraints for AI coding agents and human developers.
-
----
-
-## Quick Start (5 Minutes)
-
-1. Open this folder in **Unity 2022.3.62f3**. UPM packages (`UniTask`, `VContainer`, `YooAsset`, `R3.Unity`) resolve automatically, and `R3` core NuGet DLLs are pre-bundled under `Assets/Packages/`.
-2. Open `Assets/Game/Scenes/Boot.unity` (pre-wired with `Game.Bootstrap.GameLifetimeScope` — [Assets/Game/README.md](Assets/Game/README.md)).
-3. Press **Play**:
-   - Claim your daily bonus or upgrade Tap Power on the **Home Screen** (MVP + R3 reactive bindings).
-   - Spend 5 Energy to enter **Gameplay**, tap to damage the boss, and test **Undo Move** (`CommandHistory`).
-   - Clear the boss to open the **Result Popup**, watch a simulated **x3 Rewarded Ad** (`ClaimAdRewardCommand`), and return to Home.
-4. Switch target profiles anytime from the top menu:
-   - `HCGF -> Switch Profile -> Native App (Android / iOS)`
-   - `HCGF -> Switch Profile -> WeChat Mini Game (WebGL)`
-   - `HCGF -> Switch Profile -> Douyin Mini Game (WebGL)`
-
-See [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md) for the complete architecture guide, diagrams, and WeChat/Douyin mini-game production checklist.
+- **[Introduction & Module Index](Docs/INTRODUCTION.md)** — Three-tier overview and index of all 18 module `README`s.
+- **[Quickstart Guide](Docs/QUICKSTART.md)** — Run the starter game in 2 minutes, execute tests, scaffold features, and switch build profiles.
+- **[API, Boot Timeline & Event Cheatsheet](Docs/CHEATSHEET.md)** — Single-page reference for `BootOrder`, `UILayer` matrix, built-in events, and extension seams.
+- **[Architecture & Multi-Platform Guide](Docs/ARCHITECTURE.md)** — Dependency DAG, MVP + Domain Service + R3 data flow, and WebGL optimization rules.
+- **[Project Directory Structure Specification](Docs/PROJECT_STRUCTURE.md)** — Scene/config/art asset routing, `.asmdef` boundaries, and team ownership.
+- **[Feature Development Cookbook](Docs/FEATURE_COOKBOOK.md)** — End-to-end copy-pasteable recipes (new feature slice, popup queue, object pooling, configs, save migration).
+- **[YooAsset, Fonts & Subpackage Guide](Docs/ASSET_AND_YOOASSET_GUIDE.md)** — Graduating from procedural demo to YooAsset bundles, WeChat/Douyin VFS caching, and CJK TMP fonts.
+- **[Platform SDK & Mini-Game Release Guide](Docs/PLATFORM_SDK_AND_RELEASE.md)** — Integrating real Ads/IAP/Analytics SDKs, isolated WeChat/Douyin workspaces, and store/review compliance.
+- **[Troubleshooting & QA Checklist](Docs/TROUBLESHOOTING_AND_QA.md)** — Common WebGL/IL2CPP/DI failure fixes plus Artist/Designer/QA pre-release checklists.
+- **[AGENTS.md](AGENTS.md)** — Hard architectural constraints and coding rules for AI coding agents and human engineers.

@@ -89,6 +89,8 @@ namespace HCGF.Platform.WeChat
         private Vector2Int _cachedSafeScreen;
         private Rect _cachedSafeRect;
 
+        internal static bool IsSdkInitialized { get; private set; }
+
         [UnityEngine.Scripting.Preserve]
         public WeChatPlatformService(IEventBus bus, PlatformSettings settings)
         {
@@ -99,13 +101,25 @@ namespace HCGF.Platform.WeChat
         public PlatformKind Kind => PlatformKind.WeChatMiniGame;
         public bool IsMiniGame => true;
         public string AppVersion => Application.version;
-        public string SystemLanguage => WX.GetWindowInfo()?.ToString() ?? Application.systemLanguage.ToString();
+        public string SystemLanguage
+        {
+            get
+            {
+#if UNITY_EDITOR
+                if (!Application.isPlaying) return Application.systemLanguage.ToString();
+#endif
+                if (!IsSdkInitialized) return Application.systemLanguage.ToString();
+                var lang = WX.GetAppBaseInfo()?.language;
+                return !string.IsNullOrEmpty(lang) ? lang : Application.systemLanguage.ToString();
+            }
+        }
 
         public UniTask InitializeAsync(CancellationToken cancellationToken)
         {
             var tcs = new UniTaskCompletionSource();
             WX.InitSDK(code =>
             {
+                IsSdkInitialized = true;
                 Log.Info("WeChat", $"WX.InitSDK completed ({code})");
                 _onShow = _ =>
                 {
@@ -132,6 +146,7 @@ namespace HCGF.Platform.WeChat
 #if UNITY_EDITOR
             if (!Application.isPlaying) return Screen.safeArea;
 #endif
+            if (!IsSdkInitialized) return Screen.safeArea;
             if (_cachedSafeScreen.x == Screen.width && _cachedSafeScreen.y == Screen.height && _cachedSafeRect.width > 0f)
                 return _cachedSafeRect;
 
@@ -325,6 +340,7 @@ namespace HCGF.Platform.WeChat
                 });
                 _ad.OnClose(res =>
                 {
+                    Ready = false;
                     var rewarded = res != null && res.isEnded;
                     var tcs = _pending;
                     _pending = null;
@@ -333,21 +349,27 @@ namespace HCGF.Platform.WeChat
                 });
             }
 
-            public UniTask<AdResult> ShowAsync(CancellationToken ct)
+            public async UniTask<AdResult> ShowAsync(CancellationToken ct)
             {
                 _pending?.TrySetResult(AdResult.Failed);
+                Ready = false;
                 var tcs = new UniTaskCompletionSource<AdResult>();
                 _pending = tcs;
+                using var reg = ct.Register(() =>
+                {
+                    if (ReferenceEquals(_pending, tcs)) _pending = null;
+                    tcs.TrySetCanceled(ct);
+                });
                 _ad.Show(
                     _ => { },
                     err =>
                     {
                         Log.Warning("WeChat.Ads", $"Rewarded Show rejected: {err?.errMsg}");
-                        _pending = null;
+                        if (ReferenceEquals(_pending, tcs)) _pending = null;
                         tcs.TrySetResult(AdResult.Failed);
                         _ad.Load();
                     });
-                return tcs.Task.AttachExternalCancellation(ct);
+                return await tcs.Task;
             }
         }
 
@@ -375,20 +397,25 @@ namespace HCGF.Platform.WeChat
                 });
             }
 
-            public UniTask<AdResult> ShowAsync(CancellationToken ct)
+            public async UniTask<AdResult> ShowAsync(CancellationToken ct)
             {
                 _pending?.TrySetResult(AdResult.Failed);
                 var tcs = new UniTaskCompletionSource<AdResult>();
                 _pending = tcs;
+                using var reg = ct.Register(() =>
+                {
+                    if (ReferenceEquals(_pending, tcs)) _pending = null;
+                    tcs.TrySetCanceled(ct);
+                });
                 _ad.Show(
                     _ => { },
                     err =>
                     {
                         Log.Warning("WeChat.Ads", $"Interstitial Show rejected: {err?.errMsg}");
-                        _pending = null;
+                        if (ReferenceEquals(_pending, tcs)) _pending = null;
                         tcs.TrySetResult(AdResult.Failed);
                     });
-                return tcs.Task.AttachExternalCancellation(ct);
+                return await tcs.Task;
             }
         }
     }

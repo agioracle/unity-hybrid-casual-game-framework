@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Cysharp.Threading.Tasks;
+using HCGF.Assets;
 using HCGF.Bootstrap;
 using HCGF.Config;
 using HCGF.Core;
@@ -505,6 +508,451 @@ namespace HCGF.Tests
             finally
             {
                 UnityEngine.Object.DestroyImmediate(settings);
+            }
+        }
+
+        [Test]
+        public void TimerService_CancelAllInsideCallback_DoesNotThrowAndAllowsReschedule()
+        {
+            var timers = new TimerService();
+            var log = new List<string>();
+
+            timers.Schedule(0.5f, () =>
+            {
+                log.Add("first");
+                timers.CancelAll();
+                timers.Schedule(0.5f, () => log.Add("rescheduled"));
+            });
+            timers.Schedule(0.5f, () => log.Add("cancelled_sibling"));
+
+            Assert.DoesNotThrow(() => timers.Step(0.6f, 0.6f));
+            Assert.AreEqual(new[] { "first" }, log);
+
+            timers.Step(0.6f, 0.6f);
+            Assert.AreEqual(new[] { "first", "rescheduled" }, log);
+        }
+
+        [Test]
+        public void SafeAreaFitter_ReappliesOnInvalidateAll_AndUIRootDisposesCleanly()
+        {
+            var prevProvider = SafeAreaFitter.SafeAreaProvider;
+            var bus = new EventBus();
+            var root = UIRoot.Create(new UISettings(), bus);
+            try
+            {
+                var currentSafe = new Rect(0, 0, Screen.width, Screen.height);
+                SafeAreaFitter.SafeAreaProvider = () => currentSafe;
+
+                var container = UIRoot.CreateSafeAreaContainer(root.GetLayer(UILayer.Screen));
+                var fitter = container.GetComponent<SafeAreaFitter>();
+                Assert.AreEqual(1f, container.anchorMax.y, 0.001f);
+                Assert.IsFalse(fitter.NeedsRefresh);
+
+                // Simulate mini-game capsule inset changing without Screen.width/height changing:
+                currentSafe = new Rect(0, 0, Screen.width, Screen.height * 0.85f);
+                fitter.Refresh(); // Not invalidated yet -> cached anchor remains 1.0
+                Assert.AreEqual(1f, container.anchorMax.y, 0.001f);
+
+                bus.Publish(new AppPauseEvent(false)); // triggers SafeAreaFitter.InvalidateAll() via UIRoot
+                Assert.IsTrue(fitter.NeedsRefresh);
+                fitter.Refresh(); // Equivalent to next PlayMode Update() tick
+                Assert.AreEqual(0.85f, container.anchorMax.y, 0.01f);
+            }
+            finally
+            {
+                SafeAreaFitter.SafeAreaProvider = prevProvider;
+                root.Dispose();
+            }
+
+            Assert.IsTrue(root == null || root.gameObject == null);
+            Assert.IsNull(GameObject.Find("[HCGF.UIRoot]"));
+        }
+
+        private sealed class FakePreloadAssetService : IAssetService
+        {
+            public bool IsInitialized { get; set; }
+            public long BytesPerTag = 1024;
+            public bool NextDownloadResult = false;
+            public int DownloadAttempts;
+
+            public UniTask InitializeAsync(IProgress<float> progress, CancellationToken cancellationToken)
+            {
+                IsInitialized = true;
+                return UniTask.CompletedTask;
+            }
+
+            public long GetDownloadBytes(params string[] tags)
+            {
+                if (!IsInitialized) throw new InvalidOperationException("Not initialized");
+                return BytesPerTag;
+            }
+
+            public UniTask<bool> DownloadAsync(string[] tags, IProgress<float> progress = null, CancellationToken cancellationToken = default)
+            {
+                DownloadAttempts++;
+                return UniTask.FromResult(NextDownloadResult);
+            }
+
+            public UniTask<AssetLease<T>> LoadAsync<T>(string location, CancellationToken cancellationToken = default) where T : UnityEngine.Object
+                => throw new NotImplementedException();
+
+            public UniTask<GameObject> InstantiateAsync(string location, Transform parent = null, CancellationToken cancellationToken = default)
+                => throw new NotImplementedException();
+
+            public bool IsLocationValid(string location) => true;
+
+            public UniTask UnloadUnusedAsync() => UniTask.CompletedTask;
+        }
+
+        [Test]
+        public void PreloadService_RetriesFailedOrPrematureTags_AndDeduplicatesCompletedTags()
+        {
+            var assets = new FakePreloadAssetService { IsInitialized = false, NextDownloadResult = false };
+            using var preload = new PreloadService(assets);
+
+            // 1. Enqueued before AssetsBootStep initializes -> deferred without permanent suppression
+            preload.EnqueueTags("level_02");
+            Assert.AreEqual(0, assets.DownloadAttempts);
+
+            // 2. Initialized, first attempt fails -> eligible for retry
+            assets.IsInitialized = true;
+            preload.Pause();
+            preload.Resume();
+            Assert.AreEqual(1, assets.DownloadAttempts);
+
+            // 3. Re-enqueue after transient failure -> retries and succeeds
+            assets.NextDownloadResult = true;
+            preload.EnqueueTags("level_02");
+            Assert.AreEqual(2, assets.DownloadAttempts);
+
+            // 4. Subsequent enqueue of completed tag is deduplicated
+            preload.EnqueueTags("level_02");
+            Assert.AreEqual(2, assets.DownloadAttempts);
+        }
+
+        private sealed class OrderTrackingAssetService : IAssetService
+        {
+            private readonly List<string> _order;
+            public OrderTrackingAssetService(List<string> order) => _order = order;
+            public bool IsInitialized => true;
+            public UniTask InitializeAsync(IProgress<float> progress, CancellationToken cancellationToken) => UniTask.CompletedTask;
+            public long GetDownloadBytes(params string[] tags) => 0;
+            public UniTask<bool> DownloadAsync(string[] tags, IProgress<float> progress = null, CancellationToken cancellationToken = default) => UniTask.FromResult(true);
+            public UniTask<AssetLease<T>> LoadAsync<T>(string location, CancellationToken cancellationToken = default) where T : UnityEngine.Object => throw new NotImplementedException();
+            public UniTask<GameObject> InstantiateAsync(string location, Transform parent = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+            public bool IsLocationValid(string location) => false;
+            public UniTask UnloadUnusedAsync()
+            {
+                _order.Add("unload_unused");
+                return UniTask.CompletedTask;
+            }
+        }
+
+        private sealed class OrderTrackingReleasable : IMemoryReleasable
+        {
+            private readonly List<string> _order;
+            public OrderTrackingReleasable(List<string> order) => _order = order;
+            public void ReleaseMemory(int level) => _order.Add($"release_{level}");
+        }
+
+        [Test]
+        public void MemoryPressureService_RunsPlatformGcOnceAfterAssetUnload()
+        {
+            var order = new List<string>();
+            var bus = new EventBus();
+            using var mem = new MemoryPressureService(new OrderTrackingAssetService(order), bus);
+            mem.Initialize();
+            mem.Register(new OrderTrackingReleasable(order));
+            mem.SetGarbageCollector(() => order.Add("platform_gc"));
+
+            mem.TrimMemoryAsync(1).GetAwaiter().GetResult();
+            Assert.AreEqual(new[] { "release_1", "unload_unused", "platform_gc" }, order);
+        }
+
+        private sealed class DelayedPrefabAssetService : IAssetService
+        {
+            public readonly UniTaskCompletionSource<bool> Gate = new UniTaskCompletionSource<bool>();
+            public GameObject Prefab;
+            public bool IsInitialized => true;
+            public UniTask InitializeAsync(IProgress<float> progress, CancellationToken cancellationToken) => UniTask.CompletedTask;
+            public long GetDownloadBytes(params string[] tags) => 0;
+            public UniTask<bool> DownloadAsync(string[] tags, IProgress<float> progress = null, CancellationToken cancellationToken = default) => UniTask.FromResult(true);
+            public async UniTask<AssetLease<T>> LoadAsync<T>(string location, CancellationToken cancellationToken = default) where T : UnityEngine.Object
+            {
+                await Gate.Task;
+                return new AssetLease<T>(Prefab as T, new NoopDisposable());
+            }
+            public UniTask<GameObject> InstantiateAsync(string location, Transform parent = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+            public bool IsLocationValid(string location) => true;
+            public UniTask UnloadUnusedAsync() => UniTask.CompletedTask;
+            private sealed class NoopDisposable : IDisposable { public void Dispose() { } }
+        }
+
+        [Test]
+        public void GameObjectPool_CancelingOneCaller_DoesNotAbortConcurrentCaller()
+        {
+            var prefab = new GameObject("PoolTestPrefab");
+            var assets = new DelayedPrefabAssetService { Prefab = prefab };
+            var pool = new GameObjectPool(assets);
+            try
+            {
+                using var cts1 = new CancellationTokenSource();
+                var task1 = pool.SpawnAsync("VFX/Test", Vector3.zero, Quaternion.identity, cancellationToken: cts1.Token);
+                var task2 = pool.SpawnAsync("VFX/Test", Vector3.zero, Quaternion.identity);
+
+                cts1.Cancel();
+                Assert.Throws<OperationCanceledException>(() => task1.GetAwaiter().GetResult());
+
+                assets.Gate.TrySetResult(true);
+                var instance2 = task2.GetAwaiter().GetResult();
+                Assert.IsNotNull(instance2);
+                pool.Despawn(instance2);
+            }
+            finally
+            {
+                pool.Dispose();
+                UnityEngine.Object.DestroyImmediate(prefab);
+            }
+        }
+
+        private interface ICustomUnattributedService { }
+
+        // Deliberately NO [Preserve] on class or constructor and NO DiRoleInterfaces:
+        private sealed class UnattributedInstallerService : ICustomUnattributedService
+        {
+            public UnattributedInstallerService(IEventBus bus) { _ = bus; }
+        }
+
+        private sealed class SampleTestInstaller : IInstaller
+        {
+            public void Install(IContainerBuilder builder)
+            {
+                builder.Register<UnattributedInstallerService>(Lifetime.Singleton).As<ICustomUnattributedService>();
+            }
+        }
+
+        private sealed class UnprotectedAsyncHandler : IAsyncCommandHandler<RootCommand>
+        {
+            public UnprotectedAsyncHandler(IEventBus bus) { _ = bus; }
+            public UniTask HandleAsync(RootCommand command, CancellationToken cancellationToken) => UniTask.CompletedTask;
+        }
+
+        [Test]
+        public void Il2CppDiValidator_CatchesUnattributedInstallerService_AsyncHandler_AndForbiddenBuildScenes()
+        {
+            // 1. IL scanner discovers UnattributedInstallerService inside SampleTestInstaller.Install
+            var registered = MiniGameAssetValidator.DiscoverInstallerRegisteredTypes(new[] { typeof(SampleTestInstaller) });
+            CollectionAssert.Contains(registered, typeof(UnattributedInstallerService));
+            Assert.IsFalse(MiniGameAssetValidator.AuditTypeForIl2CppDi(
+                typeof(UnattributedInstallerService),
+                out var customErr,
+                forceDiCandidate: registered.Contains(typeof(UnattributedInstallerService))));
+            StringAssert.Contains("UnattributedInstallerService", customErr);
+
+            // 2. IAsyncCommandHandler<T> without [Inject]/[Preserve] is caught
+            Assert.IsFalse(MiniGameAssetValidator.AuditTypeForIl2CppDi(typeof(UnprotectedAsyncHandler), out var asyncErr));
+            StringAssert.Contains("UnprotectedAsyncHandler", asyncErr);
+
+            // 3. Build Settings scene rules: single Boot.unity + InitTestScene allowed; Features/ scene or multiple scenes rejected
+            Assert.IsTrue(MiniGameAssetValidator.AuditScenePaths(new[]
+            {
+                ("Assets/Game/Scenes/Boot.unity", true),
+                ("Assets/InitTestScene123.unity", true),
+            }, out _));
+
+            Assert.IsFalse(MiniGameAssetValidator.AuditScenePaths(new[]
+            {
+                ("Assets/Game/Scenes/Boot.unity", true),
+                ("Assets/Game/Features/Gameplay/Scenes/Level_01.unity", true),
+            }, out var featureSceneErr));
+            StringAssert.Contains("Level_01.unity", featureSceneErr);
+
+            Assert.IsFalse(MiniGameAssetValidator.AuditScenePaths(new[]
+            {
+                ("Assets/Game/Scenes/Boot.unity", true),
+                ("Assets/Game/Scenes/Extra.unity", true),
+            }, out var multiSceneErr));
+            StringAssert.Contains("Multiple scenes", multiSceneErr);
+        }
+
+        [Test]
+        public void Documentation_BilingualPairs_SkillFrontmatter_AndRelativeLinks_AreValid()
+        {
+            var repoRoot = TryFindRepoRoot();
+            if (repoRoot == null)
+            {
+                // Running as an external UPM dependency outside the HCGF monorepo: validate embedded package READMEs only.
+                var pkgRoot = Path.GetFullPath("Packages/com.hcgf.framework");
+                if (Directory.Exists(pkgRoot))
+                {
+                    var pkgErrors = new List<string>();
+                    ValidateBilingualReadmePairsInDirectory(pkgRoot, pkgErrors);
+                    ValidateRelativeMarkdownLinks(Directory.GetFiles(pkgRoot, "*.md", SearchOption.AllDirectories), pkgRoot, pkgErrors);
+                    Assert.IsEmpty(pkgErrors, string.Join("\n", pkgErrors));
+                }
+                return;
+            }
+
+            var errors = new List<string>();
+
+            // 1. Bilingual pairing check across root README, Docs/, Assets/Game, Assets/Template/Modules, and Packages/com.hcgf.framework
+            CheckPairExists(Path.Combine(repoRoot, "README.md"), Path.Combine(repoRoot, "README.zh-CN.md"), repoRoot, errors);
+
+            var docsDir = Path.Combine(repoRoot, "Docs");
+            foreach (var docFile in Directory.GetFiles(docsDir, "*.md", SearchOption.TopDirectoryOnly))
+            {
+                if (docFile.EndsWith(".zh-CN.md", StringComparison.Ordinal))
+                {
+                    var enTwin = docFile.Substring(0, docFile.Length - ".zh-CN.md".Length) + ".md";
+                    if (!File.Exists(enTwin))
+                        errors.Add($"Missing English twin for '{ Path.GetRelativePath(repoRoot, docFile) }'");
+                }
+                else
+                {
+                    var zhTwin = docFile.Substring(0, docFile.Length - ".md".Length) + ".zh-CN.md";
+                    if (!File.Exists(zhTwin))
+                        errors.Add($"Missing zh-CN twin for '{ Path.GetRelativePath(repoRoot, docFile) }'");
+                }
+            }
+
+            ValidateBilingualReadmePairsInDirectory(Path.Combine(repoRoot, "Assets/Game"), errors);
+            ValidateBilingualReadmePairsInDirectory(Path.Combine(repoRoot, "Assets/Template/Modules"), errors);
+            ValidateBilingualReadmePairsInDirectory(Path.Combine(repoRoot, "Packages/com.hcgf.framework"), errors);
+
+            // 2. Workspace Skills (.agents/skills/*/SKILL.md) frontmatter validation
+            var skillsRoot = Path.Combine(repoRoot, ".agents/skills");
+            Assert.IsTrue(Directory.Exists(skillsRoot), $"Expected workspace skills directory at {skillsRoot}");
+            var skillDirs = Directory.GetDirectories(skillsRoot);
+            Assert.GreaterOrEqual(skillDirs.Length, 3, "Expected at least 3 HCGF workspace skills.");
+
+            var mdFilesToCheckLinks = new List<string>
+            {
+                Path.Combine(repoRoot, "AGENTS.md"),
+                Path.Combine(repoRoot, "README.md"),
+                Path.Combine(repoRoot, "README.zh-CN.md"),
+            };
+            mdFilesToCheckLinks.AddRange(Directory.GetFiles(docsDir, "*.md", SearchOption.AllDirectories));
+            mdFilesToCheckLinks.AddRange(Directory.GetFiles(Path.Combine(repoRoot, "Assets/Game"), "README*.md", SearchOption.AllDirectories));
+            mdFilesToCheckLinks.AddRange(Directory.GetFiles(Path.Combine(repoRoot, "Assets/Template/Modules"), "README*.md", SearchOption.AllDirectories));
+            mdFilesToCheckLinks.AddRange(Directory.GetFiles(Path.Combine(repoRoot, "Packages/com.hcgf.framework"), "README*.md", SearchOption.AllDirectories));
+
+            foreach (var skillDir in skillDirs)
+            {
+                var folderName = Path.GetFileName(skillDir);
+                var skillFile = Path.Combine(skillDir, "SKILL.md");
+                if (!File.Exists(skillFile))
+                {
+                    errors.Add($"Skill directory '{folderName}' is missing SKILL.md");
+                    continue;
+                }
+
+                mdFilesToCheckLinks.Add(skillFile);
+                var text = File.ReadAllText(skillFile);
+                if (!text.StartsWith("---\n", StringComparison.Ordinal) && !text.StartsWith("---\r\n", StringComparison.Ordinal))
+                {
+                    errors.Add($"Skill '{folderName}/SKILL.md' is missing YAML frontmatter.");
+                    continue;
+                }
+
+                if (!Regex.IsMatch(text, $@"(?m)^name:\s*{Regex.Escape(folderName)}\s*$"))
+                    errors.Add($"Skill '{folderName}/SKILL.md' frontmatter 'name' must match directory name '{folderName}'.");
+                if (!Regex.IsMatch(text, @"(?m)^description:\s*\S+"))
+                    errors.Add($"Skill '{folderName}/SKILL.md' frontmatter is missing 'description'.");
+            }
+
+            // 3. Relative Markdown link integrity check across all docs, READMEs, AGENTS.md, and SKILL.md files
+            ValidateRelativeMarkdownLinks(mdFilesToCheckLinks, repoRoot, errors);
+
+            Assert.IsEmpty(errors, "Documentation consistency violations:\n" + string.Join("\n", errors));
+        }
+
+        private static string TryFindRepoRoot()
+        {
+            var dir = new DirectoryInfo(Directory.GetCurrentDirectory());
+            for (var depth = 0; depth < 4 && dir != null; depth++, dir = dir.Parent)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "AGENTS.md")) &&
+                    Directory.Exists(Path.Combine(dir.FullName, "Docs")))
+                {
+                    return dir.FullName;
+                }
+            }
+            return null;
+        }
+
+        private static void CheckPairExists(string enPath, string zhPath, string root, List<string> errors)
+        {
+            if (!File.Exists(enPath)) errors.Add($"Missing '{Path.GetRelativePath(root, enPath)}'");
+            if (!File.Exists(zhPath)) errors.Add($"Missing '{Path.GetRelativePath(root, zhPath)}'");
+        }
+
+        private static void ValidateBilingualReadmePairsInDirectory(string rootDir, List<string> errors)
+        {
+            if (!Directory.Exists(rootDir)) return;
+            foreach (var file in Directory.GetFiles(rootDir, "README*.md", SearchOption.AllDirectories))
+            {
+                var dir = Path.GetDirectoryName(file) ?? rootDir;
+                var name = Path.GetFileName(file);
+                if (string.Equals(name, "README.md", StringComparison.Ordinal))
+                {
+                    if (!File.Exists(Path.Combine(dir, "README.zh-CN.md")))
+                        errors.Add($"Missing README.zh-CN.md next to '{file}'");
+                }
+                else if (string.Equals(name, "README.zh-CN.md", StringComparison.Ordinal))
+                {
+                    if (!File.Exists(Path.Combine(dir, "README.md")))
+                        errors.Add($"Missing README.md next to '{file}'");
+                }
+            }
+        }
+
+        private static void ValidateRelativeMarkdownLinks(IEnumerable<string> mdFiles, string rootForDisplay, List<string> errors)
+        {
+            var inlineCodeRegex = new Regex(@"`[^`]*`", RegexOptions.Compiled);
+            var linkRegex = new Regex(@"\[[^\]]*\]\(([^)]+)\)", RegexOptions.Compiled);
+
+            foreach (var mdFile in mdFiles)
+            {
+                if (!File.Exists(mdFile)) continue;
+                var baseDir = Path.GetDirectoryName(mdFile) ?? rootForDisplay;
+                var lines = File.ReadAllLines(mdFile);
+                var inFence = false;
+
+                for (var i = 0; i < lines.Length; i++)
+                {
+                    var line = lines[i];
+                    if (line.TrimStart().StartsWith("```", StringComparison.Ordinal))
+                    {
+                        inFence = !inFence;
+                        continue;
+                    }
+                    if (inFence) continue;
+
+                    var scrubbed = inlineCodeRegex.Replace(line, string.Empty);
+                    foreach (Match match in linkRegex.Matches(scrubbed))
+                    {
+                        var rawTarget = match.Groups[1].Value.Trim();
+                        if (string.IsNullOrEmpty(rawTarget) ||
+                            rawTarget.StartsWith("#", StringComparison.Ordinal) ||
+                            rawTarget.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                            rawTarget.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                            rawTarget.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) ||
+                            rawTarget.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        var hashIdx = rawTarget.IndexOf('#');
+                        var relPath = hashIdx >= 0 ? rawTarget.Substring(0, hashIdx) : rawTarget;
+                        if (string.IsNullOrEmpty(relPath)) continue;
+
+                        var resolved = Path.GetFullPath(Path.Combine(baseDir, relPath));
+                        if (!File.Exists(resolved) && !Directory.Exists(resolved))
+                        {
+                            errors.Add($"{Path.GetRelativePath(rootForDisplay, mdFile)}:{i + 1} -> broken relative link '{rawTarget}'");
+                        }
+                    }
+                }
             }
         }
 

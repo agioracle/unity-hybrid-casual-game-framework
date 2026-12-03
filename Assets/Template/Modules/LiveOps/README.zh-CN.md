@@ -2,11 +2,14 @@
 
 [English](README.md) | 简体中文
 
-可插拔游戏模板套件，提供混合休闲高频留存外围系统：关卡进度与连胜、7 日循环签到、纯事件驱动每日任务与离线挂机收益（全部自动联动框架红点树 `IRedDotService`）。
+无业务策略耦合的 **每日签到** 与 **每日任务** 纯状态机内核套件，内置自定义时区与跨天重置点计算、红点树 `IRedDotService` 自动联动，以及小游戏后台隔夜唤醒（`AppPauseEvent(false)`）自动刷新。具体的发奖数值表与关卡进度拓扑留置在 `Assets/Game/` 业务层自由定制。
 
 ## 核心组件
 
-- **`ProgressionModel`**：持久化 `CurrentLevel`、`HighestUnlockedLevel`、`WinStreak`、7 日签到进度与离线收益锚点，自动维护 `LiveOpsRedDots.DailyCheckIn` 与 `LiveOpsRedDots.OfflineEarnings`。
-- **`QuestModel`**：基于 `ITimeService.UtcDayIndex` 与配置化的 `LiveOpsSettings.dailyQuests` 每日重置，在构造函数中直接订阅 `LevelFinishedEvent` 与 `ItemChangedEvent`（与核心玩法零耦合），自动维护 `LiveOpsRedDots.Quests`。
-- **`ILiveOpsService` / `LiveOpsService`**：直观的领域服务方法（`CompleteLevel`、`TryClaimDailyCheckIn`、`TryClaimQuest`、`ClaimOfflineEarnings`），零样板代码。
-- **`LiveOpsInstaller`**：单行安装器（不需要时直接删掉目录与安装行即可）。
+- **`DayKeyUtility`**：支持时区偏移与每日凌晨刷点偏移的天序号计算器（`GetDayIndex(utcNowSeconds, utcOffsetHours, resetHourOfDay)`，如东八区每日 05:00 重置）。
+- **每日签到内核（`CheckInInstaller`）**：
+  - `DailyCheckInModel` 与 `ICheckInService`（`CheckInService`）：支持配置任意周期 `cycleDays`（7 日/14 日/30 日）及 `loopAfterComplete`（循环周签或一次性七日新手礼）。
+  - 自动维护 `CheckInSettings.redDotPath` 红点叶节点，并在领取成功时发布 `DailyCheckInClaimedEvent(dayNumber)`。
+- **每日任务内核（`QuestInstaller`）**：
+  - `QuestTrackerModel` 与 `IQuestService`（`QuestService`）：跨天自动重置 `QuestSettings.dailyQuests`；业务层通过 `Advance(questId, delta)` 推进进度、调用 `TryClaim(questId)` 核销状态，自动联动 `QuestSettings.redDotPath` 红点数量并发布 `QuestClaimedEvent(questId)`。
+- **按需独立选装**：签到（`CheckInInstaller`）与任务（`QuestInstaller`）可单独或组合注册。

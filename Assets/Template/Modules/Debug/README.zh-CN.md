@@ -2,13 +2,14 @@
 
 [English](README.md) | 简体中文
 
-仅研发与 QA 期生效的 GM 作弊与性能监视浮窗套件。全代码包裹在 `#if UNITY_EDITOR || DEVELOPMENT_BUILD` 下，**Release 与小游戏正式包零包体、零性能开销**。
+仅研发与 QA 测试期生效的可扩展 GM 命令注册表与性能监视浮窗套件。在 Release 与小游戏正式包中自动退化为零开销空实现（`0` 字节 UI 包体开销）。
 
 ## 核心组件
 
-- **`DebugToolsInstaller`**：仅在 Editor 与 Development Build 下注册 `GMDebugOverlay`，Release 下编译为空操作。
-- **`GMDebugOverlay`**：左上角可折叠状态胶囊（`GM | 60 FPS | 42.0 MB`），展开后支持一键操作：
-  - `+500 Coins` / `+10 Energy`（通过 `GrantItemCommand`）
-  - `Win Current Level`（通过 `CompleteLevelCommand`）
-  - `Trigger LowMemory Trim`（测试 `IMemoryPressureService` 内存清理）
-  - `Reset All Saves`（通过 `ISaveService.DeleteAll()`）
+- **`IDebugCommandRegistry`**：
+  - 与具体业务完全解耦的 GM 命令注册契约（`IDisposable Register(string group, string label, Action action)`）。
+  - 在 `UNITY_EDITOR || DEVELOPMENT_BUILD` 下激活 `DebugCommandRegistry`，在 Release 构建下自动切换为 `NullDebugCommandRegistry`，业务入口（如 `GameEntry`）可直接注册作弊命令而无需到处编写 `#if` 宏。
+- **`GMDebugOverlay`**：
+  - 自动避让刘海/安全区的左上角可折叠胶囊（`GM | 60 FPS | 42.0 MB`），展开后按分组滚动展示所有 GM 按钮。
+  - 默认内置 `[System] Trigger LowMemory Trim`（模拟小游戏低内存强制回收）与 `[System] Reset All Saves`（一键清空并重载全部存档）。
+- **`DebugToolsInstaller`**：独立安装器，不依赖经济或活动套件。

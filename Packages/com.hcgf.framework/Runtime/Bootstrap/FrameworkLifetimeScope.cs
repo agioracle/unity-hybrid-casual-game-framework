@@ -49,14 +49,14 @@ namespace HCGF.Bootstrap
             new AudioInstaller().Install(builder);
             new UIInstaller(cfg.ui).Install(builder);
 
-            // Wire default low-memory responders (inactive pool trim + SFX cache + platform GC) without cross-module coupling.
+            // Wire default low-memory responders (inactive pool trim + SFX cache) and post-unload platform GC without cross-module coupling.
             builder.RegisterBuildCallback(r =>
             {
                 if (r.TryResolve<IMemoryPressureService>(out var mem))
                 {
                     if (r.TryResolve<IGameObjectPool>(out var pool)) mem.Register(new ActionMemoryReleasable(_ => pool.TrimInactive()));
                     if (r.TryResolve<IAudioService>(out var audio)) mem.Register(new ActionMemoryReleasable(_ => audio.ReleaseSfxCache()));
-                    if (r.TryResolve<IPlatformService>(out var plat)) mem.Register(new ActionMemoryReleasable(_ => plat.TriggerGC()));
+                    if (r.TryResolve<IPlatformService>(out var plat)) mem.SetGarbageCollector(plat.TriggerGC);
                 }
             });
 

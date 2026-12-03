@@ -24,7 +24,8 @@ namespace HCGF.Assets
     {
         private readonly IAssetService _assets;
         private readonly Queue<string> _pendingTags = new Queue<string>();
-        private readonly HashSet<string> _queuedOrDone = new HashSet<string>();
+        private readonly HashSet<string> _queued = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _completed = new HashSet<string>(StringComparer.Ordinal);
         private CancellationTokenSource _cts = new CancellationTokenSource();
         private bool _running;
 
@@ -40,11 +41,11 @@ namespace HCGF.Assets
             for (var i = 0; i < tags.Length; i++)
             {
                 var tag = tags[i];
-                if (string.IsNullOrEmpty(tag) || !_queuedOrDone.Add(tag)) continue;
+                if (string.IsNullOrEmpty(tag) || _completed.Contains(tag) || !_queued.Add(tag)) continue;
                 _pendingTags.Enqueue(tag);
             }
 
-            if (!_running && !IsPaused) ProcessAsync().Forget();
+            if (!_running && !IsPaused && _pendingTags.Count > 0) ProcessAsync().Forget();
         }
 
         public void Pause()
@@ -66,6 +67,7 @@ namespace HCGF.Assets
         public void Dispose()
         {
             _pendingTags.Clear();
+            _queued.Clear();
             _cts.Cancel();
             _cts.Dispose();
         }
@@ -81,22 +83,42 @@ namespace HCGF.Assets
                     var token = _cts.Token;
                     try
                     {
-                        if (_assets.GetDownloadBytes(tag) > 0)
+                        if (!_assets.IsInitialized)
                         {
-                            var ok = await _assets.DownloadAsync(new[] { tag }, null, token);
-                            if (!ok) Log.Warning("Preload", $"Background preload tag '{tag}' did not complete.");
+                            // Asset backend not initialized yet: leave queued tags intact until resumed/re-triggered after boot.
+                            return;
                         }
+
+                        if (_assets.GetDownloadBytes(tag) <= 0)
+                        {
+                            _pendingTags.Dequeue();
+                            _queued.Remove(tag);
+                            _completed.Add(tag);
+                            continue;
+                        }
+
+                        var ok = await _assets.DownloadAsync(new[] { tag }, null, token);
                         _pendingTags.Dequeue();
+                        _queued.Remove(tag);
+                        if (ok)
+                        {
+                            _completed.Add(tag);
+                        }
+                        else
+                        {
+                            Log.Warning("Preload", $"Background preload tag '{tag}' did not complete (eligible for retry).");
+                        }
                     }
                     catch (OperationCanceledException)
                     {
-                        // Paused mid-tag; leave tag at head of queue for Resume().
+                        // Paused mid-tag; leave tag at head of queue (and in _queued) for Resume().
                         return;
                     }
                     catch (Exception e)
                     {
-                        Log.Warning("Preload", $"Background preload '{tag}' failed: {e.Message}");
+                        Log.Warning("Preload", $"Background preload '{tag}' failed (eligible for retry): {e.Message}");
                         _pendingTags.Dequeue();
+                        _queued.Remove(tag);
                     }
                 }
             }

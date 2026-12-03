@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using HCGF.Core.Events;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -15,12 +16,14 @@ namespace HCGF.UI
     /// on inner content containers inside windows.
     /// </para>
     /// </summary>
-    public sealed class UIRoot : MonoBehaviour
+    public sealed class UIRoot : MonoBehaviour, IDisposable
     {
         private readonly Dictionary<UILayer, RectTransform> _layers = new Dictionary<UILayer, RectTransform>();
         private Canvas _blockerCanvas;
         private GraphicRaycaster _blockerRaycaster;
         private Image _blocker;
+        private GameObject _createdEventSystem;
+        private IDisposable _resumeSub;
         private int _blockCount;
 
         public Canvas RootCanvas { get; private set; }
@@ -46,11 +49,12 @@ namespace HCGF.UI
             var rect = (RectTransform)go.transform;
             rect.SetParent(windowRoot, false);
             Stretch(rect);
-            go.AddComponent<SafeAreaFitter>();
+            var fitter = go.AddComponent<SafeAreaFitter>();
+            fitter.Refresh();
             return rect;
         }
 
-        public static UIRoot Create(UISettings settings)
+        public static UIRoot Create(UISettings settings, IEventBus bus = null)
         {
             var go = new GameObject("[HCGF.UIRoot]", typeof(RectTransform));
             if (Application.isPlaying) DontDestroyOnLoad(go);
@@ -78,8 +82,45 @@ namespace HCGF.UI
             root._blocker.color = Color.clear;
             root.SetBlockerActive(false);
 
-            EnsureEventSystem();
+            root._createdEventSystem = EnsureEventSystem();
+            if (bus != null)
+            {
+                root._resumeSub = bus.Subscribe<AppPauseEvent>(e =>
+                {
+                    if (!e.IsPaused) SafeAreaFitter.InvalidateAll();
+                });
+            }
             return root;
+        }
+
+        public void Dispose()
+        {
+            _resumeSub?.Dispose();
+            _resumeSub = null;
+
+            if (_createdEventSystem != null)
+            {
+                DestroyObject(_createdEventSystem);
+                _createdEventSystem = null;
+            }
+
+            if (this != null && gameObject != null)
+            {
+                DestroyObject(gameObject);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            _resumeSub?.Dispose();
+            _resumeSub = null;
+        }
+
+        private static void DestroyObject(Object obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) Destroy(obj);
+            else DestroyImmediate(obj);
         }
 
         private void SetBlockerActive(bool active)
@@ -112,9 +153,9 @@ namespace HCGF.UI
             rect.offsetMax = Vector2.zero;
         }
 
-        private static void EnsureEventSystem()
+        private static GameObject EnsureEventSystem()
         {
-            if (Object.FindAnyObjectByType<EventSystem>() != null) return;
+            if (Object.FindAnyObjectByType<EventSystem>() != null) return null;
 
             var go = new GameObject("[HCGF.EventSystem]", typeof(EventSystem));
             if (Application.isPlaying) DontDestroyOnLoad(go);
@@ -123,6 +164,7 @@ namespace HCGF.UI
 #else
             HCGF.Core.Log.Warning("UI", "Legacy input disabled: add an InputSystemUIInputModule to the EventSystem.");
 #endif
+            return go;
         }
     }
 
@@ -144,13 +186,17 @@ namespace HCGF.UI
         /// <summary>Forces all active SafeAreaFitters to re-query <see cref="SafeAreaProvider"/> on next frame (e.g. foldables / OnShow).</summary>
         public static void InvalidateAll() => _globalVersion++;
 
+        public bool NeedsRefresh => _screen.x != Screen.width || _screen.y != Screen.height || _appliedVersion != _globalVersion;
+
+        /// <summary>Applies the current safe area if screen dimensions or global invalidation version changed.</summary>
+        public void Refresh()
+        {
+            if (NeedsRefresh) Apply();
+        }
+
         private void OnEnable() => Apply();
 
-        private void Update()
-        {
-            if (_screen.x == Screen.width && _screen.y == Screen.height && _appliedVersion == _globalVersion) return;
-            Apply();
-        }
+        private void Update() => Refresh();
 
         private void Apply()
         {

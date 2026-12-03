@@ -15,7 +15,7 @@ namespace HCGF.Template.Economy
             builder.RegisterInstance(_settings);
             builder.RegisterSaveable<InventoryModel>();
             builder.Register<EconomyService>(Lifetime.Singleton).As<IEconomyService>().AsSelf();
-            builder.RegisterEntryPoint<EnergyRegenTicker>();
+            builder.RegisterEntryPoint<ResourceRegenTicker>();
         }
     }
 }
