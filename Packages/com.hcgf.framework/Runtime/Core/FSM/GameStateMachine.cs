@@ -53,8 +53,8 @@ namespace HCGF.Core.FSM
         {
             return Schedule(async ct =>
             {
-                var next = await SwitchToAsync<TState>(ct);
-                await next.EnterAsync(ct);
+                var next = await ExitCurrentAndResolveAsync<TState>(ct);
+                await EnterAndActivateAsync(next, static (state, token) => state.EnterAsync(token), ct);
             }, cancellationToken);
         }
 
@@ -63,8 +63,8 @@ namespace HCGF.Core.FSM
         {
             return Schedule(async ct =>
             {
-                var next = await SwitchToAsync<TState>(ct);
-                await next.EnterAsync(payload, ct);
+                var next = await ExitCurrentAndResolveAsync<TState>(ct);
+                await EnterAndActivateAsync(next, (state, token) => state.EnterAsync(payload, token), ct);
             }, cancellationToken);
         }
 
@@ -72,25 +72,46 @@ namespace HCGF.Core.FSM
 
         public void Dispose()
         {
+            _tickable = null;
             _lifetime.Cancel();
             _lifetime.Dispose();
             while (_queue.Count > 0) _queue.Dequeue().Completion.TrySetCanceled();
         }
 
-        private async UniTask<TState> SwitchToAsync<TState>(CancellationToken ct) where TState : class, IExitableState
+        private async UniTask<TState> ExitCurrentAndResolveAsync<TState>(CancellationToken ct) where TState : class, IExitableState
         {
             if (Current != null)
             {
                 _tickable = null;
-                await Current.ExitAsync(ct);
+                var previous = Current;
+                Current = null;
+                await previous.ExitAsync(ct);
             }
 
-            var next = _registry.Resolve<TState>();
+            return _registry.Resolve<TState>();
+        }
+
+        private async UniTask EnterAndActivateAsync<TState>(
+            TState next,
+            Func<TState, CancellationToken, UniTask> enter,
+            CancellationToken ct) where TState : class, IExitableState
+        {
+            _tickable = null;
+            try
+            {
+                await enter(next, ct);
+            }
+            catch
+            {
+                _tickable = null;
+                Current = null;
+                throw;
+            }
+
             Current = next;
             _tickable = next as ITickableState;
             Log.Info("FSM", $"-> {typeof(TState).Name}");
             StateChanged?.Invoke(next);
-            return next;
         }
 
         private UniTask Schedule(Func<CancellationToken, UniTask> run, CancellationToken cancellationToken)

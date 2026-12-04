@@ -8,7 +8,9 @@ Production handbook covering **Native App (iOS / Android) SDK integration**, **i
 
 ## 1. Replacing Prototype Mocks on Native Apps (iOS / Android)
 
-In the Editor and fresh builds, `PlatformInstaller` binds safe local fallbacks (`MockAdProvider`, `MockIapService`, `DebugAnalyticsService`). Before shipping an iOS/Android App, register your concrete SDK adapters at the end of `ConfigureGame(builder)` (in VContainer, the last registration for an interface wins):
+In the Editor and Development builds, `PlatformInstaller` binds local fallbacks (`MockAdProvider`, `MockIapService`, `DebugAnalyticsService`). In **Release builds**, both Mocks default to `ReleaseMockPolicy.FailClosedInRelease` — they **never grant free purchases or fake ad rewards**, while still allowing ad-only gameplay validation builds to ship before IAP is integrated. When a channel is ready for commercial launch, switch `PlatformSettings.releaseAdsPolicy` / `releaseIapPolicy` to `ReleaseMockPolicy.RequireProductionAdapter` so `HcgfBuildPreprocessor` blocks Release builds if no production adapter is present. For pure IAA builds, you may also register `NullIapService` explicitly.
+
+Register your concrete SDK adapters at the end of `ConfigureGame(builder)` (in VContainer, the last registration for an interface wins):
 
 ### 1.1 Mediation Ads (`IAdProvider` — AppLovin MAX / LevelPlay / AdMob)
 Implement `IAdProvider` only—`AdsService` and `MonetizationService` automatically handle concurrency locks, `AudioInterruptEvent`, cooldowns, `NoAds` entitlements, and analytics:
@@ -16,8 +18,14 @@ Implement `IAdProvider` only—`AdsService` and `MonetizationService` automatica
 builder.Register<AppLovinMaxAdProvider>(Lifetime.Singleton).As<IAdProvider>();
 ```
 
-### 1.2 In-App Purchases & Server Receipt Verification (`IIapService` + `IHttpService`)
-When verifying receipts or claiming gift codes over HTTP, **always keep `allowRetry: false`** (the default on `IHttpService.PostJsonAsync`) so network timeouts never double-grant items:
+### 1.2 In-App Purchases, Idempotent Fulfillment & Recovery (`IIapService` + `IHttpService`)
+Disabling HTTP retries (`allowRetry: false`) alone does **not** prevent duplicate grants from store transaction replays or crashes between payment and local save. HCGF enforces a minimal closed-loop transaction protocol across `IIapService` and `MonetizationService`:
+1. **Deduplicate** by persisted `TransactionId` (`MonetizationModel.HasProcessedTransaction`) so store replays never double-grant.
+2. **Grant & Persist** via `SaveService.SaveDirty()` **before** acknowledging the store.
+3. **Confirm** via `IIapService.ConfirmPurchaseAsync(transactionId)` only after persistence succeeds.
+4. **Recover** unfinished transactions on startup/login via `_monetization.RecoverPendingPurchasesAsync(...)` (which queries `IIapService.QueryPendingPurchasesAsync()`).
+
+When verifying receipts over HTTP, also keep `allowRetry: false` (the default on `IHttpService.PostJsonAsync`) alongside server-side transaction ID deduplication:
 ```csharp
 var verifyRes = await _http.PostJsonAsync<ReceiptVerifyReq, ReceiptVerifyResp>(
     "/api/v1/iap/verify",
@@ -25,7 +33,7 @@ var verifyRes = await _http.PostJsonAsync<ReceiptVerifyReq, ReceiptVerifyResp>(
     allowRetry: false,
     cancellationToken: ct);
 ```
-On startup / login, call `_monetization.RestoreEntitlements(ownedProductIds)` to restore `NoAds` and VIP passes.
+On startup / login, call `_monetization.RestoreEntitlements(ownedProductIds)` to restore `NoAds` and VIP passes, and `_monetization.RecoverPendingPurchasesAsync(...)` to fulfill any pending orders.
 
 ### 1.3 Authoritative Server Time (`ITimeService`)
 After backend login returns a server timestamp, call:

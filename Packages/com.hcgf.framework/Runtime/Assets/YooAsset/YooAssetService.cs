@@ -1,10 +1,13 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using HCGF.Core;
 using UnityEngine;
 using YooAsset;
 using Object = UnityEngine.Object;
+
+[assembly: InternalsVisibleTo("HCGF.Tests")]
 
 namespace HCGF.Assets
 {
@@ -20,7 +23,10 @@ namespace HCGF.Assets
 
         private readonly AssetSettings _settings;
         private readonly IYooInitParametersFactory _parametersFactory;
+        private readonly Func<IProgress<float>, CancellationToken, UniTask<string>> _preparePackageOverride;
+        private readonly Func<IProgress<float>, CancellationToken, UniTask<bool>> _bootDownloadOverride;
         private ResourcePackage _package;
+        private bool _packageReady;
 
         [UnityEngine.Scripting.Preserve]
         public YooAssetService(AssetSettings settings, IYooInitParametersFactory parametersFactory)
@@ -29,7 +35,21 @@ namespace HCGF.Assets
             _parametersFactory = parametersFactory;
         }
 
+        /// <summary>
+        /// Internal test seam for deterministic fault-injection of package initialization and boot download retry semantics.
+        /// </summary>
+        internal YooAssetService(
+            AssetSettings settings,
+            Func<IProgress<float>, CancellationToken, UniTask<string>> preparePackageOverride,
+            Func<IProgress<float>, CancellationToken, UniTask<bool>> bootDownloadOverride)
+        {
+            _settings = settings ?? new AssetSettings();
+            _preparePackageOverride = preparePackageOverride ?? throw new ArgumentNullException(nameof(preparePackageOverride));
+            _bootDownloadOverride = bootDownloadOverride ?? throw new ArgumentNullException(nameof(bootDownloadOverride));
+        }
+
         public bool IsInitialized { get; private set; }
+        internal bool IsPackageReady => _packageReady;
 
         internal ResourcePackage Package
         {
@@ -44,12 +64,58 @@ namespace HCGF.Assets
         {
             if (IsInitialized) return;
 
+            var mode = _settings.ResolvePlayMode();
+            string packageVersion = null;
+
+            // Steps 1-3: Prepare YooAsset package & manifest (skipped on retry once already ready).
+            if (!_packageReady)
+            {
+                if (_preparePackageOverride != null)
+                {
+                    packageVersion = await _preparePackageOverride(Scale(progress, 0f, 0.2f), cancellationToken);
+                }
+                else
+                {
+                    packageVersion = await PreparePackageAndManifestAsync(mode, progress, cancellationToken);
+                }
+
+                _packageReady = true;
+            }
+
+            // Step 4: Boot download (must succeed before IsInitialized becomes true so BootPipeline retries actually re-run downloads).
+            var downloadProgress = Scale(progress, 0.2f, 1f);
+            if (_bootDownloadOverride != null)
+            {
+                if (!await _bootDownloadOverride(downloadProgress, cancellationToken))
+                {
+                    throw new InvalidOperationException("[YooAsset] Boot download failed.");
+                }
+            }
+            else if (mode == AssetPlayMode.Host && _settings.downloadAllOnBootForApp)
+            {
+                var downloader = _package.CreateResourceDownloader(_settings.maxConcurrentDownloads, _settings.downloadRetryCount);
+                await RunDownloaderAsync(downloader, downloadProgress, cancellationToken);
+            }
+            else if (_settings.bootDownloadTags != null && _settings.bootDownloadTags.Length > 0 && mode != AssetPlayMode.EditorSimulate)
+            {
+                if (!await DownloadWithPackageAsync(_package, _settings.bootDownloadTags, downloadProgress, cancellationToken))
+                {
+                    throw new InvalidOperationException("[YooAsset] Boot download failed.");
+                }
+            }
+
+            IsInitialized = true;
+            progress?.Report(1f);
+            Log.Info(Tag, $"Package ready, version {packageVersion ?? "cached"}");
+        }
+
+        private async UniTask<string> PreparePackageAndManifestAsync(AssetPlayMode mode, IProgress<float> progress, CancellationToken cancellationToken)
+        {
             if (!YooAssets.Initialized) YooAssets.Initialize();
 
             _package = YooAssets.TryGetPackage(_settings.packageName) ?? YooAssets.CreatePackage(_settings.packageName);
             YooAssets.SetDefaultPackage(_package);
 
-            var mode = _settings.ResolvePlayMode();
             Log.Info(Tag, $"Initializing package '{_settings.packageName}' in {mode} mode");
 
             // 1. Initialize file systems (skipped on retry if it already succeeded).
@@ -70,25 +136,7 @@ namespace HCGF.Assets
             await manifestOp.ToUniTask(Scale(progress, 0.15f, 0.2f), cancellationToken);
             manifestOp.EnsureSucceeded("UpdatePackageManifestAsync");
 
-            IsInitialized = true;
-
-            // 4. Boot download: whole patch for native apps, first-screen tags only for mini games.
-            var downloadProgress = Scale(progress, 0.2f, 1f);
-            if (mode == AssetPlayMode.Host && _settings.downloadAllOnBootForApp)
-            {
-                var downloader = _package.CreateResourceDownloader(_settings.maxConcurrentDownloads, _settings.downloadRetryCount);
-                await RunDownloaderAsync(downloader, downloadProgress, cancellationToken);
-            }
-            else if (_settings.bootDownloadTags != null && _settings.bootDownloadTags.Length > 0 && mode != AssetPlayMode.EditorSimulate)
-            {
-                if (!await DownloadAsync(_settings.bootDownloadTags, downloadProgress, cancellationToken))
-                {
-                    throw new InvalidOperationException("[YooAsset] Boot download failed.");
-                }
-            }
-
-            progress?.Report(1f);
-            Log.Info(Tag, $"Package ready, version {versionOp.PackageVersion}");
+            return versionOp.PackageVersion;
         }
 
         public async UniTask<AssetLease<T>> LoadAsync<T>(string location, CancellationToken cancellationToken = default) where T : Object
@@ -130,9 +178,12 @@ namespace HCGF.Assets
             return downloader.TotalDownloadBytes;
         }
 
-        public async UniTask<bool> DownloadAsync(string[] tags, IProgress<float> progress = null, CancellationToken cancellationToken = default)
+        public UniTask<bool> DownloadAsync(string[] tags, IProgress<float> progress = null, CancellationToken cancellationToken = default)
+            => DownloadWithPackageAsync(Package, tags, progress, cancellationToken);
+
+        private async UniTask<bool> DownloadWithPackageAsync(ResourcePackage package, string[] tags, IProgress<float> progress, CancellationToken cancellationToken)
         {
-            var downloader = Package.CreateResourceDownloader(tags, _settings.maxConcurrentDownloads, _settings.downloadRetryCount);
+            var downloader = package.CreateResourceDownloader(tags, _settings.maxConcurrentDownloads, _settings.downloadRetryCount);
             try
             {
                 await RunDownloaderAsync(downloader, progress, cancellationToken);
@@ -157,6 +208,7 @@ namespace HCGF.Assets
 
         public void Dispose()
         {
+            _packageReady = false;
             IsInitialized = false;
             _package = null;
         }

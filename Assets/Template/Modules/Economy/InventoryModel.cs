@@ -262,6 +262,8 @@ namespace HCGF.Template.Economy
                 }
             }
 
+            foreach (var prop in _items.Values) prop.Value = 0;
+
             if (Data.items == null || Data.items.Count == 0)
             {
                 if (_settings.initialItems != null)
@@ -275,11 +277,9 @@ namespace HCGF.Template.Economy
                         }
                     }
                 }
-                MarkDirty();
             }
             else
             {
-                foreach (var prop in _items.Values) prop.Value = 0;
                 for (var i = 0; i < Data.items.Count; i++)
                 {
                     var dto = Data.items[i];

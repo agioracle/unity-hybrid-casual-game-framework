@@ -7,6 +7,7 @@ using System.Text;
 using HCGF.Bootstrap;
 using HCGF.Core.FSM;
 using HCGF.Core.Lifecycle;
+using HCGF.Platform;
 using HCGF.Save;
 using HCGF.UI;
 using UnityEditor;
@@ -51,6 +52,44 @@ namespace HCGF.Editor
             var warnings = new List<string>();
             var errors = new List<string>();
 
+            RunUnifiedAudit(isReleaseBuild: false, includeMediaScan: true, errors, warnings);
+
+            if (errors.Count == 0 && warnings.Count == 0)
+            {
+                Debug.Log("[HCGF Validator] All asset, save-salt, monetization, IL2CPP DI, and DI-boundary checks passed! 0 issues found.");
+                return;
+            }
+
+            var report = new StringBuilder();
+            report.AppendLine($"[HCGF Validator] Scan Report ({errors.Count} error(s), {warnings.Count} warning(s)):");
+            foreach (var err in errors) report.AppendLine($"  ERROR: {err}");
+            foreach (var warn in warnings) report.AppendLine($"  WARN:  {warn}");
+
+            if (errors.Count > 0) Debug.LogError(report.ToString());
+            else Debug.LogWarning(report.ToString());
+        }
+
+        /// <summary>
+        /// Single source of truth shared by both manual <c>HCGF/Validate Mini-Game Assets</c> and automatic
+        /// <see cref="HcgfBuildPreprocessor"/>. In Release builds, default save salt and <c>RequireProductionAdapter</c>
+        /// violations escalate to blocking errors.
+        /// </summary>
+        internal static void RunUnifiedAudit(bool isReleaseBuild, bool includeMediaScan, List<string> errors, List<string> warnings)
+        {
+            if (includeMediaScan)
+            {
+                AuditProjectMediaAssets(warnings);
+            }
+
+            AuditProjectResourcesAssets(errors, warnings);
+            AuditBuildSettingsScenes(errors);
+            AuditAllProjectFrameworkSettings(isReleaseBuild, errors, warnings);
+            ScanRuntimeAssembliesForIl2CppDi(errors);
+            ScanRuntimeAssembliesForDiBoundary(errors);
+        }
+
+        public static void AuditProjectMediaAssets(List<string> warnings)
+        {
             // 1. Textures: check Read/Write enabled and oversized maxTextureSize
             foreach (var guid in AssetDatabase.FindAssets("t:Texture2D", new[] { "Assets" }))
             {
@@ -73,35 +112,6 @@ namespace HCGF.Editor
                 if (ai.defaultSampleSettings.compressionFormat == AudioCompressionFormat.PCM && clip.length > 2f)
                     warnings.Add($"[Audio PCM] {path} ({clip.length:0.1}s) — switch to ADPCM (SFX) or Vorbis (BGM) for WebGL.");
             }
-
-            // 3. Resources/ directory check (project Resources/ is strictly forbidden; third-party SDK Resources/ warns)
-            AuditProjectResourcesAssets(errors, warnings);
-
-            // 4. Build Settings scene check (only Boot.unity should be enabled; gameplay scenes must use ISceneService)
-            AuditBuildSettingsScenes(errors);
-
-            // 5. FrameworkSettings Release Save Integrity Salt check
-            AuditAllProjectFrameworkSettings(isReleaseBuild: true, warnings);
-
-            // 6. IL2CPP High-stripping DI constructor check across runtime assemblies + installer registrations
-            ScanRuntimeAssembliesForIl2CppDi(errors);
-
-            // 7. DI composition-root boundary check (no IObjectResolver / IContainerBuilder leakage outside Installers/LifetimeScopes)
-            ScanRuntimeAssembliesForDiBoundary(errors);
-
-            if (errors.Count == 0 && warnings.Count == 0)
-            {
-                Debug.Log("[HCGF Validator] All asset, save-salt, IL2CPP DI, and DI-boundary checks passed! 0 issues found.");
-                return;
-            }
-
-            var report = new StringBuilder();
-            report.AppendLine($"[HCGF Validator] Scan Report ({errors.Count} error(s), {warnings.Count} warning(s)):");
-            foreach (var err in errors) report.AppendLine($"  ERROR: {err}");
-            foreach (var warn in warnings) report.AppendLine($"  WARN:  {warn}");
-
-            if (errors.Count > 0) Debug.LogError(report.ToString());
-            else Debug.LogWarning(report.ToString());
         }
 
         /// <summary>
@@ -230,16 +240,102 @@ namespace HCGF.Editor
             return true;
         }
 
-        internal static void AuditAllProjectFrameworkSettings(bool isReleaseBuild, List<string> warnings)
+        internal static void AuditAllProjectFrameworkSettings(bool isReleaseBuild, List<string> errors, List<string> warnings)
         {
-            if (!isReleaseBuild) return;
+            var hasRealAdProvider = HasProductionImplementation<IAdProvider>(typeof(MockAdProvider));
+            var hasRealIapService = HasProductionImplementation<IIapService>(typeof(MockIapService), typeof(NullIapService));
+
             foreach (var guid in AssetDatabase.FindAssets("t:FrameworkSettings"))
             {
                 var path = AssetDatabase.GUIDToAssetPath(guid);
                 var asset = AssetDatabase.LoadAssetAtPath<FrameworkSettings>(path);
-                if (!AuditFrameworkSettings(asset, isReleaseBuild: true, out var warn, path))
-                    warnings.Add(warn);
+                if (!AuditFrameworkSettings(asset, isReleaseBuild: true, out var saltMessage, path))
+                {
+                    if (isReleaseBuild) errors.Add(saltMessage);
+                    else warnings.Add(saltMessage);
+                }
+
+                AuditReleaseMonetizationPolicy(asset, isReleaseBuild, hasRealAdProvider, hasRealIapService, errors, warnings, path);
             }
+        }
+
+        public static void AuditReleaseMonetizationPolicy(
+            FrameworkSettings settings,
+            bool isReleaseBuild,
+            bool hasProductionAdProvider,
+            bool hasProductionIapService,
+            List<string> errors,
+            List<string> warnings,
+            string assetPath = null)
+        {
+            if (settings == null || settings.platform == null) return;
+            var label = string.IsNullOrEmpty(assetPath) ? settings.name : assetPath;
+
+            AuditSingleMonetizationChannel(
+                "Ads",
+                settings.platform.releaseAdsPolicy,
+                hasProductionAdProvider,
+                isReleaseBuild,
+                label,
+                errors,
+                warnings);
+
+            AuditSingleMonetizationChannel(
+                "IAP",
+                settings.platform.releaseIapPolicy,
+                hasProductionIapService,
+                isReleaseBuild,
+                label,
+                errors,
+                warnings);
+        }
+
+        private static void AuditSingleMonetizationChannel(
+            string channel,
+            ReleaseMockPolicy policy,
+            bool hasProductionAdapter,
+            bool isReleaseBuild,
+            string label,
+            List<string> errors,
+            List<string> warnings)
+        {
+            if (hasProductionAdapter) return;
+
+            if (policy == ReleaseMockPolicy.RequireProductionAdapter)
+            {
+                var msg =
+                    $"[Release {channel} Gate] '{label}' sets release{channel}Policy = RequireProductionAdapter, " +
+                    $"but no production {channel} adapter was found in runtime assemblies (only Mock/Null exists).";
+                if (isReleaseBuild) errors?.Add(msg);
+                else warnings?.Add(msg);
+            }
+            else if (policy == ReleaseMockPolicy.AllowMockInRelease && isReleaseBuild)
+            {
+                warnings?.Add(
+                    $"[Release {channel} Mock] '{label}' explicitly allows Mock {channel} in Release builds. " +
+                    "Do NOT submit this build to app stores or mini-game platforms.");
+            }
+        }
+
+        private static bool HasProductionImplementation<TInterface>(params Type[] excludedTypes)
+        {
+            foreach (var type in EnumerateProjectRuntimeTypes())
+            {
+                if (!type.IsClass || type.IsAbstract || !typeof(TInterface).IsAssignableFrom(type))
+                    continue;
+
+                var excluded = false;
+                for (var i = 0; i < excludedTypes.Length; i++)
+                {
+                    if (type == excludedTypes[i])
+                    {
+                        excluded = true;
+                        break;
+                    }
+                }
+                if (!excluded) return true;
+            }
+            return false;
         }
 
         public static void AuditProjectResourcesAssets(List<string> errors, List<string> warnings)
@@ -576,11 +672,7 @@ namespace HCGF.Editor
             var warnings = new List<string>();
             var errors = new List<string>();
 
-            MiniGameAssetValidator.AuditProjectResourcesAssets(errors, warnings);
-            MiniGameAssetValidator.AuditBuildSettingsScenes(errors);
-            MiniGameAssetValidator.AuditAllProjectFrameworkSettings(isRelease, warnings);
-            MiniGameAssetValidator.ScanRuntimeAssembliesForIl2CppDi(errors);
-            MiniGameAssetValidator.ScanRuntimeAssembliesForDiBoundary(errors);
+            MiniGameAssetValidator.RunUnifiedAudit(isReleaseBuild: isRelease, includeMediaScan: true, errors, warnings);
 
             for (var i = 0; i < warnings.Count; i++)
                 Debug.LogWarning($"[HCGF Build Guardrail] {warnings[i]}");

@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using HCGF.Core;
 using HCGF.Core.Events;
 using HCGF.Core.Storage;
 using UnityEngine;
+
+[assembly: InternalsVisibleTo("HCGF.Tests")]
 
 namespace HCGF.Platform
 {
@@ -189,16 +192,35 @@ namespace HCGF.Platform
     public sealed class MockAdProvider : IAdProvider
     {
         private readonly PlatformSettings _settings;
+        internal bool? ReleaseBuildOverride;
 
         [UnityEngine.Scripting.Preserve]
-        public MockAdProvider(PlatformSettings settings) => _settings = settings;
+        public MockAdProvider(PlatformSettings settings) => _settings = settings ?? new PlatformSettings();
+
+        private bool IsMockAllowed => !IsReleaseRuntime() || _settings.releaseAdsPolicy == ReleaseMockPolicy.AllowMockInRelease;
+
+        private bool IsReleaseRuntime()
+        {
+            if (ReleaseBuildOverride.HasValue) return ReleaseBuildOverride.Value;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            return false;
+#else
+            return true;
+#endif
+        }
 
         public UniTask InitializeAsync(CancellationToken cancellationToken) => UniTask.CompletedTask;
-        public bool IsRewardedReady(string placement) => true;
-        public bool IsInterstitialReady(string placement) => true;
+        public bool IsRewardedReady(string placement) => IsMockAllowed;
+        public bool IsInterstitialReady(string placement) => IsMockAllowed;
 
         public async UniTask<AdResult> ShowRewardedAsync(string placement, CancellationToken cancellationToken)
         {
+            if (!IsMockAllowed)
+            {
+                Log.Warning("Ads.Mock", $"Mock rewarded ad blocked in Release build [{placement}]. Register a production IAdProvider or set releaseAdsPolicy.");
+                return AdResult.NotReady;
+            }
+
             Log.Info("Ads.Mock", $"Simulating Rewarded Ad [{placement}]...");
             if (_settings.mockAdDelaySeconds > 0f)
                 await UniTask.Delay(TimeSpan.FromSeconds(_settings.mockAdDelaySeconds), DelayType.Realtime, PlayerLoopTiming.Update, cancellationToken);
@@ -207,29 +229,87 @@ namespace HCGF.Platform
 
         public async UniTask<AdResult> ShowInterstitialAsync(string placement, CancellationToken cancellationToken)
         {
+            if (!IsMockAllowed)
+            {
+                Log.Warning("Ads.Mock", $"Mock interstitial ad blocked in Release build [{placement}]. Register a production IAdProvider or set releaseAdsPolicy.");
+                return AdResult.NotReady;
+            }
+
             Log.Info("Ads.Mock", $"Simulating Interstitial Ad [{placement}]...");
             if (_settings.mockAdDelaySeconds > 0f)
                 await UniTask.Delay(TimeSpan.FromSeconds(_settings.mockAdDelaySeconds * 0.5f), DelayType.Realtime, PlayerLoopTiming.Update, cancellationToken);
             return AdResult.Dismissed;
         }
 
-        public void ShowBanner(string placement) => Log.Verbose("Ads.Mock", $"Banner shown [{placement}]");
+        public void ShowBanner(string placement)
+        {
+            if (!IsMockAllowed) return;
+            Log.Verbose("Ads.Mock", $"Banner shown [{placement}]");
+        }
+
         public void HideBanner() => Log.Verbose("Ads.Mock", "Banner hidden");
+    }
+
+    /// <summary>
+    /// Explicit disabled IAP implementation for IAA-only games or early ad-only gameplay validation builds.
+    /// </summary>
+    [UnityEngine.Scripting.Preserve]
+    public sealed class NullIapService : IIapService
+    {
+        public bool IsSupported => false;
+        public UniTask InitializeAsync(CancellationToken cancellationToken) => UniTask.CompletedTask;
+
+        public UniTask<PurchaseResult> PurchaseAsync(string productId, CancellationToken cancellationToken = default)
+            => UniTask.FromResult(new PurchaseResult(false, productId, error: "iap_not_supported"));
+
+        public UniTask RestorePurchasesAsync(CancellationToken cancellationToken = default) => UniTask.CompletedTask;
+        public UniTask ConfirmPurchaseAsync(string transactionId, CancellationToken cancellationToken = default) => UniTask.CompletedTask;
+        public UniTask<IReadOnlyList<PendingPurchase>> QueryPendingPurchasesAsync(CancellationToken cancellationToken = default)
+            => UniTask.FromResult<IReadOnlyList<PendingPurchase>>(Array.Empty<PendingPurchase>());
     }
 
     [UnityEngine.Scripting.Preserve]
     public sealed class MockIapService : IIapService
     {
-        public bool IsSupported => true;
+        private readonly PlatformSettings _settings;
+        internal bool? ReleaseBuildOverride;
+
+        [UnityEngine.Scripting.Preserve]
+        public MockIapService(PlatformSettings settings) => _settings = settings ?? new PlatformSettings();
+
+        public MockIapService() : this(null) { }
+
+        private bool IsMockAllowed => !IsReleaseRuntime() || _settings.releaseIapPolicy == ReleaseMockPolicy.AllowMockInRelease;
+
+        private bool IsReleaseRuntime()
+        {
+            if (ReleaseBuildOverride.HasValue) return ReleaseBuildOverride.Value;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            return false;
+#else
+            return true;
+#endif
+        }
+
+        public bool IsSupported => IsMockAllowed;
         public UniTask InitializeAsync(CancellationToken cancellationToken) => UniTask.CompletedTask;
 
         public UniTask<PurchaseResult> PurchaseAsync(string productId, CancellationToken cancellationToken = default)
         {
+            if (!IsMockAllowed)
+            {
+                Log.Warning("IAP.Mock", $"Mock IAP purchase '{productId}' refused in Release build. Register a production IIapService (or NullIapService for ad-only builds).");
+                return UniTask.FromResult(new PurchaseResult(false, productId, error: "mock_iap_disabled_in_release"));
+            }
+
             Log.Info("IAP.Mock", $"Simulated purchase '{productId}'");
             return UniTask.FromResult(new PurchaseResult(true, productId, Guid.NewGuid().ToString("N")));
         }
 
         public UniTask RestorePurchasesAsync(CancellationToken cancellationToken = default) => UniTask.CompletedTask;
+        public UniTask ConfirmPurchaseAsync(string transactionId, CancellationToken cancellationToken = default) => UniTask.CompletedTask;
+        public UniTask<IReadOnlyList<PendingPurchase>> QueryPendingPurchasesAsync(CancellationToken cancellationToken = default)
+            => UniTask.FromResult<IReadOnlyList<PendingPurchase>>(Array.Empty<PendingPurchase>());
     }
 
     [UnityEngine.Scripting.Preserve]

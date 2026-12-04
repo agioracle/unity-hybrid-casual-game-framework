@@ -116,7 +116,10 @@ namespace HCGF.Bootstrap
 
                     var backoff = _settings.retryDelaySeconds * attempts;
                     Log.Warning("Boot", $"Step '{step.Description}' failed (attempt {attempts}), retrying in {backoff:0.0}s: {e.Message}");
-                    await UniTask.Delay(TimeSpan.FromSeconds(backoff), DelayType.Realtime, PlayerLoopTiming.Update, ct);
+                    if (backoff > 0f)
+                    {
+                        await UniTask.Delay(TimeSpan.FromSeconds(backoff), DelayType.Realtime, PlayerLoopTiming.Update, ct);
+                    }
                 }
             }
         }

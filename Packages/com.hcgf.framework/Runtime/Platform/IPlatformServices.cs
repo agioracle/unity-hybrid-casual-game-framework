@@ -119,6 +119,30 @@ namespace HCGF.Platform
         UniTask InitializeAsync(CancellationToken cancellationToken);
         UniTask<PurchaseResult> PurchaseAsync(string productId, CancellationToken cancellationToken = default);
         UniTask RestorePurchasesAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Acknowledges / finishes a transaction with the store ONLY AFTER the client has granted rewards and persisted state.
+        /// </summary>
+        UniTask ConfirmPurchaseAsync(string transactionId, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Queries unfinished / pending transactions from the store (e.g. crash between payment success and local save).
+        /// </summary>
+        UniTask<IReadOnlyList<PendingPurchase>> QueryPendingPurchasesAsync(CancellationToken cancellationToken = default);
+    }
+
+    public readonly struct PendingPurchase
+    {
+        public readonly string ProductId;
+        public readonly string TransactionId;
+        public readonly bool IsEntitlement;
+
+        public PendingPurchase(string productId, string transactionId, bool isEntitlement = false)
+        {
+            ProductId = productId;
+            TransactionId = transactionId;
+            IsEntitlement = isEntitlement;
+        }
     }
 
     public readonly struct PurchaseResult
@@ -180,11 +204,39 @@ namespace HCGF.Platform
         public string adUnitId;
     }
 
+    /// <summary>
+    /// Controls how default <see cref="MockAdProvider"/> / <see cref="MockIapService"/> behave in Release builds.
+    /// Allows ad-only gameplay validation builds to ship without IAP SDKs while guaranteeing Mock IAP never grants free items in Release.
+    /// </summary>
+    public enum ReleaseMockPolicy
+    {
+        /// <summary>
+        /// Safe default: Mock works in Editor &amp; Development builds, but fails closed (returns NotReady / failure) in Release builds.
+        /// Does not block Release builds so teams testing ad-only gameplay can ship before integrating IAP.
+        /// </summary>
+        FailClosedInRelease = 0,
+
+        /// <summary>
+        /// Commercial release gate: <c>HcgfBuildPreprocessor</c> aborts Release builds if no production adapter replaces the default Mock.
+        /// </summary>
+        RequireProductionAdapter = 1,
+
+        /// <summary>
+        /// Explicit opt-in for internal QA Release builds that intentionally test with Mock adapters (emits a build warning).
+        /// </summary>
+        AllowMockInRelease = 2,
+    }
+
     [Serializable]
     public sealed class PlatformSettings
     {
         [Range(30, 120)] public int targetFrameRate = 60;
         public bool keepScreenOnInGameplay = true;
+
+        [Header("Release Safety Policy")]
+        [Tooltip("FailClosedInRelease lets ad-only builds pass while preventing free Mock IAP grants; switch to RequireProductionAdapter before commercial launch.")]
+        public ReleaseMockPolicy releaseAdsPolicy = ReleaseMockPolicy.FailClosedInRelease;
+        public ReleaseMockPolicy releaseIapPolicy = ReleaseMockPolicy.FailClosedInRelease;
 
         [Header("Ads Policy")]
         [Min(0f)] public float interstitialCooldownSeconds = 45f;

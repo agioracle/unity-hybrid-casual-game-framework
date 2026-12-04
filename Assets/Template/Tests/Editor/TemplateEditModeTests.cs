@@ -370,6 +370,185 @@ namespace HCGF.Template.Tests
             Assert.AreEqual(1, redDots.GetCount("Lobby/DailyCheckIn"));
         }
 
+        private sealed class FakeTransactionalIapService : IIapService
+        {
+            public readonly List<string> Trace = new List<string>();
+            public readonly List<string> ConfirmedTxIds = new List<string>();
+            public readonly List<PendingPurchase> Pending = new List<PendingPurchase>();
+            public string NextTransactionId = "tx_001";
+            public bool SucceedPurchase = true;
+
+            public bool IsSupported => true;
+            public Cysharp.Threading.Tasks.UniTask InitializeAsync(System.Threading.CancellationToken cancellationToken)
+                => Cysharp.Threading.Tasks.UniTask.CompletedTask;
+
+            public Cysharp.Threading.Tasks.UniTask<PurchaseResult> PurchaseAsync(string productId, System.Threading.CancellationToken cancellationToken = default)
+            {
+                return Cysharp.Threading.Tasks.UniTask.FromResult(
+                    SucceedPurchase
+                        ? new PurchaseResult(true, productId, NextTransactionId)
+                        : new PurchaseResult(false, productId, error: "declined"));
+            }
+
+            public Cysharp.Threading.Tasks.UniTask RestorePurchasesAsync(System.Threading.CancellationToken cancellationToken = default)
+                => Cysharp.Threading.Tasks.UniTask.CompletedTask;
+
+            public Cysharp.Threading.Tasks.UniTask ConfirmPurchaseAsync(string transactionId, System.Threading.CancellationToken cancellationToken = default)
+            {
+                Trace.Add($"confirm:{transactionId}");
+                ConfirmedTxIds.Add(transactionId);
+                return Cysharp.Threading.Tasks.UniTask.CompletedTask;
+            }
+
+            public Cysharp.Threading.Tasks.UniTask<IReadOnlyList<PendingPurchase>> QueryPendingPurchasesAsync(System.Threading.CancellationToken cancellationToken = default)
+                => Cysharp.Threading.Tasks.UniTask.FromResult<IReadOnlyList<PendingPurchase>>(Pending);
+        }
+
+        private sealed class TracingKeyValueStorage : IKeyValueStorage
+        {
+            private readonly Dictionary<string, string> _map = new Dictionary<string, string>();
+            public readonly List<string> Trace;
+            public TracingKeyValueStorage(List<string> trace) => Trace = trace;
+            public bool HasKey(string key) => _map.ContainsKey(key);
+            public string GetString(string key, string defaultValue = null) => _map.TryGetValue(key, out var v) ? v : defaultValue;
+            public void SetString(string key, string value) => _map[key] = value;
+            public int GetInt(string key, int defaultValue = 0) => _map.TryGetValue(key, out var v) && int.TryParse(v, out var i) ? i : defaultValue;
+            public void SetInt(string key, int value) => _map[key] = value.ToString();
+            public void Delete(string key) => _map.Remove(key);
+            public void Flush() => Trace.Add("save_flush");
+        }
+
+        [Test]
+        public void Monetization_Purchase_PersistsBeforeConfirm_DeduplicatesReplays_AndRecoversPendingTransactions()
+        {
+            var fakeTime = new FakeTimeService { UtcNowSeconds = 5_000L };
+            var iap = new FakeTransactionalIapService();
+            var storage = new TracingKeyValueStorage(iap.Trace);
+
+            // Session 1: purchase tx_001 -> verify grant -> save_flush -> confirm order, then replay tx_001
+            {
+                var builder = new ContainerBuilder();
+                new CoreInstaller().Install(builder);
+                builder.RegisterInstance<ITimeService>(fakeTime);
+                new PlatformInstaller(new PlatformSettings { mockAdDelaySeconds = 0f }).Install(builder);
+                builder.RegisterInstance<IIapService>(iap);
+                builder.RegisterInstance<IKeyValueStorage>(storage);
+                new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
+                builder.Register<RemoteConfigService>(Lifetime.Singleton).As<IRemoteConfigService>();
+                new MonetizationInstaller().Install(builder);
+
+                using var resolver = builder.Build();
+                resolver.Resolve<ISaveService>().LoadAll();
+
+                var monetization = resolver.Resolve<IMonetizationService>();
+                var model = resolver.Resolve<MonetizationModel>();
+
+                var grantCount = 0;
+                iap.NextTransactionId = "tx_001";
+                var r1 = monetization.PurchaseProductAsync("gem_pack_1", isEntitlement: false, onGranted: () =>
+                {
+                    grantCount++;
+                    iap.Trace.Add("grant:tx_001");
+                }).GetAwaiter().GetResult();
+
+                Assert.IsTrue(r1.Success);
+                Assert.AreEqual(1, grantCount);
+                Assert.AreEqual(1, model.TotalPurchases);
+                Assert.IsTrue(model.HasProcessedTransaction("tx_001"));
+                Assert.AreEqual(new[] { "grant:tx_001", "save_flush", "confirm:tx_001" }, iap.Trace);
+
+                // Replay the same TransactionId -> must NOT grant again, but MUST still confirm idempotently
+                iap.Trace.Clear();
+                var r2 = monetization.PurchaseProductAsync("gem_pack_1", isEntitlement: false, onGranted: () =>
+                {
+                    grantCount++;
+                    iap.Trace.Add("grant:duplicate");
+                }).GetAwaiter().GetResult();
+
+                Assert.IsTrue(r2.Success);
+                Assert.AreEqual(1, grantCount, "Duplicate transaction replay must not grant rewards twice.");
+                Assert.AreEqual(1, model.TotalPurchases);
+                Assert.AreEqual(new[] { "confirm:tx_001" }, iap.Trace);
+            }
+
+            // Session 2 (restart): recover pending list containing already-processed tx_001 and new tx_002
+            {
+                iap.Trace.Clear();
+                iap.ConfirmedTxIds.Clear();
+                iap.Pending.Add(new PendingPurchase("gem_pack_1", "tx_001", isEntitlement: false));
+                iap.Pending.Add(new PendingPurchase("remove_ads", "tx_002", isEntitlement: true));
+
+                var builder = new ContainerBuilder();
+                new CoreInstaller().Install(builder);
+                builder.RegisterInstance<ITimeService>(fakeTime);
+                new PlatformInstaller(new PlatformSettings { mockAdDelaySeconds = 0f }).Install(builder);
+                builder.RegisterInstance<IIapService>(iap);
+                builder.RegisterInstance<IKeyValueStorage>(storage);
+                new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
+                builder.Register<RemoteConfigService>(Lifetime.Singleton).As<IRemoteConfigService>();
+                new MonetizationInstaller().Install(builder);
+
+                using var resolver = builder.Build();
+                resolver.Resolve<ISaveService>().LoadAll();
+
+                var monetization = resolver.Resolve<IMonetizationService>();
+                var model = resolver.Resolve<MonetizationModel>();
+                var recoveredProducts = new List<string>();
+
+                var confirmed = monetization.RecoverPendingPurchasesAsync(p =>
+                {
+                    recoveredProducts.Add(p.ProductId);
+                    iap.Trace.Add($"recover:{p.TransactionId}");
+                    return Cysharp.Threading.Tasks.UniTask.FromResult(true);
+                }).GetAwaiter().GetResult();
+
+                Assert.AreEqual(2, confirmed);
+                Assert.AreEqual(new[] { "remove_ads" }, recoveredProducts, "Already-processed tx_001 must not re-grant after restart.");
+                Assert.IsTrue(model.HasNoAds.CurrentValue);
+                Assert.IsTrue(model.HasProcessedTransaction("tx_002"));
+                Assert.AreEqual(2, model.TotalPurchases);
+                Assert.AreEqual(new[] { "confirm:tx_001", "recover:tx_002", "save_flush", "confirm:tx_002" }, iap.Trace);
+            }
+        }
+
+        [Test]
+        public void Economy_DeleteAll_ResetsCustomItemsAndLeavesStorageClean()
+        {
+            var fakeTime = new FakeTimeService { UtcNowSeconds = 1_000L };
+            var storage = new MemoryKeyValueStorage();
+
+            var builder = new ContainerBuilder();
+            new CoreInstaller().Install(builder);
+            builder.RegisterInstance<ITimeService>(fakeTime);
+            builder.RegisterInstance<IKeyValueStorage>(storage);
+            new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
+            new EconomyInstaller(new EconomySettings
+            {
+                initialItems = new[] { new ItemStack(ItemIds.Coin, 100) },
+            }).Install(builder);
+
+            using (var resolver = builder.Build())
+            {
+                var save = resolver.Resolve<ISaveService>();
+                save.LoadAll();
+
+                var economy = resolver.Resolve<IEconomyService>();
+                var inventory = resolver.Resolve<InventoryModel>();
+                economy.Grant(ItemIds.Coin, 500, "reward");
+                economy.Grant("custom_relic", 3, "drop");
+                save.SaveDirty();
+                Assert.IsTrue(storage.HasKey(inventory.SaveKey));
+
+                save.DeleteAll();
+                Assert.AreEqual(100, inventory.Get(ItemIds.Coin));
+                Assert.AreEqual(0, inventory.Get("custom_relic"));
+                Assert.IsFalse(inventory.IsDirty);
+                Assert.IsFalse(storage.HasKey(inventory.SaveKey));
+            }
+
+            Assert.IsFalse(storage.HasKey("tpl.inventory"), "Disposing SaveService after DeleteAll must not re-write deleted inventory.");
+        }
+
         private sealed class RecordingAnalyticsService : IAnalyticsService
         {
             private readonly List<string> _events = new List<string>();

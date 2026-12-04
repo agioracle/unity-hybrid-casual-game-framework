@@ -61,8 +61,9 @@ namespace Game.Tests.PlayMode
             var session = resolver.Resolve<CombatSession>();
             var navigator = resolver.Resolve<IGameFlowNavigator>();
 
-            // Wait until BootPipeline finishes and opens HomePresenter
-            for (var i = 0; i < 120 && !ui.IsOpen<HomePresenter>(); i++)
+            // Wait until BootPipeline finishes and HomeState enters completely
+            var bootDeadline = Time.realtimeSinceStartup + 5f;
+            while (!(fsm.Current is HomeState && ui.IsOpen<HomePresenter>()) && Time.realtimeSinceStartup < bootDeadline)
                 yield return null;
 
             Assert.IsTrue(configs.IsLoaded, "IConfigService should be loaded by BootPipeline.");
@@ -136,8 +137,9 @@ namespace Game.Tests.PlayMode
             while (session.BossHp.CurrentValue > 0)
                 hudView.AttackButton.onClick.Invoke();
 
-            // Wait for GameplayState.Tick to transition into ResultState
-            for (var i = 0; i < 60 && !ui.IsOpen<ResultPopupPresenter>(); i++)
+            // Wait for GameplayState.Tick to transition into ResultState and complete EnterAsync (including popup show transition)
+            var resultDeadline = Time.realtimeSinceStartup + 5f;
+            while (!(fsm.Current is ResultState && ui.IsOpen<ResultPopupPresenter>()) && Time.realtimeSinceStartup < resultDeadline)
                 yield return null;
 
             Assert.IsInstanceOf<ResultState>(fsm.Current);

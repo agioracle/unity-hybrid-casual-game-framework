@@ -8,7 +8,9 @@
 
 ## 1. 原生 App（iOS / Android）接入正式商业化 SDK
 
-编辑器与默认状态下，`PlatformInstaller` 注册了本地安全桩实现（`MockAdProvider`、`MockIapService`、`DebugAnalyticsService`）。正式发包前，只需在 `GameLifetimeScope.ConfigureGame(builder)` 末尾注册真实 SDK 适配器即可覆盖默认实现（VContainer 对同一接口取最后一次注册生效）：
+编辑器与 Development 构建下，`PlatformInstaller` 注册本地桩实现（`MockAdProvider`、`MockIapService`、`DebugAnalyticsService`）。在 **Release 构建**中，两者的默认策略均为 `ReleaseMockPolicy.FailClosedInRelease`——运行时**安全拒绝（绝不免费白嫖或发放模拟广告奖励）**，同时**不阻断“先只接广告测试玩法、暂未接入 IAP”的测试发版**。待对应商业化通道准备正式上线时，将 `PlatformSettings.releaseAdsPolicy` / `releaseIapPolicy` 切换为 `ReleaseMockPolicy.RequireProductionAdapter`，`HcgfBuildPreprocessor` 即会在未配置真实适配器时阻断 Release 构建。纯 IAA 项目也可显式注册 `NullIapService`。
+
+接入正式 SDK 时，只需在 `GameLifetimeScope.ConfigureGame(builder)` 末尾注册真实适配器覆盖默认实现（VContainer 对同一接口取最后一次注册生效）：
 
 ### 1.1 聚合广告对接（`IAdProvider` — AppLovin MAX / LevelPlay / GroMore）
 只需实现底层 `IAdProvider`，上层的并发防重入、`AudioInterruptEvent` 静音恢复、插屏冷却频控、`NoAds` 免广告拦截与漏斗埋点均由 `AdsService` 与 `MonetizationService` 自动接管：
@@ -16,8 +18,14 @@
 builder.Register<AppLovinMaxAdProvider>(Lifetime.Singleton).As<IAdProvider>();
 ```
 
-### 1.2 内购与服务端幂等验单（`IIapService` + `IHttpService`）
-向后端发送内购凭据校验或兑换码核销请求时，**务必保持 `allowRetry: false`**（`IHttpService.PostJsonAsync` 默认即为 `false`），防止弱网超时重发造成双倍发奖：
+### 1.2 内购、幂等发货与挂起订单恢复（`IIapService` + `IHttpService`）
+仅关闭网络重试（`allowRetry: false`）**不足以**防止商店重放订单或“扣款成功但落盘前闪退”导致的重复发奖与丢单。HCGF 在 `IIapService` 与 `MonetizationService` 之间定义了最小交易闭环协议：
+1. **持久化去重**：基于 `MonetizationModel.HasProcessedTransaction(txId)` 拦截同一订单重放，绝不重复发货；
+2. **先发货落盘**：发放道具/权益后立即执行 `SaveService.SaveDirty()` 落盘；
+3. **落盘后完单**：持久化完成后再调用 `IIapService.ConfirmPurchaseAsync(txId)` 通知平台完单（Acknowledge / FinishTransaction）；
+4. **挂起单恢复**：启动/登录时调用 `_monetization.RecoverPendingPurchasesAsync(...)` 拉取 `IIapService.QueryPendingPurchasesAsync()` 中的未完结订单并幂等补发。
+
+向后端发送内购凭据校验请求时，同样保持 `allowRetry: false`（`IHttpService.PostJsonAsync` 默认值）并配合服务端订单号幂等校验：
 ```csharp
 var verifyRes = await _http.PostJsonAsync<ReceiptVerifyReq, ReceiptVerifyResp>(
     "/api/v1/iap/verify",
@@ -25,7 +33,7 @@ var verifyRes = await _http.PostJsonAsync<ReceiptVerifyReq, ReceiptVerifyResp>(
     allowRetry: false,
     cancellationToken: ct);
 ```
-在登录成功或点击 iOS “恢复购买”按钮后，调用 `_monetization.RestoreEntitlements(ownedProductIds)` 同步免广告与终身卡权益。
+在登录成功或点击 iOS “恢复购买”按钮后，调用 `_monetization.RestoreEntitlements(ownedProductIds)` 同步免广告与终身卡权益，并调用 `_monetization.RecoverPendingPurchasesAsync(...)` 恢复未完结订单。
 
 ### 1.3 对接权威服务端时间防改表作弊（`ITimeService`）
 后端登录返回服务器 UTC 秒级时间戳后立即调用：

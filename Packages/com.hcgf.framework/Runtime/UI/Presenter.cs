@@ -81,6 +81,7 @@ namespace HCGF.UI
             _openCts?.Cancel();
             _openCts?.Dispose();
             _openCts = new CancellationTokenSource();
+            OpenBindings.Clear();
         }
 
         /// <summary>One-time wiring of view events (called once per view instance).</summary>

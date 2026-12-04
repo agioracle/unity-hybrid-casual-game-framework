@@ -30,8 +30,9 @@ namespace HCGF.Template.Monetization
     [Serializable]
     public sealed class MonetizationSaveDto
     {
-        public int version = 2;
+        public int version = 3;
         public List<string> ownedEntitlements = new List<string>();
+        public List<string> processedTransactionIds = new List<string>();
         public int totalRewardedAdsWatched;
         public int totalPurchases;
     }
@@ -39,9 +40,13 @@ namespace HCGF.Template.Monetization
     [UnityEngine.Scripting.Preserve]
     public sealed class MonetizationModel : SaveableModel<MonetizationSaveDto>, IDisposable
     {
+        public const int MaxProcessedTransactionHistory = 100;
+
         private readonly MonetizationSettings _settings;
         private readonly Dictionary<string, ReactiveProperty<bool>> _entitlements =
             new Dictionary<string, ReactiveProperty<bool>>(4, StringComparer.Ordinal);
+        private readonly HashSet<string> _processedTxSet = new HashSet<string>(StringComparer.Ordinal);
+        private readonly List<string> _processedTxOrder = new List<string>(16);
         private readonly ReactiveProperty<int> _rewardedAdsWatched = new ReactiveProperty<int>(0);
 
         [UnityEngine.Scripting.Preserve]
@@ -58,6 +63,27 @@ namespace HCGF.Template.Monetization
 
         public ReadOnlyReactiveProperty<bool> ObserveEntitlement(string entitlementId) => GetOrCreateEntitlement(entitlementId);
         public bool HasEntitlement(string entitlementId) => GetOrCreateEntitlement(entitlementId).CurrentValue;
+        public bool HasProcessedTransaction(string transactionId)
+            => !string.IsNullOrEmpty(transactionId) && _processedTxSet.Contains(transactionId);
+
+        internal bool TryMarkTransactionProcessed(string transactionId, int maxHistory = MaxProcessedTransactionHistory)
+        {
+            if (string.IsNullOrEmpty(transactionId)) return true;
+            if (!_processedTxSet.Add(transactionId)) return false;
+
+            _processedTxOrder.Add(transactionId);
+            if (maxHistory > 0)
+            {
+                while (_processedTxOrder.Count > maxHistory)
+                {
+                    var oldest = _processedTxOrder[0];
+                    _processedTxOrder.RemoveAt(0);
+                    _processedTxSet.Remove(oldest);
+                }
+            }
+            MarkDirty();
+            return true;
+        }
 
         internal void GrantEntitlement(string entitlementId)
         {
@@ -108,6 +134,21 @@ namespace HCGF.Template.Monetization
                     if (!string.IsNullOrEmpty(id)) GetOrCreateEntitlement(id).Value = true;
                 }
             }
+
+            _processedTxSet.Clear();
+            _processedTxOrder.Clear();
+            if (Data.processedTransactionIds != null)
+            {
+                for (var i = 0; i < Data.processedTransactionIds.Count; i++)
+                {
+                    var txId = Data.processedTransactionIds[i];
+                    if (!string.IsNullOrEmpty(txId) && _processedTxSet.Add(txId))
+                    {
+                        _processedTxOrder.Add(txId);
+                    }
+                }
+            }
+
             _rewardedAdsWatched.Value = Data.totalRewardedAdsWatched;
         }
 
@@ -118,6 +159,17 @@ namespace HCGF.Template.Monetization
             {
                 if (kv.Value.CurrentValue) Data.ownedEntitlements.Add(kv.Key);
             }
+
+            if (Data.processedTransactionIds == null)
+                Data.processedTransactionIds = new List<string>(_processedTxOrder.Count);
+            else
+                Data.processedTransactionIds.Clear();
+
+            for (var i = 0; i < _processedTxOrder.Count; i++)
+            {
+                Data.processedTransactionIds.Add(_processedTxOrder[i]);
+            }
+
             Data.totalRewardedAdsWatched = _rewardedAdsWatched.CurrentValue;
         }
 
@@ -173,6 +225,12 @@ namespace HCGF.Template.Monetization
 
         UniTask<bool> PurchaseNoAdsAsync(string productId = null, CancellationToken ct = default);
         void RestoreEntitlements(IEnumerable<string> entitlementIds);
+
+        /// <summary>
+        /// Queries unfinished transactions from <see cref="IIapService"/> and fulfills them idempotently
+        /// (deduplicate -> grant -> persist -> confirm with store). Returns the number of confirmed transactions.
+        /// </summary>
+        UniTask<int> RecoverPendingPurchasesAsync(Func<PendingPurchase, UniTask<bool>> grantHandler = null, CancellationToken ct = default);
 
         UniTask<AdResult> TryShowInterstitialAsync(string placement = "post_level", CancellationToken ct = default);
         void ResetInterstitialCooldown();
@@ -255,6 +313,67 @@ namespace HCGF.Template.Monetization
             var res = await _iap.PurchaseAsync(productId, ct);
             if (!res.Success) return res;
 
+            await FulfillAndConfirmTransactionAsync(
+                productId,
+                res.TransactionId,
+                isEntitlement,
+                () =>
+                {
+                    onGranted?.Invoke();
+                    return UniTask.FromResult(true);
+                },
+                ct);
+
+            return res;
+        }
+
+        public async UniTask<int> RecoverPendingPurchasesAsync(Func<PendingPurchase, UniTask<bool>> grantHandler = null, CancellationToken ct = default)
+        {
+            var pending = await _iap.QueryPendingPurchasesAsync(ct);
+            if (pending == null || pending.Count == 0) return 0;
+
+            var confirmedCount = 0;
+            for (var i = 0; i < pending.Count; i++)
+            {
+                var item = pending[i];
+                if (string.IsNullOrEmpty(item.ProductId) || string.IsNullOrEmpty(item.TransactionId))
+                    continue;
+
+                var confirmed = await FulfillAndConfirmTransactionAsync(
+                    item.ProductId,
+                    item.TransactionId,
+                    item.IsEntitlement,
+                    grantHandler != null ? () => grantHandler(item) : null,
+                    ct);
+
+                if (confirmed) confirmedCount++;
+            }
+
+            return confirmedCount;
+        }
+
+        private async UniTask<bool> FulfillAndConfirmTransactionAsync(
+            string productId,
+            string transactionId,
+            bool isEntitlement,
+            Func<UniTask<bool>> grantAsync,
+            CancellationToken ct)
+        {
+            var hasTxId = !string.IsNullOrEmpty(transactionId);
+            if (hasTxId && _model.HasProcessedTransaction(transactionId))
+            {
+                // Already fulfilled & persisted previously (e.g. previous confirmation failed): confirm idempotently without re-granting.
+                await _iap.ConfirmPurchaseAsync(transactionId, ct);
+                return true;
+            }
+
+            if (grantAsync != null && !await grantAsync())
+            {
+                // Caller could not fulfill (e.g. unknown SKU); leave transaction unconfirmed so it can be recovered later.
+                return false;
+            }
+
+            if (hasTxId) _model.TryMarkTransactionProcessed(transactionId);
             _model.RecordPurchase();
             if (isEntitlement)
             {
@@ -263,14 +382,20 @@ namespace HCGF.Template.Monetization
                 _bus.Publish(new EntitlementGrantedEvent(productId));
             }
 
-            onGranted?.Invoke();
+            // Persist BEFORE confirming with the store so a crash prior to flush keeps the transaction recoverable.
             _save.SaveDirty();
+
+            if (hasTxId)
+            {
+                await _iap.ConfirmPurchaseAsync(transactionId, ct);
+            }
+
             _analytics.Track("iap_purchase", new Dictionary<string, object>
             {
                 ["product_id"] = productId,
-                ["tx_id"] = res.TransactionId ?? string.Empty,
+                ["tx_id"] = transactionId ?? string.Empty,
             });
-            return res;
+            return true;
         }
 
         public async UniTask<bool> PurchaseNoAdsAsync(string productId = null, CancellationToken ct = default)

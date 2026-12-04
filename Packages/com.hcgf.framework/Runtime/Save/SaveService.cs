@@ -144,7 +144,7 @@ namespace HCGF.Save
                 _storage.Delete($"{key}.bak");
             }
             _storage.Flush();
-            for (var i = 0; i < _saveables.Count; i++) _saveables[i].Load(_storage, _serializer);
+            for (var i = 0; i < _saveables.Count; i++) _saveables[i].Reset();
         }
 
         public void Dispose()

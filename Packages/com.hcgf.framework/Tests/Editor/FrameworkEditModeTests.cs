@@ -956,6 +956,450 @@ namespace HCGF.Tests
             }
         }
 
+        [Test]
+        public void YooAssetService_BootDownloadFailsOnce_RetryReRunsDownloadAndSucceeds()
+        {
+            var prepareCalls = 0;
+            var downloadCalls = 0;
+
+            using var service = new YooAssetService(
+                new AssetSettings { packageName = "TestPkg" },
+                preparePackageOverride: (_, _) =>
+                {
+                    prepareCalls++;
+                    return UniTask.FromResult("1.0.0");
+                },
+                bootDownloadOverride: (_, _) =>
+                {
+                    downloadCalls++;
+                    return UniTask.FromResult(downloadCalls >= 2);
+                });
+
+            // Attempt 1: package prepares, boot download fails -> IsInitialized must remain false.
+            Assert.Throws<InvalidOperationException>(() =>
+                service.InitializeAsync(null, CancellationToken.None).GetAwaiter().GetResult());
+            Assert.AreEqual(1, prepareCalls);
+            Assert.AreEqual(1, downloadCalls);
+            Assert.IsTrue(service.IsPackageReady);
+            Assert.IsFalse(service.IsInitialized);
+
+            // Attempt 2 (retry): skips already-ready package prep, re-runs boot download, and succeeds.
+            service.InitializeAsync(null, CancellationToken.None).GetAwaiter().GetResult();
+            Assert.AreEqual(1, prepareCalls);
+            Assert.AreEqual(2, downloadCalls);
+            Assert.IsTrue(service.IsInitialized);
+
+            // Attempt 3: idempotent once fully initialized.
+            service.InitializeAsync(null, CancellationToken.None).GetAwaiter().GetResult();
+            Assert.AreEqual(2, downloadCalls);
+        }
+
+        private sealed class ReactiveScoreSaveModel : SaveableModel<SampleDto>, IDisposable
+        {
+            private readonly ReactiveProperty<int> _score = new ReactiveProperty<int>(0);
+            public override string SaveKey => "test.reactive_score";
+            public ReadOnlyReactiveProperty<int> Score => _score;
+
+            public void SetScore(int value)
+            {
+                _score.Value = value;
+                MarkDirty();
+            }
+
+            protected override void OnLoaded() => _score.Value = Data.score;
+            protected override void OnBeforeSave() => Data.score = _score.CurrentValue;
+            public void Dispose() => _score.Dispose();
+        }
+
+        [Test]
+        public void SaveService_DeleteAll_ResetsInMemoryModelsAndDoesNotRewriteOnDispose()
+        {
+            var storage = new MemoryKeyValueStorage();
+            var serializer = new JsonUtilitySerializer();
+            var bus = new EventBus();
+
+            using (var model = new ReactiveScoreSaveModel())
+            using (var save = new SaveService(storage, serializer, bus, new SaveSettings { autoSaveInterval = 0f }))
+            {
+                save.Register(model);
+                save.LoadAll();
+
+                // Mutate -> Save
+                model.SetScore(999);
+                save.SaveDirty();
+                Assert.IsTrue(storage.HasKey(model.SaveKey));
+                Assert.AreEqual(999, model.Score.CurrentValue);
+
+                // DeleteAll -> storage wiped, in-memory model & reactive property reset to default, IsDirty == false
+                save.DeleteAll();
+                Assert.IsFalse(storage.HasKey(model.SaveKey));
+                Assert.IsFalse(storage.HasKey($"{model.SaveKey}.bak"));
+                Assert.AreEqual(0, model.Score.CurrentValue);
+                Assert.IsFalse(model.IsDirty);
+
+                // SaveDirty / Dispose must NOT re-persist deleted data
+                save.SaveDirty();
+                Assert.IsFalse(storage.HasKey(model.SaveKey));
+            }
+
+            // Simulate restart: storage must still be empty and freshly loaded model must have default value
+            Assert.IsFalse(storage.HasKey("test.reactive_score"));
+            using var restartedModel = new ReactiveScoreSaveModel();
+            using var restartedSave = new SaveService(storage, serializer, bus, new SaveSettings { autoSaveInterval = 0f });
+            restartedSave.Register(restartedModel);
+            restartedSave.LoadAll();
+            Assert.AreEqual(0, restartedModel.Score.CurrentValue);
+        }
+
+        private sealed class DeferredTickableState : IState, ITickableState
+        {
+            public UniTaskCompletionSource EnterGate = new UniTaskCompletionSource();
+            public int TickCount;
+            public int ExitCount;
+
+            public UniTask EnterAsync(CancellationToken cancellationToken)
+                => EnterGate.Task.AttachExternalCancellation(cancellationToken);
+
+            public void Tick(float deltaTime) => TickCount++;
+
+            public UniTask ExitAsync(CancellationToken cancellationToken)
+            {
+                ExitCount++;
+                return UniTask.CompletedTask;
+            }
+        }
+
+        [Test]
+        public void GameStateMachine_DoesNotTickOrNotifyBeforeEnterCompletes_AndClearsOnEnterFailure()
+        {
+            var failingState = new DeferredTickableState();
+            var healthyState = new DeferredTickableState();
+            var useHealthy = false;
+            var registry = new GameStateRegistry();
+            registry.Register<DeferredTickableState>(() => useHealthy ? healthyState : failingState);
+
+            var notified = new List<IExitableState>();
+            using var fsm = new GameStateMachine(registry);
+            fsm.StateChanged += s => notified.Add(s);
+
+            // 1. Start entering failingState (blocked on EnterGate)
+            var failTask = fsm.ChangeStateAsync<DeferredTickableState>();
+            fsm.Tick();
+            fsm.Tick();
+            Assert.AreEqual(0, failingState.TickCount, "State must not Tick while EnterAsync is still in flight.");
+            Assert.IsNull(fsm.Current);
+            Assert.AreEqual(0, notified.Count);
+
+            // 2. Fail EnterAsync -> Tick must remain inactive and Current must remain null
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Exception, "InvalidOperationException: enter boom");
+            failingState.EnterGate.TrySetException(new InvalidOperationException("enter boom"));
+            var ex = Assert.Throws<InvalidOperationException>(() => failTask.GetAwaiter().GetResult());
+            Assert.AreEqual("enter boom", ex.Message);
+            fsm.Tick();
+            Assert.AreEqual(0, failingState.TickCount);
+            Assert.IsNull(fsm.Current);
+            Assert.AreEqual(0, notified.Count);
+
+            // 3. Switch to healthyState and succeed -> Tick & StateChanged activate only after EnterAsync completes
+            useHealthy = true;
+            var okTask = fsm.ChangeStateAsync<DeferredTickableState>();
+            fsm.Tick();
+            Assert.AreEqual(0, healthyState.TickCount);
+            healthyState.EnterGate.TrySetResult();
+            okTask.GetAwaiter().GetResult();
+
+            Assert.AreSame(healthyState, fsm.Current);
+            Assert.AreEqual(1, notified.Count);
+            Assert.AreSame(healthyState, notified[0]);
+            fsm.Tick();
+            Assert.AreEqual(1, healthyState.TickCount);
+        }
+
+        private sealed class FakeUIAssetService : IAssetService
+        {
+            private readonly Func<Transform, GameObject> _factory;
+            public FakeUIAssetService(Func<Transform, GameObject> factory) => _factory = factory;
+            public bool IsInitialized => true;
+            public UniTask InitializeAsync(IProgress<float> progress, CancellationToken cancellationToken) => UniTask.CompletedTask;
+            public UniTask<AssetLease<T>> LoadAsync<T>(string location, CancellationToken cancellationToken = default) where T : UnityEngine.Object
+                => throw new NotSupportedException();
+            public UniTask<GameObject> InstantiateAsync(string location, Transform parent = null, CancellationToken cancellationToken = default)
+                => UniTask.FromResult(_factory(parent));
+            public bool IsLocationValid(string location) => true;
+            public long GetDownloadBytes(params string[] tags) => 0;
+            public UniTask<bool> DownloadAsync(string[] tags, IProgress<float> progress = null, CancellationToken cancellationToken = default)
+                => UniTask.FromResult(true);
+            public UniTask UnloadUnusedAsync() => UniTask.CompletedTask;
+        }
+
+        private sealed class FaultInjectableView : ViewBase
+        {
+        }
+
+        private sealed class FaultInjectableTransition : MonoBehaviour, IViewTransition
+        {
+            public bool FailShow;
+            public UniTaskCompletionSource HideGate;
+
+            public UniTask PlayShowAsync(CanvasGroup group, RectTransform target, CancellationToken cancellationToken)
+            {
+                if (FailShow) throw new InvalidOperationException("show failed");
+                return UniTask.CompletedTask;
+            }
+
+            public UniTask PlayHideAsync(CanvasGroup group, RectTransform target, CancellationToken cancellationToken)
+            {
+                return HideGate != null
+                    ? HideGate.Task.AttachExternalCancellation(cancellationToken)
+                    : UniTask.CompletedTask;
+            }
+        }
+
+        private sealed class TestCachedPresenter : Presenter<FaultInjectableView>
+        {
+            private readonly ReactiveProperty<int> _source;
+            public int ObservedEvents;
+            public int CloseCalls;
+            public CancellationToken LastOpenToken;
+
+            [UnityEngine.Scripting.Preserve]
+            public TestCachedPresenter(ReactiveProperty<int> source) => _source = source;
+
+            protected override UniTask OnOpenAsync(CancellationToken cancellationToken)
+            {
+                LastOpenToken = OpenToken;
+                _source.Skip(1).Subscribe(_ => ObservedEvents++).AddTo(OpenBindings);
+                return UniTask.CompletedTask;
+            }
+
+            protected override UniTask OnCloseAsync(CancellationToken cancellationToken)
+            {
+                CloseCalls++;
+                return UniTask.CompletedTask;
+            }
+        }
+
+        [Test]
+        public void UIService_CancelDuringHideOrOpenFailure_AlwaysCleansUpPresenterAndView()
+        {
+            var root = UIRoot.Create(new UISettings());
+            using var source = new ReactiveProperty<int>(0);
+            FaultInjectableView createdView = null;
+            FaultInjectableTransition createdTransition = null;
+
+            try
+            {
+                var assets = new FakeUIAssetService(parent =>
+                {
+                    var go = new GameObject("TestWindow", typeof(RectTransform), typeof(CanvasGroup));
+                    go.transform.SetParent(parent, false);
+                    createdTransition = go.AddComponent<FaultInjectableTransition>();
+                    createdView = go.AddComponent<FaultInjectableView>();
+                    return go;
+                });
+
+                var registry = new UIRegistry();
+                registry.Register<TestCachedPresenter>(
+                    new UIWindowConfig("UI/TestCached", UILayer.Popup) { CacheOnClose = true },
+                    () => new TestCachedPresenter(source));
+
+                using var ui = new UIService(assets, registry, root);
+
+                // Scenario A: Open cached window, then cancel HideAsync mid-transition
+                var presenter = ui.OpenAsync<TestCachedPresenter>().GetAwaiter().GetResult();
+                Assert.IsTrue(ui.IsOpen<TestCachedPresenter>());
+                Assert.IsTrue(createdView.IsVisible);
+                var firstOpenToken = presenter.LastOpenToken;
+
+                source.Value = 1;
+                Assert.AreEqual(1, presenter.ObservedEvents);
+
+                createdTransition.HideGate = new UniTaskCompletionSource();
+                using var cancelCts = new CancellationTokenSource();
+                var closeTask = ui.CloseAsync<TestCachedPresenter>(cancelCts.Token);
+                cancelCts.Cancel();
+
+                Assert.Throws<OperationCanceledException>(() => closeTask.GetAwaiter().GetResult());
+                Assert.IsFalse(ui.IsOpen<TestCachedPresenter>());
+                Assert.IsFalse(createdView.IsVisible, "View must be hidden even when HideAsync is canceled.");
+                Assert.IsTrue(firstOpenToken.IsCancellationRequested, "Presenter OpenToken must be canceled.");
+                Assert.AreEqual(1, presenter.CloseCalls, "Presenter.CloseAsync must still run when HideAsync is canceled.");
+
+                // Subscriptions must be cleared (no leak while closed)
+                source.Value = 2;
+                Assert.AreEqual(1, presenter.ObservedEvents);
+
+                // Re-opening cached window must NOT duplicate subscriptions
+                createdTransition.HideGate = null;
+                ui.OpenAsync<TestCachedPresenter>().GetAwaiter().GetResult();
+                source.Value = 3;
+                Assert.AreEqual(2, presenter.ObservedEvents);
+
+                ui.CloseAsync<TestCachedPresenter>().GetAwaiter().GetResult();
+
+                // Scenario B: OpenAsync fails during View.ShowAsync -> full rollback of View & Presenter
+                createdTransition.FailShow = true;
+                Assert.Throws<InvalidOperationException>(() => ui.OpenAsync<TestCachedPresenter>().GetAwaiter().GetResult());
+                Assert.IsFalse(ui.IsOpen<TestCachedPresenter>());
+                Assert.IsFalse(createdView.IsVisible);
+                Assert.IsTrue(presenter.LastOpenToken.IsCancellationRequested);
+
+                source.Value = 4;
+                Assert.AreEqual(2, presenter.ObservedEvents);
+            }
+            finally
+            {
+                root.Dispose();
+                if (root != null) UnityEngine.Object.DestroyImmediate(root.gameObject);
+            }
+        }
+
+        [Test]
+        public void BootPipeline_RetriesYooAssetBootStep_WhenFirstDownloadFails()
+        {
+            var prepareCalls = 0;
+            var downloadCalls = 0;
+            var entryStarted = false;
+
+            using var assets = new YooAssetService(
+                new AssetSettings { packageName = "TestPkg" },
+                preparePackageOverride: (_, _) =>
+                {
+                    prepareCalls++;
+                    return UniTask.FromResult("2.0.0");
+                },
+                bootDownloadOverride: (_, _) =>
+                {
+                    downloadCalls++;
+                    return UniTask.FromResult(downloadCalls >= 2);
+                });
+
+            var bus = new EventBus();
+            var settings = ScriptableObject.CreateInstance<FrameworkSettings>();
+            try
+            {
+                settings.maxStepRetries = 2;
+                settings.retryDelaySeconds = 0f;
+
+                var bootStep = new AssetsBootStep(assets);
+                var platform = new AppPlatformService(new MemoryKeyValueStorage(), settings.platform);
+                var entry = new RecordingGameEntry(() => entryStarted = true);
+                var pipeline = new BootPipeline(new IBootStep[] { bootStep }, platform, bus, settings, entry);
+
+                pipeline.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+                Assert.IsTrue(entryStarted, "IGameEntry should start after AssetsBootStep succeeds on retry.");
+                Assert.IsTrue(assets.IsInitialized);
+                Assert.AreEqual(1, prepareCalls);
+                Assert.AreEqual(2, downloadCalls);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(settings);
+            }
+        }
+
+        [Test]
+        public void ReleaseMockPolicy_FailsClosedByDefault_AllowsAdOnlyBuilds_AndBlocksWhenRequired()
+        {
+            // 1. Runtime fail-closed behavior in Release builds (never grants free IAP)
+            var failClosedSettings = new PlatformSettings
+            {
+                releaseIapPolicy = ReleaseMockPolicy.FailClosedInRelease,
+                releaseAdsPolicy = ReleaseMockPolicy.FailClosedInRelease,
+                mockAdDelaySeconds = 0f,
+            };
+            var mockIap = new MockIapService(failClosedSettings) { ReleaseBuildOverride = true };
+            Assert.IsFalse(mockIap.IsSupported);
+            var blockedPurchase = mockIap.PurchaseAsync("remove_ads").GetAwaiter().GetResult();
+            Assert.IsFalse(blockedPurchase.Success);
+            Assert.AreEqual("mock_iap_disabled_in_release", blockedPurchase.Error);
+
+            var mockAds = new MockAdProvider(failClosedSettings) { ReleaseBuildOverride = true };
+            Assert.IsFalse(mockAds.IsRewardedReady("default"));
+            Assert.AreEqual(AdResult.NotReady, mockAds.ShowRewardedAsync("default", CancellationToken.None).GetAwaiter().GetResult());
+
+            // 2. Explicit AllowMockInRelease opt-in works for internal QA builds
+            var allowMockSettings = new PlatformSettings
+            {
+                releaseIapPolicy = ReleaseMockPolicy.AllowMockInRelease,
+                releaseAdsPolicy = ReleaseMockPolicy.AllowMockInRelease,
+                mockAdDelaySeconds = 0f,
+            };
+            var qaIap = new MockIapService(allowMockSettings) { ReleaseBuildOverride = true };
+            Assert.IsTrue(qaIap.IsSupported);
+            Assert.IsTrue(qaIap.PurchaseAsync("remove_ads").GetAwaiter().GetResult().Success);
+
+            // 3. Explicit NullIapService for IAA-only games
+            var nullIap = new NullIapService();
+            Assert.IsFalse(nullIap.IsSupported);
+            Assert.IsFalse(nullIap.PurchaseAsync("remove_ads").GetAwaiter().GetResult().Success);
+
+            // 4. Build-time guardrail: ad-only gameplay test (production ads + FailClosed IAP) passes Release with 0 errors
+            var fwSettings = ScriptableObject.CreateInstance<FrameworkSettings>();
+            try
+            {
+                fwSettings.platform.releaseAdsPolicy = ReleaseMockPolicy.RequireProductionAdapter;
+                fwSettings.platform.releaseIapPolicy = ReleaseMockPolicy.FailClosedInRelease;
+
+                var errors = new List<string>();
+                var warnings = new List<string>();
+                MiniGameAssetValidator.AuditReleaseMonetizationPolicy(
+                    fwSettings,
+                    isReleaseBuild: true,
+                    hasProductionAdProvider: true,
+                    hasProductionIapService: false,
+                    errors,
+                    warnings,
+                    "Assets/Settings/AdOnlyTest.asset");
+                Assert.IsEmpty(errors, "Ad-only gameplay validation build must not be blocked when releaseIapPolicy is FailClosedInRelease.");
+
+                // 5. Commercial IAP gate: RequireProductionAdapter blocks Release when no real IAP adapter exists
+                fwSettings.platform.releaseIapPolicy = ReleaseMockPolicy.RequireProductionAdapter;
+                errors.Clear();
+                warnings.Clear();
+                MiniGameAssetValidator.AuditReleaseMonetizationPolicy(
+                    fwSettings,
+                    isReleaseBuild: true,
+                    hasProductionAdProvider: true,
+                    hasProductionIapService: false,
+                    errors,
+                    warnings,
+                    "Assets/Settings/Commercial.asset");
+                Assert.AreEqual(1, errors.Count);
+                StringAssert.Contains("Release IAP Gate", errors[0]);
+
+                // Dev build only warns instead of blocking
+                errors.Clear();
+                warnings.Clear();
+                MiniGameAssetValidator.AuditReleaseMonetizationPolicy(
+                    fwSettings,
+                    isReleaseBuild: false,
+                    hasProductionAdProvider: true,
+                    hasProductionIapService: false,
+                    errors,
+                    warnings,
+                    "Assets/Settings/Commercial.asset");
+                Assert.IsEmpty(errors);
+                Assert.AreEqual(1, warnings.Count);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(fwSettings);
+            }
+        }
+
+        private sealed class RecordingGameEntry : IGameEntry
+        {
+            private readonly Action _onStart;
+            public RecordingGameEntry(Action onStart) => _onStart = onStart;
+            public UniTask OnBootCompletedAsync(CancellationToken cancellationToken)
+            {
+                _onStart?.Invoke();
+                return UniTask.CompletedTask;
+            }
+        }
+
         private sealed class DummyPoolable : IPoolable
         {
             public int Spawns;

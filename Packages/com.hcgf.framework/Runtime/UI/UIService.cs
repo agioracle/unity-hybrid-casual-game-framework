@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using HCGF.Assets;
@@ -122,6 +123,25 @@ namespace HCGF.UI
             {
                 window.IsOpen = false;
                 _open.Remove(window);
+                try
+                {
+                    if (window.View.IsVisible)
+                    {
+                        await window.View.HideAsync(CancellationToken.None);
+                    }
+                }
+                catch (Exception hideEx)
+                {
+                    Log.Exception(hideEx);
+                }
+                try
+                {
+                    await window.Presenter.CloseAsync(CancellationToken.None);
+                }
+                catch (Exception closeEx)
+                {
+                    Log.Exception(closeEx);
+                }
                 RefreshCoverage();
                 throw;
             }
@@ -192,13 +212,43 @@ namespace HCGF.UI
             var token = transitionScope.Token;
 
             _root.PushInputBlock();
+            Exception hideError = null;
             try
             {
                 // Uncover windows below first so they are visible while this one animates out.
                 _open.Remove(window);
                 RefreshCoverage();
-                await window.View.HideAsync(token);
-                await window.Presenter.CloseAsync(token);
+                try
+                {
+                    await window.View.HideAsync(token);
+                }
+                catch (OperationCanceledException) when (_disposed)
+                {
+                }
+                catch (Exception e)
+                {
+                    hideError = e;
+                    // Ensure non-ViewBase custom IView implementations are still hidden even when the hide animation is canceled/faulted.
+                    if (window.View.IsVisible)
+                    {
+                        try
+                        {
+                            await window.View.HideAsync(CancellationToken.None);
+                        }
+                        catch (Exception forceHideEx)
+                        {
+                            Log.Exception(forceHideEx);
+                        }
+                    }
+                }
+
+                // Always release Presenter open scope (OpenToken + OpenBindings + OnCloseAsync) even if HideAsync was canceled.
+                await window.Presenter.CloseAsync(CancellationToken.None);
+
+                if (hideError != null)
+                {
+                    ExceptionDispatchInfo.Capture(hideError).Throw();
+                }
             }
             catch (OperationCanceledException) when (_disposed)
             {

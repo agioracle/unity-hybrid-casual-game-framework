@@ -41,26 +41,48 @@ namespace HCGF.UI
         private bool _visible;
         private bool _covered;
 
+        private bool _initialized;
+
         public RectTransform RectTransform => (RectTransform)transform;
         public bool IsVisible => _visible;
 
         protected virtual void Awake()
         {
+            EnsureInitialized();
+            ApplyVisibility();
+        }
+
+        private void EnsureInitialized()
+        {
+            if (_initialized || this == null) return;
+            _initialized = true;
             _group = GetComponent<CanvasGroup>();
             TryGetComponent(out _canvas);
             TryGetComponent(out _raycaster);
             TryGetComponent(out _transition);
-            ApplyVisibility();
         }
 
         public async UniTask ShowAsync(CancellationToken cancellationToken)
         {
+            EnsureInitialized();
             _visible = true;
             ApplyVisibility();
-            _group.interactable = false;
-            if (_transition != null)
+            if (_group != null) _group.interactable = false;
+            try
             {
-                await _transition.PlayShowAsync(_group, RectTransform, cancellationToken);
+                if (_transition != null)
+                {
+                    await _transition.PlayShowAsync(_group, RectTransform, cancellationToken);
+                }
+            }
+            catch
+            {
+                if (this != null && _group != null)
+                {
+                    _visible = false;
+                    ApplyVisibility();
+                }
+                throw;
             }
             if (this == null || _group == null) return;
             _group.alpha = 1f;
@@ -70,20 +92,31 @@ namespace HCGF.UI
 
         public async UniTask HideAsync(CancellationToken cancellationToken)
         {
+            EnsureInitialized();
             if (this == null || _group == null) return;
             _group.interactable = false;
-            if (_transition != null && _visible && !_covered)
+            try
             {
-                await _transition.PlayHideAsync(_group, RectTransform, cancellationToken);
+                if (_transition != null && _visible && !_covered)
+                {
+                    await _transition.PlayHideAsync(_group, RectTransform, cancellationToken);
+                }
+            }
+            finally
+            {
+                if (this != null && _group != null)
+                {
+                    _visible = false;
+                    ApplyVisibility();
+                }
             }
             if (this == null || _group == null) return;
-            _visible = false;
-            ApplyVisibility();
             OnHidden();
         }
 
         public void SetCovered(bool covered)
         {
+            EnsureInitialized();
             if (_covered == covered) return;
             _covered = covered;
             ApplyVisibility();

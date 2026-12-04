@@ -26,6 +26,9 @@ namespace HCGF.Save
         bool IsDirty { get; }
         void Load(IKeyValueStorage storage, ISerializer serializer);
         void Save(IKeyValueStorage storage, ISerializer serializer);
+
+        /// <summary>Resets in-memory state to defaults without marking dirty (used by <see cref="ISaveService.DeleteAll"/>).</summary>
+        void Reset();
     }
 
     /// <summary>
@@ -58,7 +61,7 @@ namespace HCGF.Save
                     else
                     {
                         Log.Error("Save", $"Save '{SaveKey}' (and backup) corrupted, resetting to defaults.");
-                        Data = new TData();
+                        Data = CreateDefaultData();
                     }
                 }
                 else
@@ -66,9 +69,21 @@ namespace HCGF.Save
                     Data = loaded;
                 }
             }
+            else
+            {
+                Data = CreateDefaultData();
+            }
 
             IsDirty = false;
             OnLoaded();
+        }
+
+        public void Reset()
+        {
+            Data = CreateDefaultData();
+            IsDirty = false;
+            OnLoaded();
+            IsDirty = false;
         }
 
         public void Save(IKeyValueStorage storage, ISerializer serializer)
@@ -99,6 +114,9 @@ namespace HCGF.Save
                 return false;
             }
         }
+
+        /// <summary>Creates a fresh default DTO instance when no save exists, corruption occurs, or <see cref="Reset"/> is called.</summary>
+        protected virtual TData CreateDefaultData() => new TData();
 
         /// <summary>Upgrade older DTO schemas in-place after deserialization (check your DTO's version field).</summary>
         protected virtual void Migrate(TData data) { }
