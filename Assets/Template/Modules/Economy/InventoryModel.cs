@@ -205,6 +205,7 @@ namespace HCGF.Template.Economy
             return true;
         }
 
+        // Atomic multi-item spend: validates the entire bundle before mutating any balance.
         internal bool TrySpendBundleInternal(ItemStack[] costs)
         {
             if (!CanAffordBundle(costs)) return false;
@@ -324,6 +325,7 @@ namespace HCGF.Template.Economy
 
             prop.Value -= cost;
 
+            // Start the regen timer only when dropping from full -> below cap so an active timer is never reset.
             if (wasFull && prop.CurrentValue < maxCap)
             {
                 _regenAnchors[itemId] = _time.UtcNowSeconds;

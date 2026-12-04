@@ -24,8 +24,9 @@ namespace HCGF.Editor
     /// Catches:
     /// <list type="bullet">
     /// <item>IL2CPP High-stripping constructor loss on DI-resolved classes missing <c>[Inject]</c> / <c>[Preserve]</c>,</item>
-    /// <item>Default <see cref="SaveSettings.integritySalt"/> left unchanged on Release / Mini-Game builds,</item>
-    /// <item>Read/Write enabled textures, oversized textures (&gt;2048px), uncompressed PCM audio (&gt;2s), and stray <c>Resources/</c> assets.</item>
+    /// <item>Composition-root boundary leaks (<see cref="IObjectResolver"/> / <see cref="IContainerBuilder"/> outside installers),</item>
+    /// <item>Default <see cref="SaveSettings.integritySalt"/> and <see cref="ReleaseMockPolicy"/> violations on Release builds,</item>
+    /// <item>Extra scenes in Build Settings, stray <c>Resources/</c> assets, Read/Write or &gt;2048px textures, and long PCM audio.</item>
     /// </list>
     /// </summary>
     public static class MiniGameAssetValidator

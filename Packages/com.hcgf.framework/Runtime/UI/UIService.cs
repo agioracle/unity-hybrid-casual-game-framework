@@ -412,6 +412,7 @@ namespace HCGF.UI
 
             private void EndTransition(CancellationTokenSource cts)
             {
+                // Only clear _transitionCts if it wasn't already replaced by a preempting transition.
                 if (ReferenceEquals(_transitionCts, cts))
                     _transitionCts = null;
                 cts.Dispose();

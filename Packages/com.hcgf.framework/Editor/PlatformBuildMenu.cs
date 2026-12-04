@@ -172,6 +172,8 @@ namespace HCGF.Editor
                 Debug.LogWarning("[HCGF] Switched to Douyin profile (fallback services active until Douyin SDK TTSDK.asmdef is installed).");
         }
 
+        // Mini-game WebGL baseline: High stripping for <4 MB first package, ExplicitlyThrownExceptionsOnly so UniTask/try-catch
+        // don't Emscripten-abort, and uncompressed output because WeChat/Douyin export tools apply their own compression.
         private static void ConfigureMiniGameWebGL()
         {
             PlayerSettings.SetManagedStrippingLevel(NamedBuildTarget.WebGL, ManagedStrippingLevel.High);

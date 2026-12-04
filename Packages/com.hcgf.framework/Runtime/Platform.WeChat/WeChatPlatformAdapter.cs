@@ -345,7 +345,7 @@ namespace HCGF.Platform.WeChat
                     var tcs = _pending;
                     _pending = null;
                     tcs?.TrySetResult(rewarded ? AdResult.Rewarded : AdResult.Dismissed);
-                    _ad.Load();
+                    _ad.Load(); // Preload next impression immediately so IsRewardedReady warms back up.
                 });
             }
 

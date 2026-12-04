@@ -124,6 +124,7 @@ namespace HCGF.Audio
             }));
         }
 
+        // Track app pause and ad interruption independently so clearing one never unpauses while the other is active.
         private void ApplyListenerPause() => AudioListener.pause = _isAppPaused || _isAdInterrupted;
 
         public async UniTask PlayMusicAsync(string location, float fadeSeconds = 0.5f, CancellationToken cancellationToken = default)

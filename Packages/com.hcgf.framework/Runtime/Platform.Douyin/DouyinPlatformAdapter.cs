@@ -105,6 +105,7 @@ namespace HCGF.Platform.Douyin
             var xMin = (float)safe.left * sx;
             var xMax = (float)safe.right * sx;
             var yMin = (float)(info.screenHeight - safe.bottom) * sy;
+            // Reserve at least 40px top clearance for Douyin's capsule bar when safeArea.top omits it.
             var yMax = (float)(info.screenHeight - Math.Max(safe.top, 40)) * sy;
 
             _cachedSafeScreen = new Vector2Int(Screen.width, Screen.height);
@@ -344,6 +345,7 @@ namespace HCGF.Platform.Douyin
             {
                 if (!DouyinPlatformService.IsSdkInitialized) return false;
                 var launch = TT.GetLaunchOptionsSync();
+                // "021036" is Douyin's official launch scene code for the sidebar revisit entry point.
                 return launch != null && launch.Scene == "021036";
             }
         }

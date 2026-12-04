@@ -156,6 +156,7 @@ namespace HCGF.Save
             _quitSubscription.Dispose();
         }
 
+        // Coalesce bursty local saves so at most one cloud push runs at a time, followed by one catch-up push if needed.
         private void ScheduleCloudPush()
         {
             if (_cloudSync == null || !_cloudSync.IsAvailable || _cts.IsCancellationRequested) return;

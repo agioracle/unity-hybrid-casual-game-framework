@@ -103,6 +103,7 @@ namespace HCGF.Core
         /// <summary>Deterministic stepping entry point (also directly usable in EditMode unit tests).</summary>
         public void Step(float scaledDelta, float unscaledDelta)
         {
+            // Snapshot count so timers scheduled inside callbacks start on the next Step; defer removal until _stepDepth == 0.
             var count = _entries.Count;
             var anyDead = false;
 
@@ -124,6 +125,7 @@ namespace HCGF.Core
                         var cb = entry.Callback;
                         if (entry.Repeating)
                         {
+                            // Preserve fractional remainder for steady cadence, but clamp after large hitches to avoid burst ticks.
                             entry.Remaining += entry.Interval;
                             if (entry.Remaining < 0f) entry.Remaining = entry.Interval;
                         }

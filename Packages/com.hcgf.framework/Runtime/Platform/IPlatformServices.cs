@@ -188,7 +188,7 @@ namespace HCGF.Platform
     }
 
     /// <summary>
-    /// Mini-game retention entry points: Douyin sidebar revisit ("侧边栏复访") and WeChat desktop/mini-program shortcut.
+    /// Mini-game retention entry points: Douyin sidebar revisit and WeChat desktop/mini-program shortcut.
     /// </summary>
     public interface ISidebarService
     {

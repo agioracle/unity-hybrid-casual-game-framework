@@ -138,6 +138,7 @@ namespace HCGF.Config
             _bus.Publish(new LanguageChangedEvent(languageCode));
         }
 
+        /// <summary>Looks up <paramref name="key"/> in <see cref="CurrentLanguage"/>, falling back to <c>"en"</c> and finally the raw key.</summary>
         public string Get(string key)
         {
             if (string.IsNullOrEmpty(key)) return string.Empty;

@@ -15,6 +15,7 @@ namespace HCGF.Template.LiveOps
         public static long GetDayIndex(long utcNowSeconds, int utcOffsetHours = 0, int resetHourOfDay = 0)
         {
             var shifted = utcNowSeconds + (utcOffsetHours - resetHourOfDay) * 3600L;
+            // Floor-divide so negative shifted timestamps (e.g. unit tests near epoch) still step cleanly per day.
             return shifted >= 0 ? shifted / 86400L : ((shifted + 1) / 86400L) - 1;
         }
     }
@@ -70,6 +71,7 @@ namespace HCGF.Template.LiveOps
             _settings = settings ?? new CheckInSettings();
             if (bus != null)
             {
+                // Re-evaluate on foreground resume to catch daily reset rollovers while backgrounded.
                 _resumeSub = bus.Subscribe<AppPauseEvent>(e =>
                 {
                     if (!e.IsPaused && _loaded) RefreshStatus();
@@ -256,6 +258,7 @@ namespace HCGF.Template.LiveOps
             _settings = settings ?? new QuestSettings();
             if (bus != null)
             {
+                // Re-evaluate on foreground resume to catch daily reset rollovers while backgrounded.
                 _resumeSub = bus.Subscribe<AppPauseEvent>(e =>
                 {
                     if (!e.IsPaused && _loaded) EnsureDailyReset();

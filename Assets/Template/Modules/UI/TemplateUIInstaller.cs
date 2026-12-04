@@ -3,6 +3,7 @@ using VContainer.Unity;
 
 namespace HCGF.Template.UI
 {
+    /// <summary>Installs customizable Toast and pooled flying-reward feedback services.</summary>
     public sealed class TemplateUIInstaller : IInstaller
     {
         private readonly TemplateUISettings _settings;

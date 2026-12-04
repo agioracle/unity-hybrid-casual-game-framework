@@ -4,6 +4,7 @@ using VContainer.Unity;
 
 namespace HCGF.Template.Economy
 {
+    /// <summary>Installs string-ID inventory, atomic economy service, and periodic resource regeneration.</summary>
     public sealed class EconomyInstaller : IInstaller
     {
         private readonly EconomySettings _settings;

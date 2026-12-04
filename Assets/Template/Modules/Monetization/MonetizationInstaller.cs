@@ -4,6 +4,7 @@ using VContainer.Unity;
 
 namespace HCGF.Template.Monetization
 {
+    /// <summary>Installs policy-free IAA/IAP monetization state and fulfillment service.</summary>
     public sealed class MonetizationInstaller : IInstaller
     {
         private readonly MonetizationSettings _settings;

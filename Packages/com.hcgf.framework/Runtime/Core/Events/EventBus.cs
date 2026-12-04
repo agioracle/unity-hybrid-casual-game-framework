@@ -14,6 +14,7 @@ namespace HCGF.Core.Events
     {
         private static int _nextSlotId = -1;
 
+        // Assigns each distinct event struct type a unique dense index for O(1) array lookup without boxing.
         private static class EventSlot<T> where T : struct
         {
             // ReSharper disable once StaticMemberInGenericType
@@ -90,6 +91,7 @@ namespace HCGF.Core.Events
 
                 if (_publishDepth > 0)
                 {
+                    // Defer list compaction until the outermost Publish unwinds to keep active iteration indices valid.
                     _handlers[index] = null;
                     _hasHoles = true;
                 }
@@ -104,6 +106,7 @@ namespace HCGF.Core.Events
                 _publishDepth++;
                 try
                 {
+                    // Snapshot count so handlers subscribed mid-dispatch are not invoked for the current event.
                     var count = _handlers.Count;
                     for (var i = 0; i < count; i++)
                     {

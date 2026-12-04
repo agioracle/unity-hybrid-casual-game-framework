@@ -124,6 +124,7 @@ namespace HCGF.Network
                 using var req = factory();
                 req.timeout = _settings.timeoutSeconds;
 
+                // Apply defaults first so per-request headers can override them.
                 foreach (var kv in _defaultHeaders) req.SetRequestHeader(kv.Key, kv.Value);
                 if (headers != null)
                 {
@@ -138,6 +139,7 @@ namespace HCGF.Network
                 catch (UnityWebRequestException ex)
                 {
                     lastResponse = new HttpResponse(ex.ResponseCode, ex.Text, ex.Message);
+                    // Only retry transient network/server/rate-limit failures; 4xx client errors fail immediately.
                     var transient = ex.Result == UnityWebRequest.Result.ConnectionError || ex.ResponseCode >= 500 || ex.ResponseCode == 429;
                     if (!transient || attempt >= maxAttempts)
                     {

@@ -62,11 +62,12 @@ namespace HCGF.Assets
 
         public async UniTask TrimMemoryAsync(int level = 0)
         {
-            if (_trimming) return;
+            if (_trimming) return; // Coalesce overlapping low-memory callbacks.
             _trimming = true;
             try
             {
                 Log.Warning("Memory", $"Trimming memory (level={level}, responders={_releasables.Count})");
+                // Iterate in reverse so responders may safely unregister themselves during release.
                 for (var i = _releasables.Count - 1; i >= 0; i--)
                 {
                     try

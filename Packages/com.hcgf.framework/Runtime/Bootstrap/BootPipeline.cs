@@ -78,6 +78,7 @@ namespace HCGF.Bootstrap
                 });
 
                 await ExecuteWithRetryAsync(step, progress, cancellation);
+                // Refresh safe area once Platform init finishes and mini-game window metrics become available.
                 if (step.Order == BootOrder.Platform) SafeAreaFitter.InvalidateAll();
                 completedWeight += stepWeight;
             }

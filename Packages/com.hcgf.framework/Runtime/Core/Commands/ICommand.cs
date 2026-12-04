@@ -4,12 +4,12 @@ using Cysharp.Threading.Tasks;
 namespace HCGF.Core.Commands
 {
     // ---------------------------------------------------------------------------------------------
-    // Command pattern, CQRS-lite flavour:
-    //   * A command is a small immutable *struct* describing an intent (AddCurrencyCommand, CompleteLevelCommand).
-    //   * A handler owns the business logic and is resolved from the DI container.
-    //   * Presenters / gameplay code never mutate models directly; they send commands through ICommandBus.
-    // This gives a single, testable, interceptable choke-point for every state mutation
-    // (analytics, logging, validation, replay, anti-cheat ...), without allocations per command.
+    // Command pattern primitives:
+    //   * Prefer direct domain service methods for standard actions to avoid handler boilerplate.
+    //   * Use ICommandBus + struct commands when cross-cutting ICommandInterceptor pipelines
+    //     (auditing, throttling, telemetry, replay) are needed without per-command allocations.
+    //   * Use IUndoableCommand + CommandHistory where undo/redo is required (puzzle/merge/sort).
+    //   * Use IAsyncCommand + AsyncCommandQueue for serialized async presentation sequences.
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>Synchronous handler for <typeparamref name="TCommand"/>.</summary>

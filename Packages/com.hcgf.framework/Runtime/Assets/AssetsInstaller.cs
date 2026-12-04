@@ -24,6 +24,10 @@ namespace HCGF.Assets
             => _assets.InitializeAsync(progress, cancellationToken);
     }
 
+    /// <summary>
+    /// Registers asset services, pooling, preloading, and low-memory defense.
+    /// Pass <c>registerDefaultBackend: false</c> when substituting a custom <see cref="IAssetService"/> in tests or prototypes.
+    /// </summary>
     public sealed class AssetsInstaller : IInstaller
     {
         private readonly AssetSettings _settings;

@@ -66,6 +66,7 @@ namespace HCGF.Template.Monetization
         public bool HasProcessedTransaction(string transactionId)
             => !string.IsNullOrEmpty(transactionId) && _processedTxSet.Contains(transactionId);
 
+        // Bounded FIFO idempotency log preventing duplicate IAP grants across crash recovery without unbounded save growth.
         internal bool TryMarkTransactionProcessed(string transactionId, int maxHistory = MaxProcessedTransactionHistory)
         {
             if (string.IsNullOrEmpty(transactionId)) return true;

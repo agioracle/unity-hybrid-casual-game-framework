@@ -30,6 +30,7 @@ namespace HCGF.UI
 
         public RectTransform GetLayer(UILayer layer) => _layers[layer];
 
+        /// <summary>Ref-counted global input blocker used during window transitions so overlapping transitions stay blocked.</summary>
         public void PushInputBlock()
         {
             _blockCount++;

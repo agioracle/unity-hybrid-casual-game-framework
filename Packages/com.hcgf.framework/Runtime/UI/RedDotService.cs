@@ -92,7 +92,7 @@ namespace HCGF.UI
         private sealed class Node
         {
             public readonly Node Parent;
-            public readonly ReactiveProperty<int> TotalCount = new ReactiveProperty<int>(0);
+            public readonly ReactiveProperty<int> TotalCount = new ReactiveProperty<int>(0); // LeafCount + all descendants
             public int LeafCount;
 
             public Node(Node parent) => Parent = parent;

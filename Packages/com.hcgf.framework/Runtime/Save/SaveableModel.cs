@@ -83,7 +83,7 @@ namespace HCGF.Save
             Data = CreateDefaultData();
             IsDirty = false;
             OnLoaded();
-            IsDirty = false;
+            IsDirty = false; // Guard against reactive bindings in OnLoaded() inadvertently re-marking dirty.
         }
 
         public void Save(IKeyValueStorage storage, ISerializer serializer)
@@ -121,7 +121,7 @@ namespace HCGF.Save
         /// <summary>Upgrade older DTO schemas in-place after deserialization (check your DTO's version field).</summary>
         protected virtual void Migrate(TData data) { }
 
-        /// <summary>Called after <see cref="Data"/> was (re)loaded: push values into reactive properties, run migrations.</summary>
+        /// <summary>Called after <see cref="Data"/> was (re)loaded and migrated: push values into reactive properties.</summary>
         protected virtual void OnLoaded() { }
 
         /// <summary>Called right before serialization: copy reactive state back into <see cref="Data"/>.</summary>

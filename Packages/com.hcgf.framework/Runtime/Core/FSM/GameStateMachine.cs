@@ -82,6 +82,7 @@ namespace HCGF.Core.FSM
         {
             if (Current != null)
             {
+                // Detach Current and _tickable before awaiting ExitAsync so the outgoing state is never ticked while exiting.
                 _tickable = null;
                 var previous = Current;
                 Current = null;
@@ -108,6 +109,7 @@ namespace HCGF.Core.FSM
                 throw;
             }
 
+            // Activate Current/_tickable only after EnterAsync succeeds to avoid ticking a half-initialized state.
             Current = next;
             _tickable = next as ITickableState;
             Log.Info("FSM", $"-> {typeof(TState).Name}");
