@@ -20,6 +20,25 @@
     { "key": "boss.goblin", "value": "Goblin Chief" },
     { "key": "boss.golem", "value": "Stone Golem" },
     { "key": "boss.drake", "value": "Cinder Drake" },
-    { "key": "boss.titan", "value": "Iron Titan" }
+    { "key": "boss.titan", "value": "Iron Titan" },
+    { "key": "home.currencies", "value": "Coins: {0}   Gems: {1}   Energy: {2}/{3}" },
+    { "key": "home.power", "value": "Tap Power Lv.{0}  (DMG {1})" },
+    { "key": "home.daily_claim", "value": "CLAIM DAILY BONUS (Day {0}) ●" },
+    { "key": "home.daily_claimed", "value": "DAILY BONUS CLAIMED" },
+    { "key": "home.toast_upgraded", "value": "Power upgraded to Lv.{0}!" },
+    { "key": "home.toast_no_coins", "value": "Not enough Coins!" },
+    { "key": "home.toast_checkin", "value": "Daily Check-In claimed!" },
+    { "key": "home.toast_quest", "value": "Quest '{0}' claimed!" },
+    { "key": "home.toast_no_energy", "value": "Not enough Energy!" },
+    { "key": "gameplay.boss_hp", "value": "Boss HP: {0} / {1}" },
+    { "key": "gameplay.time_left", "value": "Time Left: {0:0.0}s" },
+    { "key": "result.reward_win", "value": "+{0} Coins" },
+    { "key": "result.reward_lose", "value": "Upgrade Tap Power & retry!" },
+    { "key": "result.reward_x3", "value": "+{0} Coins (x3 Bonus!)" },
+    { "key": "result.watch_ad_x3", "value": "WATCH AD -> BONUS x3" },
+    { "key": "result.continue", "value": "CONTINUE" },
+    { "key": "shop.close", "value": "CLOSE" },
+    { "key": "shop.toast_bought", "value": "Purchased: {0}" },
+    { "key": "shop.toast_failed", "value": "Insufficient Gems or unavailable!" }
   ]
 }

@@ -7,6 +7,7 @@ using HCGF.Template.Economy;
 using HCGF.Template.Monetization;
 using HCGF.UI;
 using R3;
+using UnityEngine.UI;
 
 namespace Game.Features.Result
 {
@@ -44,7 +45,9 @@ namespace Game.Features.Result
         {
             _args = args;
             View.OutcomeText.text = args.Won ? _loc.Get("result.victory") : _loc.Get("result.defeat");
-            View.RewardText.text = args.Won ? $"+{args.BaseCoins} Coins" : "Upgrade Tap Power & retry!";
+            View.RewardText.text = args.Won ? _loc.Format("result.reward_win", args.BaseCoins) : _loc.Get("result.reward_lose");
+            SetButtonText(View.ClaimX3AdButton, _loc.Get("result.watch_ad_x3"));
+            SetButtonText(View.ContinueButton, _loc.Get("result.continue"));
             View.ClaimX3AdButton.gameObject.SetActive(args.Won && _monetization.IsRewardedReady("result_x3"));
             View.ClaimX3AdButton.interactable = true;
             if (args.Won) _audio.PlaySfx("Audio/Sfx/reward", 0.75f);
@@ -62,7 +65,7 @@ namespace Game.Features.Result
             if (claimed)
             {
                 _audio.PlaySfx("Audio/Sfx/reward", 0.8f);
-                View.RewardText.text = $"+{_args.BaseCoins * 3} Coins (x3 Bonus!)";
+                View.RewardText.text = _loc.Format("result.reward_x3", _args.BaseCoins * 3);
             }
             await ContinueToHomeAsync();
         }
@@ -71,6 +74,13 @@ namespace Game.Features.Result
         {
             await _monetization.TryShowInterstitialAsync("post_level", OpenToken);
             await _navigator.GoHomeAsync();
+        }
+
+        private static void SetButtonText(Button button, string text)
+        {
+            if (button == null) return;
+            var label = button.GetComponentInChildren<Text>();
+            if (label != null) label.text = text;
         }
     }
 }

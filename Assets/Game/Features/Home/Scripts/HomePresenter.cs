@@ -79,11 +79,11 @@ namespace Game.Features.Home
                 {
                     _haptics.Play(HapticStyle.Light);
                     _audio.PlaySfx("Audio/Sfx/reward", 0.6f);
-                    _toast.Show($"Power upgraded to Lv.{_hero.PowerLevel.CurrentValue}!");
+                    _toast.Show(_loc.Format("home.toast_upgraded", _hero.PowerLevel.CurrentValue));
                 }
                 else
                 {
-                    _toast.Show("Not enough Coins!");
+                    _toast.Show(_loc.Get("home.toast_no_coins"));
                 }
             }).AddTo(Bindings);
 
@@ -94,7 +94,7 @@ namespace Game.Features.Home
                     _haptics.Play(HapticStyle.Success);
                     _audio.PlaySfx("Audio/Sfx/reward", 0.7f);
                     _flying.PlayBurst(new Vector2(0, -320), new Vector2(0, 380), new Color(1f, 0.84f, 0.2f), 10);
-                    _toast.Show("Daily Check-In claimed!");
+                    _toast.Show(_loc.Get("home.toast_checkin"));
                 }
             }).AddTo(Bindings);
 
@@ -134,7 +134,7 @@ namespace Game.Features.Home
                     _inventory.Observe(ItemIds.Coin),
                     _inventory.Observe(ItemIds.Gem),
                     _inventory.Observe(ItemIds.Energy),
-                    (coins, gems, energy) => $"Coins: {coins}   Gems: {gems}   Energy: {energy}/{_inventory.MaxEnergy}")
+                    (coins, gems, energy) => _loc.Format("home.currencies", coins, gems, energy, _inventory.MaxEnergy))
                 .Subscribe(text => View.CurrencyText.text = text)
                 .AddTo(OpenBindings);
 
@@ -151,7 +151,9 @@ namespace Game.Features.Home
                 {
                     View.DailyBonusButton.interactable = count > 0;
                     SetButtonText(View.DailyBonusButton,
-                        count > 0 ? $"CLAIM DAILY BONUS (Day {_checkIn.CurrentDayIndex.CurrentValue + 1}) ●" : "DAILY BONUS CLAIMED");
+                        count > 0
+                            ? _loc.Format("home.daily_claim", _checkIn.CurrentDayIndex.CurrentValue + 1)
+                            : _loc.Get("home.daily_claimed"));
                 })
                 .AddTo(OpenBindings);
 
@@ -172,9 +174,19 @@ namespace Game.Features.Home
         private void RefreshLocalizedTexts()
         {
             View.TitleText.text = _loc.Format("home.stage", _progression.CurrentLevel.CurrentValue, _progression.WinStreak.CurrentValue);
-            View.PowerText.text = $"Tap Power Lv.{_hero.PowerLevel.CurrentValue}  (DMG {_hero.AttackDamage})";
+            View.CurrencyText.text = _loc.Format("home.currencies",
+                _inventory.Get(ItemIds.Coin),
+                _inventory.Get(ItemIds.Gem),
+                _inventory.Get(ItemIds.Energy),
+                _inventory.MaxEnergy);
+            View.PowerText.text = _loc.Format("home.power", _hero.PowerLevel.CurrentValue, _hero.AttackDamage);
             SetButtonText(View.PlayButton, _loc.Get("home.play"));
             SetButtonText(View.UpgradeButton, _loc.Format("home.upgrade", _hero.UpgradeCost));
+            var dailyCount = _redDots.GetCount(GameRedDots.DailyCheckIn);
+            SetButtonText(View.DailyBonusButton,
+                dailyCount > 0
+                    ? _loc.Format("home.daily_claim", _checkIn.CurrentDayIndex.CurrentValue + 1)
+                    : _loc.Get("home.daily_claimed"));
             if (View.ShopButton != null) SetButtonText(View.ShopButton, _loc.Get("home.shop"));
             if (View.LanguageButton != null) SetButtonText(View.LanguageButton, _loc.Get("home.lang"));
             if (View.QuestButton != null)
@@ -195,7 +207,7 @@ namespace Game.Features.Home
                     _haptics.Play(HapticStyle.Success);
                     _audio.PlaySfx("Audio/Sfx/reward", 0.7f);
                     _flying.PlayBurst(new Vector2(0, -440), new Vector2(0, 380), new Color(1f, 0.84f, 0.2f), 8);
-                    _toast.Show($"Quest '{q.id}' claimed!");
+                    _toast.Show(_loc.Format("home.toast_quest", q.id));
                     return;
                 }
             }
@@ -206,7 +218,7 @@ namespace Game.Features.Home
             if (!_economy.TrySpend(ItemIds.Energy, LevelEnergyCost, "start_level"))
             {
                 _haptics.Play(HapticStyle.Warning);
-                _toast.Show("Not enough Energy!");
+                _toast.Show(_loc.Get("home.toast_no_energy"));
                 return;
             }
             _haptics.Play(HapticStyle.Medium);

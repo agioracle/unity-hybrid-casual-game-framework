@@ -30,10 +30,23 @@ namespace Game.Bootstrap
     public sealed class GameLifetimeScope : FrameworkLifetimeScope
     {
         [SerializeField] private ConfigManifest configManifest;
+        [SerializeField] private Font uiFont;
 
         private ConfigManifest Manifest => configManifest != null
             ? configManifest
             : (configManifest = ScriptableObject.CreateInstance<ConfigManifest>());
+
+        private Font UIFont
+        {
+            get
+            {
+#if UNITY_EDITOR
+                if (uiFont == null)
+                    uiFont = UnityEditor.AssetDatabase.LoadAssetAtPath<Font>(ProceduralSampleAssetService.DefaultFontAssetPath);
+#endif
+                return uiFont;
+            }
+        }
 
         protected override bool RegisterCustomAssetBackend(IContainerBuilder builder, AssetSettings assetSettings)
         {
@@ -42,7 +55,12 @@ namespace Game.Bootstrap
 
             // Starter fallback so Boot.unity runs out-of-the-box without pre-authored binary prefabs or audio files.
             // Remove this override once real prefabs/audio under Assets/Game/Shared/Prefabs/ and Assets/Game/Features/<Name>/Prefabs/ are built with YooAsset.
-            builder.Register<ProceduralSampleAssetService>(Lifetime.Singleton).As<IAssetService>();
+            builder.Register(_ =>
+            {
+                var service = new ProceduralSampleAssetService(Manifest);
+                service.SetDefaultFont(UIFont);
+                return service;
+            }, Lifetime.Singleton).As<IAssetService>();
             return true;
         }
 
@@ -66,7 +84,10 @@ namespace Game.Bootstrap
                     new QuestDefinition { id = "spend_coins", target = 40 },
                 },
             }).Install(builder);
-            new TemplateUIInstaller().Install(builder);
+            new TemplateUIInstaller(new TemplateUISettings
+            {
+                customFont = UIFont,
+            }).Install(builder);
             new DebugToolsInstaller().Install(builder);
 
             // 2. Game Config & Localization Boot Step (runs before ConfigBootStep)

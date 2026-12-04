@@ -264,6 +264,7 @@ MonoBehaviour:
   autoInjectGameObjects: []
   settings: {fileID: 11400000, guid: b1c2d3e4f5a647b89c0d1e2f3a4b5c01, type: 2}
   configManifest: {fileID: 11400000, guid: e1a2b3c4d5e64789a0b1c2d3e4f51002, type: 2}
+  uiFont: {fileID: 12800000, guid: ab7b6dd0f0cdf4748bae5f54eedb7b9b, type: 3}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

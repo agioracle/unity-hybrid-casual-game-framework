@@ -20,6 +20,25 @@
     { "key": "boss.goblin", "value": "哥布林首领" },
     { "key": "boss.golem", "value": "岩石魔像" },
     { "key": "boss.drake", "value": "熔岩幼龙" },
-    { "key": "boss.titan", "value": "钢铁泰坦" }
+    { "key": "boss.titan", "value": "钢铁泰坦" },
+    { "key": "home.currencies", "value": "金币: {0}   钻石: {1}   体力: {2}/{3}" },
+    { "key": "home.power", "value": "点击攻击 Lv.{0}  (伤害 {1})" },
+    { "key": "home.daily_claim", "value": "领取每日签到 (第 {0} 天) ●" },
+    { "key": "home.daily_claimed", "value": "今日签到已领取" },
+    { "key": "home.toast_upgraded", "value": "攻击力已升至 Lv.{0}!" },
+    { "key": "home.toast_no_coins", "value": "金币不足!" },
+    { "key": "home.toast_checkin", "value": "每日签到奖励已领取!" },
+    { "key": "home.toast_quest", "value": "任务 '{0}' 奖励已领取!" },
+    { "key": "home.toast_no_energy", "value": "体力不足!" },
+    { "key": "gameplay.boss_hp", "value": "首领生命: {0} / {1}" },
+    { "key": "gameplay.time_left", "value": "剩余时间: {0:0.0}秒" },
+    { "key": "result.reward_win", "value": "+{0} 金币" },
+    { "key": "result.reward_lose", "value": "强化攻击力后再战!" },
+    { "key": "result.reward_x3", "value": "+{0} 金币 (三倍奖励!)" },
+    { "key": "result.watch_ad_x3", "value": "看广告领三倍奖励" },
+    { "key": "result.continue", "value": "继续" },
+    { "key": "shop.close", "value": "关闭" },
+    { "key": "shop.toast_bought", "value": "购买成功: {0}" },
+    { "key": "shop.toast_failed", "value": "钻石不足或商品不可用!" }
   ]
 }

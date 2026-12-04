@@ -61,6 +61,7 @@ namespace Game.Features.Shop
             View.TitleText.text = _loc.Get("shop.title");
             SetButtonText(View.CoinPackButton, _loc.Get("shop.coin_pack"));
             SetButtonText(View.EnergyRefillButton, _loc.Get("shop.energy_refill"));
+            SetButtonText(View.CloseButton, _loc.Get("shop.close"));
 
             _monetization.HasNoAds
                 .Subscribe(owned =>
@@ -81,12 +82,12 @@ namespace Game.Features.Shop
                 _haptics.Play(HapticStyle.Success);
                 _audio.PlaySfx("Audio/Sfx/reward", 0.7f);
                 _flying.PlayBurst(Vector2.zero, new Vector2(0, 400), burstColor, 8);
-                _toast.Show($"Purchased: {offerId}");
+                _toast.Show(_loc.Format("shop.toast_bought", offerId));
             }
             else
             {
                 _haptics.Play(HapticStyle.Warning);
-                _toast.Show("Insufficient Gems or unavailable!");
+                _toast.Show(_loc.Get("shop.toast_failed"));
             }
         }
 

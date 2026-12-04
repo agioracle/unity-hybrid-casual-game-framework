@@ -72,11 +72,11 @@ namespace Game.Gameplay
             if (undoLabel != null) undoLabel.text = _loc.Get("gameplay.undo");
 
             _session.BossHp
-                .Subscribe(hp => View.ProgressText.text = $"Boss HP: {hp} / {_session.MaxBossHp}")
+                .Subscribe(hp => View.ProgressText.text = _loc.Format("gameplay.boss_hp", hp, _session.MaxBossHp))
                 .AddTo(OpenBindings);
 
             _session.RemainingTime
-                .Subscribe(t => View.TimerText.text = $"Time Left: {t:0.0}s")
+                .Subscribe(t => View.TimerText.text = _loc.Format("gameplay.time_left", t))
                 .AddTo(OpenBindings);
 
             return UniTask.CompletedTask;

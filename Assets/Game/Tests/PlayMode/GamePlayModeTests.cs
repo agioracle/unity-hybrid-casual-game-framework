@@ -70,9 +70,17 @@ namespace Game.Tests.PlayMode
             Assert.IsTrue(ui.IsOpen<HomePresenter>(), "HomePresenter should be open after BootPipeline.");
             Assert.IsInstanceOf<HomeState>(fsm.Current);
 
-            // 1. Localization live switch
+            // 1. Localization live switch + CJK font verification (DouyinSansBold)
+            var homeView = Object.FindObjectOfType<HomeView>();
+            Assert.IsNotNull(homeView);
+            Assert.IsNotNull(homeView.TitleText.font, "HomeView TitleText must have a Font assigned.");
+            Assert.AreEqual("DouyinSansBold", homeView.TitleText.font.name, "Sample UI must uniformly use DouyinSansBold.");
+
             loc.SetLanguage("zh");
             Assert.AreEqual("史莱姆王", loc.Get("boss.slime"));
+            StringAssert.Contains("第", homeView.TitleText.text);
+            Assert.IsTrue(homeView.TitleText.font.HasCharacter('闯'), "DouyinSansBold must contain Chinese glyph '闯'.");
+            Assert.IsTrue(homeView.TitleText.font.HasCharacter('商'), "DouyinSansBold must contain Chinese glyph '商'.");
             loc.SetLanguage("en");
             Assert.AreEqual("King Slime", loc.Get("boss.slime"));
 
@@ -97,8 +105,6 @@ namespace Game.Tests.PlayMode
             Assert.IsFalse(ui.IsOpen<ShopPopupPresenter>());
 
             // 3. Upgrade Hero -> completes spend_coins quest -> red dot lights up -> claim quest
-            var homeView = Object.FindObjectOfType<HomeView>();
-            Assert.IsNotNull(homeView);
             var questBadge = homeView.QuestButton.transform.Find("QuestRedDot")?.gameObject;
             Assert.IsNotNull(questBadge);
             Assert.IsFalse(questBadge.activeSelf, "QuestRedDot should be hidden when no quests are claimable.");

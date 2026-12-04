@@ -100,13 +100,13 @@ namespace HCGF.UI
 
             if (_createdEventSystem != null)
             {
-                DestroyObject(_createdEventSystem);
+                SafeDestroy(_createdEventSystem);
                 _createdEventSystem = null;
             }
 
             if (this != null && gameObject != null)
             {
-                DestroyObject(gameObject);
+                SafeDestroy(gameObject);
             }
         }
 
@@ -116,7 +116,7 @@ namespace HCGF.UI
             _resumeSub = null;
         }
 
-        private static void DestroyObject(Object obj)
+        private static void SafeDestroy(Object obj)
         {
             if (obj == null) return;
             if (Application.isPlaying) Destroy(obj);
