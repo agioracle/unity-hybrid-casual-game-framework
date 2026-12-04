@@ -7,8 +7,8 @@ This directory follows the [HCGF Project Directory Structure Specification](../.
 ## Assembly & Directory Layout
 
 - **`Core/` (`Game.Core`)**: Cross-feature contracts (`LevelOutcomeArgs`, `IHeroCombatStats`, `IHeroUpgradeService`, `IGameLiveOpsService`, `IGameFlowNavigator`) and auto-generated config schemas (`Core/Configs/Generated/`).
-- **`Features/Gameplay/` (`Game.Gameplay`)**: Core combat session (`CombatSession`), undoable commands (`StrikeBossUndoableCommand`), `GameplayState`, and `GameplayHudView`/`GameplayHudPresenter` — isolated from meta UI.
-- **`Features/{Home,Result,HeroUpgrade,Progression,Shop}/` (`Game.Features`)**: Peer-decoupled meta-game slices communicating strictly via `Game.Core` contracts and `IEventBus` events.
+- **`Features/Gameplay/` (`Game.Gameplay`)**: Core combat session (`CombatSession`), undoable/redoable commands (`StrikeBossUndoableCommand`), `ITimerService` skill cooldown, `GameplayState`, `GameplayHudView`/`GameplayHudPresenter`, and `GameplayPausePopupView`/`GameplayPausePopupPresenter` — isolated from meta UI.
+- **`Features/{Home,Result,HeroUpgrade,Progression,Shop,Settings,LiveOps}/` (`Game.Features`)**: Peer-decoupled meta-game slices (including Settings with `LocalizedTextView`, 7-day Check-In & Quest modals via `IPopupQueue`, bundle breakthrough, and save migration) communicating strictly via `Game.Core` contracts and `IEventBus` events.
 - **`Bootstrap/` (`Game.Bootstrap`)**: Root composition entry (`GameLifetimeScope`, `GameEntry`, `GameFlowNavigator`) plus `ProceduralSampleAssetService` fallback for zero-asset startup.
 - **`Scenes/Boot.unity`**: The **only** scene registered in Unity `Build Settings` (`Main Camera` + `GameLifetimeScope`).
 - **`Data/`**, **`Art/`**, **`Shared/`**: In-package config data (`ConfigManifest.asset`), Unity-imported art sub-assets, and shared cross-feature entry assets (`Shared/Prefabs/` & `Shared/Scripts/`).

@@ -1,20 +1,26 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
+using Cysharp.Threading.Tasks;
 using Game.Bootstrap;
 using Game.Core;
 using Game.Core.Configs;
 using Game.Features.HeroUpgrade;
+using Game.Features.Progression;
 using Game.Features.Shop;
 using Game.Gameplay;
 using HCGF.Assets;
 using HCGF.Config;
 using HCGF.Core;
+using HCGF.Core.Events;
 using HCGF.Core.Storage;
 using HCGF.Platform;
 using HCGF.Save;
 using HCGF.Template.Economy;
+using HCGF.Template.LiveOps;
 using HCGF.Template.Monetization;
+using HCGF.UI;
 using NUnit.Framework;
 using UnityEditor;
 using VContainer;
@@ -176,6 +182,138 @@ namespace Game.Tests
         }
 
         [Test]
+        public void HeroUpgradeModel_BreakthroughSpendsBundleAtomically()
+        {
+            var storage = new InMemoryKeyValueStorage();
+            var builder = new ContainerBuilder();
+            new CoreInstaller().Install(builder);
+            new PlatformInstaller(new PlatformSettings()).Install(builder);
+            builder.RegisterInstance<IKeyValueStorage>(storage);
+            builder.Register<RedDotService>(Lifetime.Singleton).As<IRedDotService>();
+            new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
+            new EconomyInstaller(new EconomySettings
+            {
+                initialItems = new[] { new ItemStack(ItemIds.Coin, 100), new ItemStack(ItemIds.Gem, 2) },
+            }).Install(builder);
+            builder.RegisterSaveable<HeroUpgradeModel>();
+
+            using var resolver = builder.Build();
+            resolver.Resolve<ISaveService>().LoadAll();
+            var economy = resolver.Resolve<IEconomyService>();
+            var inv = resolver.Resolve<InventoryModel>();
+            var hero = resolver.Resolve<HeroUpgradeModel>();
+
+            // Not enough gems (needs 3): atomic rollback must leave Coins untouched.
+            Assert.IsFalse(hero.TryBreakthrough(economy));
+            Assert.AreEqual(100, inv.Get(ItemIds.Coin));
+            Assert.AreEqual(2, inv.Get(ItemIds.Gem));
+            Assert.AreEqual(1, hero.PowerLevel.CurrentValue);
+
+            // Grant 1 more gem -> succeeds and advances +2 levels.
+            economy.Grant(ItemIds.Gem, 1, "test");
+            Assert.IsTrue(hero.TryBreakthrough(economy));
+            Assert.AreEqual(40, inv.Get(ItemIds.Coin));
+            Assert.AreEqual(0, inv.Get(ItemIds.Gem));
+            Assert.AreEqual(3, hero.PowerLevel.CurrentValue);
+        }
+
+        [Test]
+        public void ProgressionModel_MigratesVersion1SaveToVersion2BestWinStreak()
+        {
+            var storage = new InMemoryKeyValueStorage();
+            var serializer = new JsonUtilitySerializer();
+            storage.SetString("game.progression", "{\"version\":1,\"currentLevel\":4,\"highestUnlockedLevel\":4,\"winStreak\":3}");
+
+            var model = new ProgressionModel();
+            model.Load(storage, serializer);
+
+            Assert.AreEqual(4, model.CurrentLevel.CurrentValue);
+            Assert.AreEqual(3, model.WinStreak.CurrentValue);
+            Assert.AreEqual(3, model.BestWinStreak);
+        }
+
+        [Test]
+        public void CombatSession_UndoRedoPauseAndSkillCooldown()
+        {
+            var session = new CombatSession();
+            session.StartLevel(1);
+
+            session.History.Execute(new StrikeBossUndoableCommand(session, 20));
+            Assert.AreEqual(65, session.BossHp.CurrentValue);
+
+            session.History.Undo();
+            Assert.AreEqual(85, session.BossHp.CurrentValue);
+            Assert.IsTrue(session.History.CanRedo);
+
+            session.History.Redo();
+            Assert.AreEqual(65, session.BossHp.CurrentValue);
+            Assert.IsFalse(session.History.CanRedo);
+
+            session.StartSkillCooldown();
+            Assert.AreEqual(CombatSession.PowerSkillCooldownSeconds, session.SkillCooldownRemaining.CurrentValue, 0.001f);
+
+            session.SetPaused(true);
+            session.TickSkillCooldown(2f);
+            Assert.AreEqual(CombatSession.PowerSkillCooldownSeconds, session.SkillCooldownRemaining.CurrentValue, 0.001f);
+
+            session.SetPaused(false);
+            session.TickSkillCooldown(2f);
+            Assert.AreEqual(CombatSession.PowerSkillCooldownSeconds - 2f, session.SkillCooldownRemaining.CurrentValue, 0.001f);
+        }
+
+        [Test]
+        public void GameLiveOpsCoordinator_AdvancesWatchAdQuestAndClaimsSidebarReward()
+        {
+            var storage = new InMemoryKeyValueStorage();
+            var fakeSidebar = new FakeSidebarService { IsSupported = false, LaunchedFromSidebar = false };
+            var builder = new ContainerBuilder();
+            new CoreInstaller().Install(builder);
+            new PlatformInstaller(new PlatformSettings()).Install(builder);
+            builder.RegisterInstance<ISidebarService>(fakeSidebar);
+            builder.RegisterInstance<IKeyValueStorage>(storage);
+            builder.Register<RedDotService>(Lifetime.Singleton).As<IRedDotService>();
+            new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
+            new EconomyInstaller(new EconomySettings
+            {
+                initialItems = new[] { new ItemStack(ItemIds.Coin, 0), new ItemStack(ItemIds.Energy, 10) },
+            }).Install(builder);
+            new CheckInInstaller(new CheckInSettings { redDotPath = GameRedDots.DailyCheckIn }).Install(builder);
+            new QuestInstaller(new QuestSettings
+            {
+                redDotPath = GameRedDots.Quests,
+                dailyQuests = new[] { new QuestDefinition { id = "watch_ad", target = 1 } },
+            }).Install(builder);
+            builder.Register<GameLiveOpsCoordinator>(Lifetime.Singleton).AsSelf().As<IGameLiveOpsService>();
+
+            using var resolver = builder.Build();
+            resolver.Resolve<ISaveService>().LoadAll();
+            var bus = resolver.Resolve<IEventBus>();
+            var inv = resolver.Resolve<InventoryModel>();
+            var liveOps = resolver.Resolve<GameLiveOpsCoordinator>();
+            liveOps.Start();
+
+            bus.Publish(new RewardedAdCompletedEvent("result_x3"));
+            Assert.IsTrue(liveOps.TryClaimQuest("watch_ad"));
+            Assert.AreEqual(100, inv.Get(ItemIds.Coin));
+
+            // Unsupported platform (WeChat/App/Editor): must reject sidebar claim.
+            Assert.IsFalse(liveOps.TryClaimSidebarReward());
+
+            // Supported platform (Douyin) but not launched from sidebar: must reject.
+            fakeSidebar.IsSupported = true;
+            Assert.IsFalse(liveOps.TryClaimSidebarReward());
+
+            // Supported platform & launched from sidebar: succeeds once.
+            fakeSidebar.LaunchedFromSidebar = true;
+            Assert.IsFalse(liveOps.IsSidebarRewardClaimed);
+            Assert.IsTrue(liveOps.TryClaimSidebarReward());
+            Assert.IsTrue(liveOps.IsSidebarRewardClaimed);
+            Assert.AreEqual(150, inv.Get(ItemIds.Coin));
+            Assert.AreEqual(15, inv.Get(ItemIds.Energy));
+            Assert.IsFalse(liveOps.TryClaimSidebarReward());
+        }
+
+        [Test]
         public void PeerFeatures_HaveZeroCrossSiblingNamespaceReferences()
         {
             var featuresRoot = Path.GetFullPath("Assets/Game/Features");
@@ -215,6 +353,13 @@ namespace Game.Tests
             public bool HasKey(string key) => _strings.ContainsKey(key) || _ints.ContainsKey(key);
             public void Delete(string key) { _strings.Remove(key); _ints.Remove(key); }
             public void Flush() { }
+        }
+
+        private sealed class FakeSidebarService : ISidebarService
+        {
+            public bool IsSupported { get; set; }
+            public bool LaunchedFromSidebar { get; set; }
+            public UniTask<bool> NavigateToSidebarAsync(CancellationToken cancellationToken = default) => UniTask.FromResult(IsSupported);
         }
     }
 }

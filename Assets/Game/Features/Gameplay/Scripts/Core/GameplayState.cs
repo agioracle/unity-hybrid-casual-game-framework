@@ -3,6 +3,7 @@ using Cysharp.Threading.Tasks;
 using Game.Core;
 using Game.Core.Configs;
 using HCGF.Assets;
+using HCGF.Audio;
 using HCGF.Config;
 using HCGF.Core.FSM;
 using HCGF.Platform;
@@ -20,6 +21,7 @@ namespace Game.Gameplay
         private readonly IUIService _ui;
         private readonly IPreloadService _preload;
         private readonly IGameRecorderService _recorder;
+        private readonly IAudioService _audio;
         private readonly IGameFlowNavigator _navigator;
         private bool _finished;
 
@@ -32,6 +34,7 @@ namespace Game.Gameplay
             IUIService ui,
             IPreloadService preload,
             IGameRecorderService recorder,
+            IAudioService audio,
             IGameFlowNavigator navigator)
         {
             _session = session;
@@ -41,6 +44,7 @@ namespace Game.Gameplay
             _ui = ui;
             _preload = preload;
             _recorder = recorder;
+            _audio = audio;
             _navigator = navigator;
         }
 
@@ -56,13 +60,15 @@ namespace Game.Gameplay
                 _session.StartLevel(levelNumber);
 
             await _pool.PrewarmAsync(GameplayHudPresenter.FloatingDamageLocation, 6, cancellationToken);
+            await _audio.PreloadSfxAsync("Audio/Sfx/hit", cancellationToken);
+            _audio.PlayMusicAsync("Audio/Music/battle", 0.3f, cancellationToken).Forget();
             if (_recorder.IsSupported) _recorder.StartRecording(120);
             await _ui.OpenAsync<GameplayHudPresenter>(cancellationToken);
         }
 
         public void Tick(float deltaTime)
         {
-            if (_finished) return;
+            if (_finished || _session.IsPaused.CurrentValue) return;
 
             if (_session.BossHp.CurrentValue <= 0)
             {
@@ -75,11 +81,15 @@ namespace Game.Gameplay
             if (next <= 0f) Finish(won: false);
         }
 
-        public UniTask ExitAsync(CancellationToken cancellationToken)
+        public async UniTask ExitAsync(CancellationToken cancellationToken)
         {
+            _session.SetPaused(false);
+            if (_ui.IsOpen<GameplayPausePopupPresenter>())
+                await _ui.CloseAsync<GameplayPausePopupPresenter>(cancellationToken);
             if (_recorder.IsRecording) _recorder.StopRecording();
             _pool.TrimInactive();
-            return _ui.CloseAsync<GameplayHudPresenter>(cancellationToken);
+            _audio.ReleaseSfxCache();
+            await _ui.CloseAsync<GameplayHudPresenter>(cancellationToken);
         }
 
         private void Finish(bool won)

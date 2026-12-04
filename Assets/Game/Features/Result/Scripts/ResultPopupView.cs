@@ -8,6 +8,7 @@ namespace Game.Features.Result
         public Text OutcomeText;
         public Text RewardText;
         public Button ClaimX3AdButton;
+        public Button ShareVideoButton;
         public Button ContinueButton;
     }
 }

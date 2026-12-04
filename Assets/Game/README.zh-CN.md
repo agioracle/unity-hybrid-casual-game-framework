@@ -7,8 +7,8 @@
 ## 程序集与目录分层
 
 - **`Core/`（`Game.Core`）**：跨特性公共契约（`LevelOutcomeArgs`、`IHeroCombatStats`、`IHeroUpgradeService`、`IGameLiveOpsService`、`IGameFlowNavigator`）及导表生成的配置代码（`Core/Configs/Generated/`）。
-- **`Features/Gameplay/`（`Game.Gameplay`）**：核心玩法会话（`CombatSession`）、可撤销命令（`StrikeBossUndoableCommand`）、`GameplayState` 与 `GameplayHudView`/`GameplayHudPresenter`，与局外商业化 UI 物理隔离。
-- **`Features/{Home,Result,HeroUpgrade,Progression,Shop}/`（`Game.Features`）**：同级互不引用的局外特性纵切（大厅、结算、养成、进度、商店），严格通过 `Game.Core` 契约与 `IEventBus` 协作。
+- **`Features/Gameplay/`（`Game.Gameplay`）**：核心玩法会话（`CombatSession`）、可撤销/重做命令（`StrikeBossUndoableCommand`）、`ITimerService` 技能冷却、`GameplayState`、`GameplayHudView`/`GameplayHudPresenter` 与 `GameplayPausePopupView`/`GameplayPausePopupPresenter`，与局外商业化 UI 物理隔离。
+- **`Features/{Home,Result,HeroUpgrade,Progression,Shop,Settings,LiveOps}/`（`Game.Features`）**：同级互不引用的局外特性纵切（大厅、结算、养成与组合突破、进度与存档迁移、商店、系统设置与 `LocalizedTextView`、7日签到与每日任务弹窗），严格通过 `Game.Core` 契约与 `IEventBus` 协作。
 - **`Bootstrap/`（`Game.Bootstrap`）**：唯一根装配入口（`GameLifetimeScope`、`GameEntry`、`GameFlowNavigator`）及零资源演示用的 `ProceduralSampleAssetService`。
 - **`Scenes/Boot.unity`**：`Build Settings` 唯一勾选的极简启动场景（仅 `Main Camera` + `GameLifetimeScope`）。
 - **`Data/`**、**`Art/`**、**`Shared/`**：随包配置数据区（`ConfigManifest.asset`）、美术子资产交付区与跨特性公共入口区（`Shared/Prefabs/`、`Shared/Scripts/`）。

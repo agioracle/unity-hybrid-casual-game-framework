@@ -5,12 +5,16 @@ using Game.Core;
 using Game.Core.Configs;
 using Game.Features.HeroUpgrade;
 using Game.Features.Home;
+using Game.Features.LiveOps;
 using Game.Features.Progression;
 using Game.Features.Result;
+using Game.Features.Settings;
 using Game.Features.Shop;
 using Game.Gameplay;
+using HCGF.Audio;
 using HCGF.Config;
 using HCGF.Core.FSM;
+using HCGF.Platform;
 using HCGF.Save;
 using HCGF.Template.Economy;
 using HCGF.Template.LiveOps;
@@ -74,6 +78,8 @@ namespace Game.Tests.PlayMode
             // 1. Localization live switch + CJK font verification (DouyinSansBold)
             var homeView = Object.FindObjectOfType<HomeView>();
             Assert.IsNotNull(homeView);
+            Assert.AreEqual(resolver.Resolve<ISidebarService>().IsSupported, homeView.SidebarButton.gameObject.activeSelf,
+                "SidebarButton visibility must strictly follow ISidebarService.IsSupported.");
             Assert.IsNotNull(homeView.TitleText.font, "HomeView TitleText must have a Font assigned.");
             Assert.AreEqual("DouyinSansBold", homeView.TitleText.font.name, "Sample UI must uniformly use DouyinSansBold.");
 
@@ -100,24 +106,78 @@ namespace Game.Tests.PlayMode
             while (!buyNoAds.Status.IsCompleted()) yield return null;
             Assert.IsTrue(buyNoAds.GetAwaiter().GetResult());
             Assert.IsTrue(monetization.HasNoAds.CurrentValue);
+            Assert.AreEqual(50, inventory.MaxEnergy, "Owning NoAds should dynamically raise MaxEnergy from 30 to 50.");
 
             var closeShop = ui.CloseAsync<ShopPopupPresenter>();
             while (!closeShop.Status.IsCompleted()) yield return null;
             Assert.IsFalse(ui.IsOpen<ShopPopupPresenter>());
 
-            // 3. Upgrade Hero -> completes spend_coins quest -> red dot lights up -> claim quest
+            // 2b. SettingsPopup: audio/haptics toggles + LocalizedTextView auto-refresh
+            var openSettings = navigator.OpenSettingsAsync();
+            while (!openSettings.Status.IsCompleted()) yield return null;
+            Assert.IsTrue(ui.IsOpen<SettingsPopupPresenter>());
+            var settingsView = Object.FindObjectOfType<SettingsPopupView>();
+            Assert.IsNotNull(settingsView);
+            var audio = resolver.Resolve<IAudioService>();
+            var haptics = resolver.Resolve<IHapticsService>();
+            var initialMusic = audio.MusicEnabled;
+            settingsView.MusicToggleButton.onClick.Invoke();
+            Assert.AreEqual(!initialMusic, audio.MusicEnabled);
+            settingsView.MusicToggleButton.onClick.Invoke();
+            Assert.AreEqual(initialMusic, audio.MusicEnabled);
+            var initialHaptics = haptics.Enabled;
+            settingsView.HapticsToggleButton.onClick.Invoke();
+            Assert.AreEqual(!initialHaptics, haptics.Enabled);
+            settingsView.HapticsToggleButton.onClick.Invoke();
+
+            loc.SetLanguage("zh");
+            Assert.AreEqual("系统设置", settingsView.TitleLocalizedText.GetComponent<UnityEngine.UI.Text>().text);
+            loc.SetLanguage("en");
+            Assert.AreEqual("SETTINGS", settingsView.TitleLocalizedText.GetComponent<UnityEngine.UI.Text>().text);
+
+            var closeSettings = ui.CloseAsync<SettingsPopupPresenter>();
+            while (!closeSettings.Status.IsCompleted()) yield return null;
+            Assert.IsFalse(ui.IsOpen<SettingsPopupPresenter>());
+
+            // 2c. Parent Red-Dot aggregation (Lobby = DailyCheckIn + Quests) + IPopupQueue check-in modal
+            Assert.GreaterOrEqual(redDots.GetCount(GameRedDots.LobbyRoot), 1);
+            navigator.EnqueueLobbyPopups();
+            var queueDeadline = Time.realtimeSinceStartup + 3f;
+            while (!ui.IsOpen<CheckInPopupPresenter>() && Time.realtimeSinceStartup < queueDeadline)
+                yield return null;
+            Assert.IsTrue(ui.IsOpen<CheckInPopupPresenter>(), "IPopupQueue should open CheckInPopupPresenter first.");
+            var checkInView = Object.FindObjectOfType<CheckInPopupView>();
+            Assert.IsNotNull(checkInView);
+            checkInView.ClaimButton.onClick.Invoke();
+            var closeCheckIn = ui.CloseAsync<CheckInPopupPresenter>();
+            while (!closeCheckIn.Status.IsCompleted()) yield return null;
+            Assert.IsFalse(ui.IsOpen<CheckInPopupPresenter>());
+
+            // 3. Upgrade Hero -> completes spend_coins quest -> quest & parent Lobby red dots light up, DailyCheckIn stays hidden
+            var dailyBadge = homeView.DailyBonusButton.transform.Find("DailyCheckInRedDot")?.gameObject;
             var questBadge = homeView.QuestButton.transform.Find("QuestRedDot")?.gameObject;
+            var lobbyBadge = homeView.TitleText.transform.Find("LobbyRedDot")?.gameObject;
+            Assert.IsNotNull(dailyBadge);
             Assert.IsNotNull(questBadge);
+            Assert.IsNotNull(lobbyBadge);
+            Assert.IsFalse(dailyBadge.activeSelf, "DailyCheckInRedDot should be hidden after check-in is claimed.");
             Assert.IsFalse(questBadge.activeSelf, "QuestRedDot should be hidden when no quests are claimable.");
+            Assert.IsFalse(lobbyBadge.activeSelf, "LobbyRedDot parent aggregate should be hidden when all children are 0.");
 
             Assert.IsTrue(hero.TryUpgrade(economy));
+            Assert.AreEqual(0, redDots.GetCount(GameRedDots.DailyCheckIn));
             Assert.AreEqual(1, redDots.GetCount(GameRedDots.Quests));
+            Assert.AreEqual(1, redDots.GetCount(GameRedDots.LobbyRoot));
+            Assert.IsFalse(dailyBadge.activeSelf, "DailyCheckInRedDot must NOT light up when only a quest completes.");
             Assert.IsTrue(questBadge.activeSelf, "QuestRedDot should show when a quest becomes claimable.");
+            Assert.IsTrue(lobbyBadge.activeSelf, "LobbyRedDot parent should bubble up count=1 from Quests.");
             Assert.IsTrue(resolver.Resolve<GameLiveOpsCoordinator>().TryClaimQuest("spend_coins"));
             Assert.AreEqual(0, redDots.GetCount(GameRedDots.Quests));
+            Assert.AreEqual(0, redDots.GetCount(GameRedDots.LobbyRoot));
             Assert.IsFalse(questBadge.activeSelf, "QuestRedDot should hide after claiming all quests.");
+            Assert.IsFalse(lobbyBadge.activeSelf, "LobbyRedDot parent should hide when all child red dots are 0.");
 
-            // 4. Enter GameplayState -> verify config-driven level + pooled floating damage + undo + victory
+            // 4. Enter GameplayState -> verify config-driven level + pooled floating damage + undo/redo + skill CD + pause + victory
             var startGameplay = navigator.StartGameplayAsync();
             while (!startGameplay.Status.IsCompleted()) yield return null;
             Assert.IsInstanceOf<GameplayState>(fsm.Current);
@@ -127,11 +187,28 @@ namespace Game.Tests.PlayMode
             var hudView = Object.FindObjectOfType<GameplayHudView>();
             Assert.IsNotNull(hudView);
 
-            // Tap attack once, verify boss HP drops and Undo restores it
+            // Tap attack once, verify boss HP drops, Undo restores it, and Redo re-applies it
             hudView.AttackButton.onClick.Invoke();
             Assert.AreEqual(85 - hero.AttackDamage, session.BossHp.CurrentValue);
             hudView.UndoButton.onClick.Invoke();
             Assert.AreEqual(85, session.BossHp.CurrentValue);
+            hudView.RedoButton.onClick.Invoke();
+            Assert.AreEqual(85 - hero.AttackDamage, session.BossHp.CurrentValue);
+
+            // Trigger 3x skill strike and verify ITimerService-driven cooldown starts
+            hudView.SkillButton.onClick.Invoke();
+            Assert.Greater(session.SkillCooldownRemaining.CurrentValue, 0f);
+
+            // Open GameplayPausePopup and verify pause freezes session
+            hudView.PauseButton.onClick.Invoke();
+            var pauseDeadline = Time.realtimeSinceStartup + 3f;
+            while (!ui.IsOpen<GameplayPausePopupPresenter>() && Time.realtimeSinceStartup < pauseDeadline)
+                yield return null;
+            Assert.IsTrue(ui.IsOpen<GameplayPausePopupPresenter>());
+            Assert.IsTrue(session.IsPaused.CurrentValue);
+            var closePause = ui.CloseAsync<GameplayPausePopupPresenter>();
+            while (!closePause.Status.IsCompleted()) yield return null;
+            Assert.IsFalse(session.IsPaused.CurrentValue);
 
             // Defeat boss by tapping until HP == 0
             while (session.BossHp.CurrentValue > 0)

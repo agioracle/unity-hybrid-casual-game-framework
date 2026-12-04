@@ -22,12 +22,28 @@ namespace Game.Features.HeroUpgrade
         public ReadOnlyReactiveProperty<int> PowerLevel => _powerLevel;
         public int AttackDamage => 8 + _powerLevel.CurrentValue * 4;
         public long UpgradeCost => 40L * _powerLevel.CurrentValue;
+        public long BreakthroughCoinCost => 60L * _powerLevel.CurrentValue;
+        public long BreakthroughGemCost => 3L;
 
         /// <summary>Direct domain method: F12 jumps straight here with zero generic CommandBus overhead.</summary>
         public bool TryUpgrade(IEconomyService economy)
         {
             if (!economy.TrySpend(ItemIds.Coin, UpgradeCost, "hero_power")) return false;
             _powerLevel.Value++;
+            MarkDirty();
+            return true;
+        }
+
+        /// <summary>Atomic multi-currency breakthrough demonstrating <see cref="IEconomyService.TrySpendBundle"/>.</summary>
+        public bool TryBreakthrough(IEconomyService economy)
+        {
+            var costs = new[]
+            {
+                new ItemStack(ItemIds.Coin, BreakthroughCoinCost),
+                new ItemStack(ItemIds.Gem, BreakthroughGemCost),
+            };
+            if (!economy.TrySpendBundle(costs, "hero_breakthrough")) return false;
+            _powerLevel.Value += 2;
             MarkDirty();
             return true;
         }
@@ -53,6 +69,9 @@ namespace Game.Features.HeroUpgrade
         public ReadOnlyReactiveProperty<int> PowerLevel => _model.PowerLevel;
         public int AttackDamage => _model.AttackDamage;
         public long UpgradeCost => _model.UpgradeCost;
+        public long BreakthroughCoinCost => _model.BreakthroughCoinCost;
+        public long BreakthroughGemCost => _model.BreakthroughGemCost;
         public bool TryUpgrade() => _model.TryUpgrade(_economy);
+        public bool TryBreakthrough() => _model.TryBreakthrough(_economy);
     }
 }

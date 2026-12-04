@@ -12,6 +12,13 @@ namespace Game.Core
         public const string Quests = "Lobby/Quests";
     }
 
+    /// <summary>Remote config A/B override keys consumed by game features.</summary>
+    public static class GameRemoteKeys
+    {
+        public const string LevelEnergyCost = "level_energy_cost";
+        public const string ResultAdMultiplier = "result_ad_multiplier";
+    }
+
     /// <summary>Shared payload passed from Gameplay to Result without coupling peer feature assemblies.</summary>
     public readonly struct LevelOutcomeArgs
     {
@@ -46,6 +53,7 @@ namespace Game.Core
         ReadOnlyReactiveProperty<int> CurrentLevel { get; }
         ReadOnlyReactiveProperty<int> WinStreak { get; }
         int HighestUnlockedLevel { get; }
+        int BestWinStreak { get; }
     }
 
     /// <summary>Game-specific level completion domain service.</summary>
@@ -65,19 +73,24 @@ namespace Game.Core
     {
         ReadOnlyReactiveProperty<int> PowerLevel { get; }
         long UpgradeCost { get; }
+        long BreakthroughCoinCost { get; }
+        long BreakthroughGemCost { get; }
         bool TryUpgrade();
+        bool TryBreakthrough();
     }
 
-    /// <summary>Cross-feature LiveOps reward claim contract consumed by Lobby UI without referencing Progression directly.</summary>
+    /// <summary>Cross-feature LiveOps reward claim contract consumed by Lobby &amp; LiveOps UI without referencing Progression directly.</summary>
     public interface IGameLiveOpsService
     {
+        bool IsSidebarRewardClaimed { get; }
         bool TryClaimDailyCheckIn();
         bool TryClaimQuest(string questId);
+        bool TryClaimSidebarReward();
     }
 
     /// <summary>
     /// Macro flow &amp; cross-feature navigation contract implemented in <c>Game.Bootstrap</c> so peer features
-    /// (<c>Home</c>, <c>Gameplay</c>, <c>Result</c>, <c>Shop</c>) never reference each other directly.
+    /// (<c>Home</c>, <c>Gameplay</c>, <c>Result</c>, <c>Shop</c>, <c>Settings</c>, <c>LiveOps</c>) never reference each other directly.
     /// </summary>
     public interface IGameFlowNavigator
     {
@@ -85,5 +98,10 @@ namespace Game.Core
         UniTask StartGameplayAsync(CancellationToken cancellationToken = default);
         UniTask ShowResultAsync(LevelOutcomeArgs args, CancellationToken cancellationToken = default);
         UniTask OpenShopAsync(CancellationToken cancellationToken = default);
+        UniTask OpenSettingsAsync(CancellationToken cancellationToken = default);
+        UniTask OpenCheckInAsync(CancellationToken cancellationToken = default);
+        UniTask OpenQuestsAsync(CancellationToken cancellationToken = default);
+        UniTask OpenGameplayPauseAsync(CancellationToken cancellationToken = default);
+        void EnqueueLobbyPopups();
     }
 }

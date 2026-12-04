@@ -4,7 +4,9 @@ using System.Threading;
 using Cysharp.Threading.Tasks;
 using Game.Core.Configs;
 using Game.Features.Home;
+using Game.Features.LiveOps;
 using Game.Features.Result;
+using Game.Features.Settings;
 using Game.Features.Shop;
 using Game.Gameplay;
 using HCGF.Assets;
@@ -17,7 +19,8 @@ namespace Game.Bootstrap
 {
     /// <summary>
     /// Fallback <see cref="IAssetService"/> used by the zero-asset starter demo so <c>Assets/Game/Scenes/Boot.unity</c>
-    /// runs a complete Home -&gt; Shop -&gt; Gameplay (pooled VFX + SFX) -&gt; Result loop out-of-the-box without binary prefabs.
+    /// runs a complete Home -&gt; Settings/LiveOps/Shop -&gt; Gameplay (BGM + pooled VFX + Undo/Redo + Skill CD + Pause) -&gt; Result loop
+    /// out-of-the-box without binary prefabs.
     /// Production games remove <see cref="GameLifetimeScope.RegisterCustomAssetBackend"/> to use <see cref="YooAssetService"/>.
     /// </summary>
     [UnityEngine.Scripting.Preserve]
@@ -27,7 +30,7 @@ namespace Game.Bootstrap
 
         private readonly ConfigManifest _manifest;
         private readonly Dictionary<string, Func<GameObject>> _builders = new Dictionary<string, Func<GameObject>>();
-        private readonly Dictionary<string, AudioClip> _sfxClips = new Dictionary<string, AudioClip>();
+        private readonly Dictionary<string, AudioClip> _audioClips = new Dictionary<string, AudioClip>();
         private Transform _templateVault;
         private Font _defaultFont;
 
@@ -37,8 +40,12 @@ namespace Game.Bootstrap
             _manifest = manifest;
             _builders["UI/HomeView"] = () => ProceduralViewPrefabs.BuildHomeView(ResolveFont());
             _builders["UI/GameplayHudView"] = () => ProceduralViewPrefabs.BuildGameplayHudView(ResolveFont());
+            _builders["UI/GameplayPausePopupView"] = () => ProceduralViewPrefabs.BuildGameplayPausePopupView(ResolveFont());
             _builders["UI/ResultPopupView"] = () => ProceduralViewPrefabs.BuildResultPopupView(ResolveFont());
             _builders["UI/ShopPopupView"] = () => ProceduralViewPrefabs.BuildShopPopupView(ResolveFont());
+            _builders["UI/SettingsPopupView"] = () => ProceduralViewPrefabs.BuildSettingsPopupView(ResolveFont());
+            _builders["UI/CheckInPopupView"] = () => ProceduralViewPrefabs.BuildCheckInPopupView(ResolveFont());
+            _builders["UI/QuestPopupView"] = () => ProceduralViewPrefabs.BuildQuestPopupView(ResolveFont());
             _builders[GameplayHudPresenter.FloatingDamageLocation] = () => ProceduralViewPrefabs.BuildFloatingDamagePrefab(ResolveFont());
         }
 
@@ -100,13 +107,24 @@ namespace Game.Bootstrap
 
             if (typeof(T) == typeof(AudioClip) && location.StartsWith("Audio/Sfx/", StringComparison.Ordinal))
             {
-                if (!_sfxClips.TryGetValue(location, out var clip) || clip == null)
+                if (!_audioClips.TryGetValue(location, out var clip) || clip == null)
                 {
                     var freq = location.EndsWith("reward", StringComparison.Ordinal) ? 740f
                         : location.EndsWith("hit", StringComparison.Ordinal) ? 280f
                         : 520f;
                     clip = CreateSynthTone(location, freq, 0.08f);
-                    _sfxClips[location] = clip;
+                    _audioClips[location] = clip;
+                }
+                return UniTask.FromResult(new AssetLease<T>(clip as T, EmptyDisposable.Instance));
+            }
+
+            if (typeof(T) == typeof(AudioClip) && location.StartsWith("Audio/Music/", StringComparison.Ordinal))
+            {
+                if (!_audioClips.TryGetValue(location, out var clip) || clip == null)
+                {
+                    var isBattle = location.EndsWith("battle", StringComparison.Ordinal);
+                    clip = CreateSynthBgm(location, isBattle ? 220f : 196f, 2.0f);
+                    _audioClips[location] = clip;
                 }
                 return UniTask.FromResult(new AssetLease<T>(clip as T, EmptyDisposable.Instance));
             }
@@ -129,6 +147,7 @@ namespace Game.Bootstrap
             _builders.ContainsKey(location) ||
             (_manifest != null && _manifest.ResolveByLocation(location) != null) ||
             location.StartsWith("Audio/Sfx/", StringComparison.Ordinal) ||
+            location.StartsWith("Audio/Music/", StringComparison.Ordinal) ||
             Resources.Load(location) != null;
 
         public UniTask UnloadUnusedAsync() => Resources.UnloadUnusedAssets().ToUniTask();
@@ -143,6 +162,26 @@ namespace Game.Bootstrap
                 var t = (float)i / sampleRate;
                 var env = 1f - (float)i / samples;
                 data[i] = Mathf.Sin(2f * Mathf.PI * frequencyHz * t) * env * 0.25f;
+            }
+
+            var clip = AudioClip.Create(name, samples, 1, sampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
+        private static AudioClip CreateSynthBgm(string name, float rootHz, float durationSec)
+        {
+            const int sampleRate = 22050;
+            var samples = Mathf.Max(1, Mathf.RoundToInt(sampleRate * durationSec));
+            var data = new float[samples];
+            float[] ratios = { 1f, 1.25f, 1.5f, 1.25f };
+            var segLen = samples / ratios.Length;
+            for (var i = 0; i < samples; i++)
+            {
+                var seg = Mathf.Min(ratios.Length - 1, i / Mathf.Max(1, segLen));
+                var t = (float)i / sampleRate;
+                var freq = rootHz * ratios[seg];
+                data[i] = (Mathf.Sin(2f * Mathf.PI * freq * t) * 0.06f) + (Mathf.Sin(2f * Mathf.PI * (freq * 0.5f) * t) * 0.04f);
             }
 
             var clip = AudioClip.Create(name, samples, 1, sampleRate, false);
@@ -176,26 +215,25 @@ namespace Game.Bootstrap
             var content = UIRoot.CreateSafeAreaContainer(root.transform);
             var view = root.AddComponent<HomeView>();
 
-            view.TitleText = CreateLabel(content, "HYBRID CASUAL DEMO", 50, new Vector2(0, 560), resolvedFont);
-            view.CurrencyText = CreateLabel(content, "Coins: 0 | Gems: 0 | Energy: 0/30", 32, new Vector2(0, 440), resolvedFont);
-            view.PowerText = CreateLabel(content, "Tap Power Lv.1", 34, new Vector2(0, 310), resolvedFont);
-            view.PlayButton = CreateButton(content, "PLAY LEVEL (5 Energy)", new Vector2(0, 120), new Color(0.20f, 0.72f, 0.42f), resolvedFont);
-            view.UpgradeButton = CreateButton(content, "UPGRADE TAP POWER (40 Coins)", new Vector2(0, -20), new Color(0.24f, 0.52f, 0.92f), resolvedFont);
-            view.DailyBonusButton = CreateButton(content, "CLAIM DAILY BONUS", new Vector2(0, -160), new Color(0.88f, 0.58f, 0.16f), resolvedFont);
-            view.QuestButton = CreateButton(content, "CLAIM DAILY QUEST", new Vector2(0, -300), new Color(0.62f, 0.36f, 0.86f), resolvedFont);
-            view.ShopButton = CreateButton(content, "OPEN SHOP", new Vector2(-195, -440), new Color(0.18f, 0.64f, 0.72f), resolvedFont, 360);
-            view.LanguageButton = CreateButton(content, "LANG: EN", new Vector2(195, -440), new Color(0.38f, 0.42f, 0.52f), resolvedFont, 360);
+            view.TitleText = CreateLabel(content, "HYBRID CASUAL DEMO", 48, new Vector2(0, 620), resolvedFont);
+            view.CurrencyText = CreateLabel(content, "Coins: 0 | Gems: 0 | Energy: 0/30", 30, new Vector2(0, 520), resolvedFont);
+            view.EnergyRegenText = CreateLabel(content, "Energy Full", 24, new Vector2(0, 465), resolvedFont);
+            view.EnergyRegenText.color = new Color(0.68f, 0.88f, 1f, 1f);
+            view.PowerText = CreateLabel(content, "Tap Power Lv.1", 32, new Vector2(0, 385), resolvedFont);
 
-            var badgeGo = new GameObject("QuestRedDot", typeof(RectTransform), typeof(Image));
-            var badgeRect = (RectTransform)badgeGo.transform;
-            badgeRect.SetParent(view.QuestButton.transform, false);
-            badgeRect.sizeDelta = new Vector2(36, 36);
-            badgeRect.anchoredPosition = new Vector2(340, 42);
-            badgeGo.GetComponent<Image>().color = new Color(0.95f, 0.22f, 0.22f, 1f);
-            badgeGo.SetActive(false);
-            var badge = view.QuestButton.gameObject.AddComponent<RedDotBadgeView>();
-            badge.Configure(badgeGo);
-            view.QuestRedDotBadge = badge;
+            view.PlayButton = CreateButton(content, "PLAY LEVEL (5 Energy)", new Vector2(0, 230), new Color(0.20f, 0.72f, 0.42f), resolvedFont);
+            view.UpgradeButton = CreateButton(content, "UPGRADE TAP POWER (40 Coins)", new Vector2(0, 95), new Color(0.24f, 0.52f, 0.92f), resolvedFont);
+            view.BreakthroughButton = CreateButton(content, "BREAKTHROUGH +2 LV (60C + 3G)", new Vector2(0, -40), new Color(0.18f, 0.62f, 0.78f), resolvedFont);
+            view.DailyBonusButton = CreateButton(content, "DAILY CHECK-IN", new Vector2(0, -175), new Color(0.88f, 0.58f, 0.16f), resolvedFont);
+            view.QuestButton = CreateButton(content, "DAILY QUESTS", new Vector2(0, -310), new Color(0.62f, 0.36f, 0.86f), resolvedFont);
+            view.ShopButton = CreateButton(content, "OPEN SHOP", new Vector2(-195, -445), new Color(0.18f, 0.64f, 0.72f), resolvedFont, 360);
+            view.SettingsButton = CreateButton(content, "SETTINGS", new Vector2(195, -445), new Color(0.38f, 0.42f, 0.52f), resolvedFont, 360);
+            view.SidebarButton = CreateButton(content, "SIDEBAR BONUS", new Vector2(-195, -575), new Color(0.76f, 0.36f, 0.48f), resolvedFont, 360);
+            view.LanguageButton = CreateButton(content, "LANG: EN", new Vector2(195, -575), new Color(0.30f, 0.36f, 0.48f), resolvedFont, 360);
+
+            view.DailyCheckInRedDotBadge = AttachRedDotBadge(view.DailyBonusButton.gameObject, "DailyCheckInRedDot", new Vector2(340, 40), resolvedFont);
+            view.QuestRedDotBadge = AttachRedDotBadge(view.QuestButton.gameObject, "QuestRedDot", new Vector2(340, 40), resolvedFont);
+            view.LobbyRedDotBadge = AttachRedDotBadge(view.TitleText.gameObject, "LobbyRedDot", new Vector2(400, 0), resolvedFont);
             return root;
         }
 
@@ -206,11 +244,14 @@ namespace Game.Bootstrap
             var content = UIRoot.CreateSafeAreaContainer(root.transform);
             var view = root.AddComponent<GameplayHudView>();
 
-            view.HeaderText = CreateLabel(content, "LEVEL 1", 46, new Vector2(0, 560), resolvedFont);
-            view.ProgressText = CreateLabel(content, "Boss HP: 85 / 85", 42, new Vector2(0, 320), resolvedFont);
-            view.TimerText = CreateLabel(content, "Time: 15.0s", 34, new Vector2(0, 210), resolvedFont);
-            view.AttackButton = CreateButton(content, "TAP TO ATTACK!", new Vector2(0, -40), new Color(0.90f, 0.28f, 0.34f), resolvedFont);
-            view.UndoButton = CreateButton(content, "UNDO MOVE", new Vector2(0, -210), new Color(0.42f, 0.45f, 0.56f), resolvedFont);
+            view.HeaderText = CreateLabel(content, "LEVEL 1", 44, new Vector2(0, 560), resolvedFont);
+            view.PauseButton = CreateButton(content, "PAUSE", new Vector2(310, 640), new Color(0.38f, 0.42f, 0.52f), resolvedFont, 210, 82);
+            view.ProgressText = CreateLabel(content, "Boss HP: 85 / 85", 42, new Vector2(0, 340), resolvedFont);
+            view.TimerText = CreateLabel(content, "Time: 15.0s", 34, new Vector2(0, 230), resolvedFont);
+            view.AttackButton = CreateButton(content, "TAP TO ATTACK!", new Vector2(0, 30), new Color(0.90f, 0.28f, 0.34f), resolvedFont);
+            view.SkillButton = CreateButton(content, "POWER STRIKE x3", new Vector2(0, -115), new Color(0.92f, 0.56f, 0.14f), resolvedFont);
+            view.UndoButton = CreateButton(content, "UNDO", new Vector2(-195, -260), new Color(0.42f, 0.45f, 0.56f), resolvedFont, 360);
+            view.RedoButton = CreateButton(content, "REDO", new Vector2(195, -260), new Color(0.36f, 0.52f, 0.64f), resolvedFont, 360);
 
             var fxRoot = new GameObject("FloatingTextRoot", typeof(RectTransform));
             var fxRect = (RectTransform)fxRoot.transform;
@@ -223,6 +264,22 @@ namespace Game.Bootstrap
             return root;
         }
 
+        public static GameObject BuildGameplayPausePopupView(Font font = null)
+        {
+            var resolvedFont = ResolveFont(font);
+            var root = CreateWindowRoot("GameplayPausePopupView", new Color(0f, 0f, 0f, 0.82f));
+            var content = UIRoot.CreateSafeAreaContainer(root.transform);
+            root.AddComponent<FadeScaleTransition>();
+            var view = root.AddComponent<GameplayPausePopupView>();
+
+            var title = CreateLabel(content, "PAUSED", 54, new Vector2(0, 300), resolvedFont);
+            view.TitleLocalizedText = title.gameObject.AddComponent<LocalizedTextView>();
+            view.ResumeButton = CreateButton(content, "RESUME", new Vector2(0, 110), new Color(0.20f, 0.72f, 0.42f), resolvedFont);
+            view.RestartButton = CreateButton(content, "RESTART LEVEL", new Vector2(0, -40), new Color(0.24f, 0.52f, 0.92f), resolvedFont);
+            view.HomeButton = CreateButton(content, "RETURN HOME", new Vector2(0, -190), new Color(0.68f, 0.30f, 0.34f), resolvedFont);
+            return root;
+        }
+
         public static GameObject BuildResultPopupView(Font font = null)
         {
             var resolvedFont = ResolveFont(font);
@@ -231,10 +288,11 @@ namespace Game.Bootstrap
             root.AddComponent<FadeScaleTransition>();
             var view = root.AddComponent<ResultPopupView>();
 
-            view.OutcomeText = CreateLabel(content, "VICTORY!", 60, new Vector2(0, 300), resolvedFont);
-            view.RewardText = CreateLabel(content, "+50 Coins", 40, new Vector2(0, 160), resolvedFont);
-            view.ClaimX3AdButton = CreateButton(content, "WATCH AD -> BONUS x3", new Vector2(0, -20), new Color(0.92f, 0.62f, 0.12f), resolvedFont);
-            view.ContinueButton = CreateButton(content, "CONTINUE", new Vector2(0, -190), new Color(0.26f, 0.68f, 0.44f), resolvedFont);
+            view.OutcomeText = CreateLabel(content, "VICTORY!", 60, new Vector2(0, 340), resolvedFont);
+            view.RewardText = CreateLabel(content, "+50 Coins", 40, new Vector2(0, 200), resolvedFont);
+            view.ClaimX3AdButton = CreateButton(content, "WATCH AD -> BONUS x3", new Vector2(0, 30), new Color(0.92f, 0.62f, 0.12f), resolvedFont);
+            view.ShareVideoButton = CreateButton(content, "SHARE VIDEO (+30 Coins)", new Vector2(0, -115), new Color(0.22f, 0.64f, 0.88f), resolvedFont);
+            view.ContinueButton = CreateButton(content, "CONTINUE", new Vector2(0, -260), new Color(0.26f, 0.68f, 0.44f), resolvedFont);
             return root;
         }
 
@@ -254,6 +312,65 @@ namespace Game.Bootstrap
             return root;
         }
 
+        public static GameObject BuildSettingsPopupView(Font font = null)
+        {
+            var resolvedFont = ResolveFont(font);
+            var root = CreateWindowRoot("SettingsPopupView", new Color(0f, 0f, 0f, 0.84f));
+            var content = UIRoot.CreateSafeAreaContainer(root.transform);
+            root.AddComponent<FadeScaleTransition>();
+            var view = root.AddComponent<SettingsPopupView>();
+
+            var title = CreateLabel(content, "SETTINGS", 52, new Vector2(0, 420), resolvedFont);
+            view.TitleLocalizedText = title.gameObject.AddComponent<LocalizedTextView>();
+            view.MusicToggleButton = CreateButton(content, "MUSIC: ON", new Vector2(0, 240), new Color(0.24f, 0.54f, 0.86f), resolvedFont);
+            view.SfxToggleButton = CreateButton(content, "SFX: ON", new Vector2(0, 100), new Color(0.24f, 0.62f, 0.72f), resolvedFont);
+            view.HapticsToggleButton = CreateButton(content, "HAPTICS: ON", new Vector2(0, -40), new Color(0.56f, 0.40f, 0.82f), resolvedFont);
+            view.LanguageButton = CreateButton(content, "LANG: EN", new Vector2(0, -180), new Color(0.84f, 0.54f, 0.18f), resolvedFont);
+            view.CloseButton = CreateButton(content, "CLOSE", new Vector2(0, -340), new Color(0.42f, 0.45f, 0.56f), resolvedFont, 420);
+            return root;
+        }
+
+        public static GameObject BuildCheckInPopupView(Font font = null)
+        {
+            var resolvedFont = ResolveFont(font);
+            var root = CreateWindowRoot("CheckInPopupView", new Color(0f, 0f, 0f, 0.84f));
+            var content = UIRoot.CreateSafeAreaContainer(root.transform);
+            root.AddComponent<FadeScaleTransition>();
+            var view = root.AddComponent<CheckInPopupView>();
+
+            var title = CreateLabel(content, "DAILY CHECK-IN", 50, new Vector2(0, 460), resolvedFont);
+            view.TitleLocalizedText = title.gameObject.AddComponent<LocalizedTextView>();
+            view.SummaryText = CreateLabel(content, "Day 1 Ready", 30, new Vector2(0, 380), resolvedFont);
+            view.DaySlotTexts = new Text[7];
+            for (var i = 0; i < 7; i++)
+            {
+                view.DaySlotTexts[i] = CreateLabel(content, $"D{i + 1}", 28, new Vector2(0, 295 - i * 62), resolvedFont);
+            }
+            view.ClaimButton = CreateButton(content, "CLAIM", new Vector2(0, -240), new Color(0.88f, 0.58f, 0.16f), resolvedFont);
+            view.CloseButton = CreateButton(content, "CLOSE", new Vector2(0, -385), new Color(0.42f, 0.45f, 0.56f), resolvedFont, 420);
+            return root;
+        }
+
+        public static GameObject BuildQuestPopupView(Font font = null)
+        {
+            var resolvedFont = ResolveFont(font);
+            var root = CreateWindowRoot("QuestPopupView", new Color(0f, 0f, 0f, 0.84f));
+            var content = UIRoot.CreateSafeAreaContainer(root.transform);
+            root.AddComponent<FadeScaleTransition>();
+            var view = root.AddComponent<QuestPopupView>();
+
+            var title = CreateLabel(content, "DAILY QUESTS", 50, new Vector2(0, 420), resolvedFont);
+            view.TitleLocalizedText = title.gameObject.AddComponent<LocalizedTextView>();
+            view.QuestRowButtons = new[]
+            {
+                CreateButton(content, "Quest 1", new Vector2(0, 210), new Color(0.56f, 0.36f, 0.82f), resolvedFont),
+                CreateButton(content, "Quest 2", new Vector2(0, 60), new Color(0.56f, 0.36f, 0.82f), resolvedFont),
+                CreateButton(content, "Quest 3", new Vector2(0, -90), new Color(0.56f, 0.36f, 0.82f), resolvedFont),
+            };
+            view.CloseButton = CreateButton(content, "CLOSE", new Vector2(0, -290), new Color(0.42f, 0.45f, 0.56f), resolvedFont, 420);
+            return root;
+        }
+
         public static GameObject BuildFloatingDamagePrefab(Font font = null)
         {
             var go = new GameObject("FloatingDamage", typeof(RectTransform), typeof(Text));
@@ -269,6 +386,24 @@ namespace Game.Bootstrap
             var fx = go.AddComponent<FloatingDamageText>();
             fx.Label = txt;
             return go;
+        }
+
+        private static RedDotBadgeView AttachRedDotBadge(GameObject host, string name, Vector2 pos, Font font)
+        {
+            var badgeGo = new GameObject(name, typeof(RectTransform), typeof(Image));
+            var badgeRect = (RectTransform)badgeGo.transform;
+            badgeRect.SetParent(host.transform, false);
+            badgeRect.sizeDelta = new Vector2(44, 44);
+            badgeRect.anchoredPosition = pos;
+            badgeGo.GetComponent<Image>().color = new Color(0.95f, 0.22f, 0.22f, 1f);
+
+            var countLabel = CreateLabel(badgeGo.transform, "0", 22, Vector2.zero, font);
+            countLabel.rectTransform.sizeDelta = badgeRect.sizeDelta;
+            badgeGo.SetActive(false);
+
+            var badge = host.AddComponent<RedDotBadgeView>();
+            badge.Configure(badgeGo, countLabel);
+            return badge;
         }
 
         private static GameObject CreateWindowRoot(string name, Color bgColor)
@@ -301,16 +436,16 @@ namespace Game.Bootstrap
             return txt;
         }
 
-        private static Button CreateButton(Transform parent, string label, Vector2 anchoredPos, Color color, Font font, float width = 760f)
+        private static Button CreateButton(Transform parent, string label, Vector2 anchoredPos, Color color, Font font, float width = 760f, float height = 104f)
         {
             var go = new GameObject("Button", typeof(RectTransform), typeof(Image), typeof(Button));
             var rect = (RectTransform)go.transform;
             rect.SetParent(parent, false);
-            rect.sizeDelta = new Vector2(width, 112);
+            rect.sizeDelta = new Vector2(width, height);
             rect.anchoredPosition = anchoredPos;
             go.GetComponent<Image>().color = color;
 
-            var txt = CreateLabel(go.transform, label, 30, Vector2.zero, font);
+            var txt = CreateLabel(go.transform, label, 28, Vector2.zero, font);
             txt.rectTransform.sizeDelta = rect.sizeDelta;
             return go.GetComponent<Button>();
         }

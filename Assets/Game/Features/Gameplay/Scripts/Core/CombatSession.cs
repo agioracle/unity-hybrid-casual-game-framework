@@ -6,17 +6,25 @@ using UnityEngine;
 
 namespace Game.Gameplay
 {
-    /// <summary>Core combat session state driven by <see cref="LevelConfigEntry"/> and undoable action history.</summary>
+    /// <summary>Core combat session state driven by <see cref="LevelConfigEntry"/>, pause state, skill cooldown, and undoable action history.</summary>
     [UnityEngine.Scripting.Preserve]
     public sealed class CombatSession
     {
+        public const float PowerSkillCooldownSeconds = 5f;
+        public const int PowerSkillDamageMultiplier = 3;
+
         public readonly ReactiveProperty<int> BossHp = new ReactiveProperty<int>(100);
         public readonly ReactiveProperty<float> RemainingTime = new ReactiveProperty<float>(15f);
+        public readonly ReactiveProperty<bool> IsPaused = new ReactiveProperty<bool>(false);
+        public readonly ReactiveProperty<float> SkillCooldownRemaining = new ReactiveProperty<float>(0f);
+
         public int MaxBossHp { get; private set; } = 100;
         public int Level { get; private set; } = 1;
         public string BossNameKey { get; private set; } = "boss.slime";
         public long RewardCoins { get; private set; } = 50;
         public CommandHistory History { get; } = new CommandHistory(32);
+
+        private LevelConfigEntry _lastConfig;
 
         public void StartLevel(int level)
         {
@@ -32,13 +40,30 @@ namespace Game.Gameplay
 
         public void StartLevel(LevelConfigEntry config)
         {
+            _lastConfig = config;
             Level = config.level;
             BossNameKey = string.IsNullOrEmpty(config.bossNameKey) ? "boss.slime" : config.bossNameKey;
             MaxBossHp = Mathf.Max(1, config.bossHp);
             RewardCoins = Math.Max(0L, config.rewardCoins);
             BossHp.Value = MaxBossHp;
             RemainingTime.Value = Mathf.Max(1f, config.timeLimitSeconds);
+            IsPaused.Value = false;
+            SkillCooldownRemaining.Value = 0f;
             History.Clear();
+        }
+
+        public void RestartCurrentLevel()
+        {
+            if (_lastConfig != null) StartLevel(_lastConfig);
+            else StartLevel(Level);
+        }
+
+        public void SetPaused(bool paused) => IsPaused.Value = paused;
+        public void StartSkillCooldown() => SkillCooldownRemaining.Value = PowerSkillCooldownSeconds;
+        public void TickSkillCooldown(float deltaSeconds)
+        {
+            if (IsPaused.CurrentValue || SkillCooldownRemaining.CurrentValue <= 0f) return;
+            SkillCooldownRemaining.Value = Mathf.Max(0f, SkillCooldownRemaining.CurrentValue - deltaSeconds);
         }
     }
 

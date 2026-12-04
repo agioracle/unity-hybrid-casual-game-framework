@@ -6,6 +6,7 @@ using HCGF.Platform;
 using HCGF.Save;
 using HCGF.Template.Economy;
 using HCGF.Template.LiveOps;
+using HCGF.Template.Monetization;
 using R3;
 using UnityEngine;
 
@@ -14,15 +15,16 @@ namespace Game.Features.Progression
     [Serializable]
     public sealed class ProgressionSaveDto
     {
-        public int version = 1;
+        public int version = 2;
         public int currentLevel = 1;
         public int highestUnlockedLevel = 1;
         public int winStreak;
+        public int bestWinStreak;
     }
 
     /// <summary>
     /// Concrete game linear stage progression &amp; win-streak model (Tier 3).
-    /// Lives in <c>Assets/Game/</c> because progression topology varies drastically across genres (linear, chapters, roguelike, idle).
+    /// Demonstrates <see cref="SaveableModel{TData}.Migrate"/> for backward-compatible schema upgrades (v1 -&gt; v2).
     /// </summary>
     [UnityEngine.Scripting.Preserve]
     public sealed class ProgressionModel : SaveableModel<ProgressionSaveDto>, IPlayerProgression, IDisposable
@@ -38,6 +40,7 @@ namespace Game.Features.Progression
         public ReadOnlyReactiveProperty<int> CurrentLevel => _currentLevel;
         public ReadOnlyReactiveProperty<int> WinStreak => _winStreak;
         public int HighestUnlockedLevel => Data.highestUnlockedLevel;
+        public int BestWinStreak => Data.bestWinStreak;
 
         internal void RecordLevelResult(bool won)
         {
@@ -46,6 +49,7 @@ namespace Game.Features.Progression
                 _currentLevel.Value++;
                 if (_currentLevel.Value > Data.highestUnlockedLevel) Data.highestUnlockedLevel = _currentLevel.Value;
                 _winStreak.Value++;
+                if (_winStreak.Value > Data.bestWinStreak) Data.bestWinStreak = _winStreak.Value;
             }
             else
             {
@@ -54,17 +58,28 @@ namespace Game.Features.Progression
             MarkDirty();
         }
 
+        protected override void Migrate(ProgressionSaveDto loaded)
+        {
+            if (loaded.version < 2)
+            {
+                loaded.bestWinStreak = Mathf.Max(loaded.bestWinStreak, loaded.winStreak);
+                loaded.version = 2;
+            }
+        }
+
         protected override void OnLoaded()
         {
             _currentLevel.Value = Mathf.Max(1, Data.currentLevel);
             Data.highestUnlockedLevel = Mathf.Max(_currentLevel.Value, Data.highestUnlockedLevel);
             _winStreak.Value = Mathf.Max(0, Data.winStreak);
+            Data.bestWinStreak = Mathf.Max(Data.bestWinStreak, _winStreak.Value);
         }
 
         protected override void OnBeforeSave()
         {
             Data.currentLevel = _currentLevel.CurrentValue;
             Data.winStreak = _winStreak.CurrentValue;
+            Data.bestWinStreak = Mathf.Max(Data.bestWinStreak, Data.winStreak);
         }
 
         public void Dispose()
@@ -129,8 +144,10 @@ namespace Game.Features.Progression
         private readonly IQuestService _quests;
         private readonly IEconomyService _economy;
         private readonly IAnalyticsService _analytics;
-        private readonly List<IDisposable> _subs = new List<IDisposable>(2);
+        private readonly ISidebarService _sidebar;
+        private readonly List<IDisposable> _subs = new List<IDisposable>(3);
         private bool _started;
+        private bool _sidebarClaimed;
 
         [UnityEngine.Scripting.Preserve]
         public GameLiveOpsCoordinator(
@@ -138,14 +155,18 @@ namespace Game.Features.Progression
             ICheckInService checkIn,
             IQuestService quests,
             IEconomyService economy,
-            IAnalyticsService analytics)
+            IAnalyticsService analytics,
+            ISidebarService sidebar)
         {
             _bus = bus;
             _checkIn = checkIn;
             _quests = quests;
             _economy = economy;
             _analytics = analytics;
+            _sidebar = sidebar;
         }
+
+        public bool IsSidebarRewardClaimed => _sidebarClaimed;
 
         public void Start()
         {
@@ -154,6 +175,11 @@ namespace Game.Features.Progression
             _subs.Add(_bus.Subscribe<LevelFinishedEvent>(e =>
             {
                 if (e.Won) _quests.Advance("win_levels", 1);
+            }));
+
+            _subs.Add(_bus.Subscribe<RewardedAdCompletedEvent>(_ =>
+            {
+                _quests.Advance("watch_ad", 1);
             }));
 
             _subs.Add(_bus.Subscribe<ItemChangedEvent>(e =>
@@ -189,8 +215,21 @@ namespace Game.Features.Progression
         {
             if (!_quests.TryClaim(questId)) return false;
 
-            var rewardCoins = questId == "win_levels" ? 120L : 80L;
+            var rewardCoins = questId == "win_levels" ? 120L : questId == "watch_ad" ? 100L : 80L;
             _economy.Grant(ItemIds.Coin, rewardCoins, $"quest_{questId}");
+            return true;
+        }
+
+        public bool TryClaimSidebarReward()
+        {
+            if (_sidebarClaimed) return false;
+            if (_sidebar == null || !_sidebar.IsSupported || !_sidebar.LaunchedFromSidebar) return false;
+
+            _sidebarClaimed = true;
+            _economy.GrantBundle(
+                new[] { new ItemStack(ItemIds.Coin, 50L), new ItemStack(ItemIds.Energy, 5L) },
+                "sidebar_revisit");
+            _analytics.Track("sidebar_reward_claimed");
             return true;
         }
 

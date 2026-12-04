@@ -17,23 +17,24 @@ namespace Game.Features.Home
 {
     public sealed class HomePresenter : Presenter<HomeView>
     {
-        private const int LevelEnergyCost = 5;
+        private const int DefaultLevelEnergyCost = 5;
 
         private readonly InventoryModel _inventory;
         private readonly IEconomyService _economy;
         private readonly IPlayerProgression _progression;
         private readonly DailyCheckInModel _checkIn;
-        private readonly QuestTrackerModel _quests;
         private readonly IGameLiveOpsService _liveOps;
         private readonly IHeroUpgradeService _hero;
         private readonly IRedDotService _redDots;
         private readonly IToastService _toast;
         private readonly IFlyingRewardService _flying;
         private readonly ILocalizationService _loc;
+        private readonly IRemoteConfigService _remoteConfig;
         private readonly IEventBus _bus;
         private readonly IAudioService _audio;
         private readonly IGameFlowNavigator _navigator;
         private readonly IHapticsService _haptics;
+        private readonly ISidebarService _sidebar;
 
         [UnityEngine.Scripting.Preserve]
         public HomePresenter(
@@ -41,34 +42,38 @@ namespace Game.Features.Home
             IEconomyService economy,
             IPlayerProgression progression,
             DailyCheckInModel checkIn,
-            QuestTrackerModel quests,
             IGameLiveOpsService liveOps,
             IHeroUpgradeService hero,
             IRedDotService redDots,
             IToastService toast,
             IFlyingRewardService flying,
             ILocalizationService loc,
+            IRemoteConfigService remoteConfig,
             IEventBus bus,
             IAudioService audio,
             IGameFlowNavigator navigator,
-            IHapticsService haptics)
+            IHapticsService haptics,
+            ISidebarService sidebar)
         {
             _inventory = inventory;
             _economy = economy;
             _progression = progression;
             _checkIn = checkIn;
-            _quests = quests;
             _liveOps = liveOps;
             _hero = hero;
             _redDots = redDots;
             _toast = toast;
             _flying = flying;
             _loc = loc;
+            _remoteConfig = remoteConfig;
             _bus = bus;
             _audio = audio;
             _navigator = navigator;
             _haptics = haptics;
+            _sidebar = sidebar;
         }
+
+        private int LevelEnergyCost => Mathf.Max(1, _remoteConfig.GetInt(GameRemoteKeys.LevelEnergyCost, DefaultLevelEnergyCost));
 
         protected override void OnBind()
         {
@@ -87,20 +92,42 @@ namespace Game.Features.Home
                 }
             }).AddTo(Bindings);
 
+            if (View.BreakthroughButton != null)
+            {
+                View.BreakthroughButton.OnClickAsObservable().Subscribe(_ =>
+                {
+                    if (_hero.TryBreakthrough())
+                    {
+                        _haptics.Play(HapticStyle.Success);
+                        _audio.PlaySfx("Audio/Sfx/reward", 0.75f);
+                        _flying.PlayBurst(new FlyingRewardRequest(
+                            new Vector2(0, -80),
+                            new Vector2(0, 310),
+                            new Color(0.45f, 0.85f, 1f),
+                            10,
+                            onAllArrived: () => _toast.Show(_loc.Format("home.toast_breakthrough", _hero.PowerLevel.CurrentValue))));
+                    }
+                    else
+                    {
+                        _haptics.Play(HapticStyle.Warning);
+                        _toast.Show(_loc.Get("home.toast_no_bundle"));
+                    }
+                }).AddTo(Bindings);
+            }
+
             View.DailyBonusButton.OnClickAsObservable().Subscribe(_ =>
             {
-                if (_liveOps.TryClaimDailyCheckIn())
-                {
-                    _haptics.Play(HapticStyle.Success);
-                    _audio.PlaySfx("Audio/Sfx/reward", 0.7f);
-                    _flying.PlayBurst(new Vector2(0, -320), new Vector2(0, 380), new Color(1f, 0.84f, 0.2f), 10);
-                    _toast.Show(_loc.Get("home.toast_checkin"));
-                }
+                _audio.PlaySfx("Audio/Sfx/click", 0.5f);
+                _navigator.OpenCheckInAsync(OpenToken).Forget();
             }).AddTo(Bindings);
 
             if (View.QuestButton != null)
             {
-                View.QuestButton.OnClickAsObservable().Subscribe(_ => ClaimFirstReadyQuest()).AddTo(Bindings);
+                View.QuestButton.OnClickAsObservable().Subscribe(_ =>
+                {
+                    _audio.PlaySfx("Audio/Sfx/click", 0.5f);
+                    _navigator.OpenQuestsAsync(OpenToken).Forget();
+                }).AddTo(Bindings);
             }
 
             if (View.ShopButton != null)
@@ -110,6 +137,20 @@ namespace Game.Features.Home
                     _audio.PlaySfx("Audio/Sfx/click", 0.5f);
                     _navigator.OpenShopAsync(OpenToken).Forget();
                 }).AddTo(Bindings);
+            }
+
+            if (View.SettingsButton != null)
+            {
+                View.SettingsButton.OnClickAsObservable().Subscribe(_ =>
+                {
+                    _audio.PlaySfx("Audio/Sfx/click", 0.5f);
+                    _navigator.OpenSettingsAsync(OpenToken).Forget();
+                }).AddTo(Bindings);
+            }
+
+            if (View.SidebarButton != null)
+            {
+                View.SidebarButton.OnClickAsObservable().Subscribe(_ => OnSidebarClickedAsync().Forget()).AddTo(Bindings);
             }
 
             if (View.LanguageButton != null)
@@ -122,9 +163,19 @@ namespace Game.Features.Home
                 }).AddTo(Bindings);
             }
 
+            if (View.DailyCheckInRedDotBadge != null)
+            {
+                View.DailyCheckInRedDotBadge.Bind(_redDots, GameRedDots.DailyCheckIn);
+            }
+
             if (View.QuestRedDotBadge != null)
             {
                 View.QuestRedDotBadge.Bind(_redDots, GameRedDots.Quests);
+            }
+
+            if (View.LobbyRedDotBadge != null)
+            {
+                View.LobbyRedDotBadge.Bind(_redDots, GameRedDots.LobbyRoot);
             }
         }
 
@@ -138,6 +189,10 @@ namespace Game.Features.Home
                 .Subscribe(text => View.CurrencyText.text = text)
                 .AddTo(OpenBindings);
 
+            _inventory.SecondsToNextEnergy
+                .Subscribe(RefreshEnergyRegenText)
+                .AddTo(OpenBindings);
+
             _progression.CurrentLevel
                 .Subscribe(_ => RefreshLocalizedTexts())
                 .AddTo(OpenBindings);
@@ -149,7 +204,6 @@ namespace Game.Features.Home
             _redDots.Observe(GameRedDots.DailyCheckIn)
                 .Subscribe(count =>
                 {
-                    View.DailyBonusButton.interactable = count > 0;
                     SetButtonText(View.DailyBonusButton,
                         count > 0
                             ? _loc.Format("home.daily_claim", _checkIn.CurrentDayIndex.CurrentValue + 1)
@@ -161,8 +215,7 @@ namespace Game.Features.Home
                 .Subscribe(count =>
                 {
                     if (View.QuestButton == null) return;
-                    View.QuestButton.interactable = count > 0;
-                    SetButtonText(View.QuestButton, count > 0 ? $"{_loc.Get("home.quests")} ({count})" : _loc.Get("home.quests_done"));
+                    SetButtonText(View.QuestButton, count > 0 ? $"{_loc.Get("home.quests")} ({count})" : _loc.Get("home.quests_open"));
                 })
                 .AddTo(OpenBindings);
 
@@ -179,37 +232,85 @@ namespace Game.Features.Home
                 _inventory.Get(ItemIds.Gem),
                 _inventory.Get(ItemIds.Energy),
                 _inventory.MaxEnergy);
+            RefreshEnergyRegenText(_inventory.SecondsToNextEnergy.CurrentValue);
             View.PowerText.text = _loc.Format("home.power", _hero.PowerLevel.CurrentValue, _hero.AttackDamage);
-            SetButtonText(View.PlayButton, _loc.Get("home.play"));
+            SetButtonText(View.PlayButton, _loc.Format("home.play_cost", LevelEnergyCost));
             SetButtonText(View.UpgradeButton, _loc.Format("home.upgrade", _hero.UpgradeCost));
+            if (View.BreakthroughButton != null)
+            {
+                SetButtonText(View.BreakthroughButton, _loc.Format("home.breakthrough", _hero.BreakthroughCoinCost, _hero.BreakthroughGemCost));
+            }
+
             var dailyCount = _redDots.GetCount(GameRedDots.DailyCheckIn);
             SetButtonText(View.DailyBonusButton,
                 dailyCount > 0
                     ? _loc.Format("home.daily_claim", _checkIn.CurrentDayIndex.CurrentValue + 1)
                     : _loc.Get("home.daily_claimed"));
             if (View.ShopButton != null) SetButtonText(View.ShopButton, _loc.Get("home.shop"));
+            if (View.SettingsButton != null) SetButtonText(View.SettingsButton, _loc.Get("home.settings"));
             if (View.LanguageButton != null) SetButtonText(View.LanguageButton, _loc.Get("home.lang"));
             if (View.QuestButton != null)
             {
                 var ready = _redDots.GetCount(GameRedDots.Quests);
-                SetButtonText(View.QuestButton, ready > 0 ? $"{_loc.Get("home.quests")} ({ready})" : _loc.Get("home.quests_done"));
+                SetButtonText(View.QuestButton, ready > 0 ? $"{_loc.Get("home.quests")} ({ready})" : _loc.Get("home.quests_open"));
             }
+
+            RefreshSidebarButton();
         }
 
-        private void ClaimFirstReadyQuest()
+        private void RefreshEnergyRegenText(int seconds)
         {
-            var list = _quests.Quests;
-            for (var i = 0; i < list.Count; i++)
+            if (View.EnergyRegenText == null) return;
+            if (seconds <= 0 || _inventory.Get(ItemIds.Energy) >= _inventory.MaxEnergy)
             {
-                var q = list[i];
-                if (!q.claimed && q.progress >= q.target && _liveOps.TryClaimQuest(q.id))
-                {
-                    _haptics.Play(HapticStyle.Success);
-                    _audio.PlaySfx("Audio/Sfx/reward", 0.7f);
-                    _flying.PlayBurst(new Vector2(0, -440), new Vector2(0, 380), new Color(1f, 0.84f, 0.2f), 8);
-                    _toast.Show(_loc.Format("home.toast_quest", q.id));
-                    return;
-                }
+                View.EnergyRegenText.text = _loc.Get("home.energy_full");
+                return;
+            }
+            var mins = seconds / 60;
+            var secs = seconds % 60;
+            View.EnergyRegenText.text = _loc.Format("home.energy_regen", mins, secs);
+        }
+
+        private void RefreshSidebarButton()
+        {
+            if (View.SidebarButton == null) return;
+            var supported = _sidebar != null && _sidebar.IsSupported;
+            View.SidebarButton.gameObject.SetActive(supported);
+            if (!supported) return;
+
+            if (_liveOps.IsSidebarRewardClaimed)
+            {
+                View.SidebarButton.interactable = false;
+                SetButtonText(View.SidebarButton, _loc.Get("home.sidebar_claimed"));
+                return;
+            }
+
+            View.SidebarButton.interactable = true;
+            SetButtonText(View.SidebarButton, _sidebar.LaunchedFromSidebar ? _loc.Get("home.sidebar_claim") : _loc.Get("home.sidebar_go"));
+        }
+
+        private async UniTaskVoid OnSidebarClickedAsync()
+        {
+            if (_sidebar == null || !_sidebar.IsSupported || _liveOps.IsSidebarRewardClaimed) return;
+
+            if (!_sidebar.LaunchedFromSidebar)
+            {
+                var navigated = await _sidebar.NavigateToSidebarAsync(OpenToken);
+                _toast.Show(_loc.Get(navigated ? "home.toast_sidebar_go" : "home.toast_sidebar_unsupported"));
+                return;
+            }
+
+            if (_liveOps.TryClaimSidebarReward())
+            {
+                _haptics.Play(HapticStyle.Success);
+                _audio.PlaySfx("Audio/Sfx/reward", 0.7f);
+                _flying.PlayBurst(new FlyingRewardRequest(
+                    new Vector2(0, -560),
+                    new Vector2(0, 440),
+                    new Color(0.32f, 0.86f, 1f),
+                    8,
+                    onAllArrived: () => _toast.Show(_loc.Get("home.toast_sidebar_claimed"))));
+                RefreshSidebarButton();
             }
         }
 
