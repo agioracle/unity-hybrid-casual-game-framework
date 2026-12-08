@@ -1,6 +1,6 @@
 # S01–S70 acceptance evidence index
 
-All original scenarios remain tracked. Finding one test name does not prove exhaustive scenario acceptance. L = local fault/lifecycle regression evidence; R = local kernel/reference-protocol evidence, with real platform/backend/channel acceptance still blocked; C = candidate compatibility evidence, without stable freeze approval; P = partial verification; B = missing external acceptance prerequisites.
+All original scenarios remain tracked. Finding one test name does not prove exhaustive scenario acceptance. L = local fault/lifecycle regression evidence; R = local kernel/reference-protocol evidence, with real platform/backend/channel acceptance still blocked; C = contract 1.0 compatibility freeze supported by CI, without production-release approval; P = partial verification; B = missing external acceptance prerequisites.
 
 See [current implementation status](RELIABILITY_IMPLEMENTATION_STATUS.md) for original results. Names below identify XML tests, Python tests or explicit compilation/composition entry points. Simulated storage faults verify commit semantics, not device durability. Simulated channels/test identities do not prove store ownership/refunds. Developer-tool acceptance covers only recorded interactions.
 
@@ -27,7 +27,7 @@ See [current implementation status](RELIABILITY_IMPLEMENTATION_STATUS.md) for or
 | S19 | Cloud_LocalChangeWhileRequestInFlightStaysPendingUpload | R |
 | S20 | Cloud_ExplicitRemoteResolutionAppliesDataAndBaselineAtomically; test_conflict_never_merges_or_overwrites_by_default | R |
 | S21 | Cloud_OldSessionResponseCannotAcknowledgeNewOwner; IaaTests | R |
-| S22 | FixedConsumer.cs; BootScene_EndToEnd_FullHybridCasualLoop; API candidate baseline | C |
+| S22 | FixedConsumer.cs; BootScene_EndToEnd_FullHybridCasualLoop; API contract 1.0 baseline | C |
 | S23 | CustomDictionaryCodec_ModelSubclassAndLateRegistration; CustomPoolCanIssueRentalWithoutConcretePool; FixedConsumer.cs | C |
 | S24 | FixedSerializedSettingsRetainScriptAndExplicitValues; verify_dependencies.py; Boot scene PlayMode | C |
 | S25 | SnapshotService_ModuleRemovalAndReinstallation_PreservesUnknownPayload | L |

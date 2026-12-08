@@ -1,12 +1,12 @@
 # Reliability implementation status
 
-Current implementation of the revised r5 plan. **Local implementation and reference protocols are delivered; the complete plan and stable-release acceptance remain open.** The user has confirmed that production backend and payment channels are not selected. Reference protocols, internal builds and developer-tool results are not production acceptance.
+Current implementation of the revised r5 plan. **Local implementation, simulated services, actual CI and API contract 1.0 freeze are complete; production/device release acceptance remains open.** The user has confirmed that production backend and payment channels are not selected. Reference protocols, internal builds and developer-tool results are not production acceptance.
 
 ## Implementation
 
 | Phase | Implemented | Remaining release gate |
 |---|---|---|
-| P0 | Candidate API/SPI, dependency/GUID baselines, support matrix, S01–S70 evidence index, fail-closed runner | Minimum devices/channel scope; final freeze |
+| P0 | Frozen API/SPI 1.0, dependency/GUID baselines, support matrix, S01–S70 evidence index, fail-closed runner | Minimum devices/channel scope |
 | P1-core | Minimal Bootstrap/full Preset split, explicit modules and selected-provider audit, sessions/readiness/owned shutdown, independent ads/purchases | Production adapters/devices |
 | P1-config | Schema generation/check and GUID preservation; atomic publication, old generation on failure, registration freeze, defensive table copies | Actual game data/device budget |
 | P2 | A/B snapshots, three commit outcomes, exact candidate recovery, import watermarks, protected records, schema/lifecycle/serialization guards | Device durability/capacity |
@@ -14,7 +14,7 @@ Current implementation of the revised r5 plan. **Local implementation and refere
 | P3-life | Generation rentals/custom owner SPI, UI cancellation/argument guard, tracked scenes/Single semantics, FSM deadlines, gameplay compensation/retry | Device resource/shutdown performance |
 | P4 | Conditional cloud sync, exact retry, login/switch/logout, frozen guest migration, mutually exclusive terminal receipts and active pointer; reference HTTP adapters | Production auth/backend, platform user switching/cross-device |
 | P5 | Durable purchase intent, original owner, permanent dedup, atomic grant/confirmation, shared concurrent recovery; authoritative operations/receipts, full versioned entitlement revocation, legacy-history guards | Verified production channels, recovery/refund sandboxes and historical reconciliation |
-| P6 | HCGF001–007 semantic rules, fixed consumers/adapters, actual bilingual cookbook compilation, combinations/protocols/assets, CI definitions | Actual CI execution and final compatibility freeze |
+| P6 | HCGF001–007 semantic rules, fixed consumers/adapters, actual bilingual cookbook compilation, combinations/protocols/assets, actual CI and contract freeze | CI and contract freeze complete; production/device acceptance remains tracked |
 | P7 | Isolated SDK tests, High Stripping exports and developer-tool interaction with hashes | Real devices, minimum-device performance, platform commerce and release acceptance |
 
 Modes use explicit composition plus `AcceptNewPurchases`, independently of `ReleaseMockPolicy`. IAA has no purchase/auth/cloud registration; IAP-only omits ads; Hybrid installs both and account/cloud integration. Disabling intake retains recovery, entitlement reads and receipts. Do not remove modules owning unresolved operations or unreconciled history.
@@ -34,11 +34,12 @@ Paths below are relative to `IsolatedProjects/VerificationLogs/`. JSON/XML prese
 | API/SPI, semantics, fixed consumer/bilingual examples | 27 compilation units, 0 diagnostics/exemptions | contracts-1796699464752456000/report.json; contracts-1796699469595206000/report.json |
 | Python tools / backend transactions / JS bridge | 26 / 34 passed; wx and tt bridge passed | Terminal evidence and corresponding test sources |
 | Config/dependencies | No generation drift; 22 packages, 6 NuGet, 4 GUIDs | verify_dependencies.py; export_configs.py --check |
-| Latest WASM exports | Both passed; artifact hashes rechecked after interaction | exports-1796666495168094000/report.json |
+| WASM exports verified in developer tools | Both passed; artifact hashes rechecked after interaction | exports-1796666495168094000/report.json |
 | Latest developer-tool interactions | Both Home→Gameplay→Result→Home passed; WeChat attack/pause/resume also verified | ide-final/report.json |
-| Final documentation consistency | Bilingual pairs, skill frontmatter and relative links: 1/1 passed | run-1796667222836763000/report.json |
+| GitHub source / Unity CI | Both passed; complete Unity attempt 2 passed | [Freeze record](API_CONTRACT_FREEZE.md) |
+| Final documentation consistency | Bilingual pairs, skill frontmatter and relative links: 1/1 passed | run-1796701898798725000/report.json |
 
-See [case evidence and boundaries](RELIABILITY_ACCEPTANCE_MATRIX.md) and [support/governance/budgets](RELEASE_SUPPORT_MATRIX.md). This establishes a candidate local regression baseline, not exhaustive proof for every device/channel fault window.
+See [case evidence and boundaries](RELIABILITY_ACCEPTANCE_MATRIX.md) and [support/governance/budgets](RELEASE_SUPPORT_MATRIX.md). Together with CI, this establishes the contract 1.0 regression baseline, not exhaustive proof for every device/channel fault window.
 
 ## WeChat interaction
 
@@ -51,7 +52,7 @@ The first WeChat session showed an unresponsive-simulator dialog followed by a b
 1. Select production auth/cloud/payment channels and implement production adapters against controlled test environments. Verify stable identity from login codes, refreshed credentials, order ownership, recovery/confirmation, refunds/revocation and historical mapping. The reference server permits loopback test identities only and is not a production service.
 2. Complete real-environment parts of S30–S40, S62 and S69–S70 with supported accounts/devices. Restrict products to actual channel capabilities; auto-renewing subscriptions are not claimed.
 3. Select minimum devices and measure main package/cold start, GC, actual storage p95/p99/capacity, migration and shutdown. Replace starter salts, ad IDs and production configuration. Isolated exporter settings are for internal testing.
-4. Provision a licensed Unity/isolated-SDK CI runner and run the configured workflows. Freeze API/SPI, support matrix and release notes only after these gates. No CI execution, commit, push, upload or release has been performed here.
+4. CI/freeze is complete: source and isolated Unity CI passed, API/SPI contract 1.0.0 is frozen and the branch is pushed; see the [freeze record](API_CONTRACT_FREEZE.md). The first three items continue to track the full plan's production/device release gates.
 
 Missing prerequisites remain Blocked/NotRun; neither mocks nor relabeling promised capabilities as experimental closes the plan.
 
@@ -65,4 +66,4 @@ Previous status documents are retained in `docs-before-final/`; historical run/e
 
 Per the user's scope, process-level acceptance now covers token rotation/logout, terminal cancellation, order refunds/repurchase, real post-commit disconnects and server-process restart recovery. Backend: 34 checks including 10 black-box HTTP cases; tools: 26 checks; Unity protocol: 27 per platform. API signatures are unchanged; candidate writing now rejects frozen baselines.
 
-The GitHub repository currently has no configured runner, verified in its settings page. The official ARM64 runner was downloaded and SHA-256 verified, but is not registered. See [CI verification](CI_VERIFICATION.md) for workflow and operating boundaries. Actual CI outcomes and the freeze decision will be recorded when evidence is available.
+GitHub-hosted source CI and the local ephemeral Unity runner have completed successfully. Unity attempt 1 exposed missing root package-cache provisioning; attempt 2 passed the complete workflow after provisioning. The runner automatically unregistered with no persistent service. CI evidence is under `IsolatedProjects/CI/checkout/IsolatedProjects/VerificationLogs/` and in the remote report/XML artifact. See the [freeze record](API_CONTRACT_FREEZE.md) for version/governance and [CI verification](CI_VERIFICATION.md) for preparation.

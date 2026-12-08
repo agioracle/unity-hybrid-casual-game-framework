@@ -1,6 +1,6 @@
 # S01–S70 验收证据索引
 
-这是原方案全部场景的追踪表，不是用“找到一个测试名”宣称完整场景穷尽通过。L=本地故障/生命周期回归已有证据；R=本地内核和参考协议已有证据，真实平台/后端/渠道部分仍阻塞；C=候选兼容性检查已有证据，稳定冻结未批准；P=部分验证；B=缺少外部验收条件。
+这是原方案全部场景的追踪表，不是用“找到一个测试名”宣称完整场景穷尽通过。L=本地故障/生命周期回归已有证据；R=本地内核和参考协议已有证据，真实平台/后端/渠道部分仍阻塞；C=契约 1.0 兼容性冻结已有 CI 证据，不表示生产发布批准；P=部分验证；B=缺少外部验收条件。
 
 详细原始结果见[当前实施状态](RELIABILITY_IMPLEMENTATION_STATUS.zh-CN.md)。下列名称是 XML 用例、Python 测试或明确的编译/组合检查入口。模拟存储故障验证提交语义，不能代替实际设备耐久性；模拟渠道/参考身份不能证明商店归属或退款正确。开发者工具验证只覆盖已记录的实际交互。
 
@@ -27,7 +27,7 @@
 | S19 | Cloud_LocalChangeWhileRequestInFlightStaysPendingUpload | R |
 | S20 | Cloud_ExplicitRemoteResolutionAppliesDataAndBaselineAtomically; test_conflict_never_merges_or_overwrites_by_default | R |
 | S21 | Cloud_OldSessionResponseCannotAcknowledgeNewOwner; IaaTests | R |
-| S22 | FixedConsumer.cs; BootScene_EndToEnd_FullHybridCasualLoop; API candidate baseline | C |
+| S22 | FixedConsumer.cs; BootScene_EndToEnd_FullHybridCasualLoop; API contract 1.0 baseline | C |
 | S23 | CustomDictionaryCodec_ModelSubclassAndLateRegistration; CustomPoolCanIssueRentalWithoutConcretePool; FixedConsumer.cs | C |
 | S24 | FixedSerializedSettingsRetainScriptAndExplicitValues; verify_dependencies.py; Boot scene PlayMode | C |
 | S25 | SnapshotService_ModuleRemovalAndReinstallation_PreservesUnknownPayload | L |

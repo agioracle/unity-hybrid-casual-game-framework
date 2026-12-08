@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "status": "pre-release candidate",
+  "status": "frozen",
   "api": [
     "HCGF.Assets|Field|API|HCGF.Assets.AssetPlayMode.EditorSimulate = 0",
     "HCGF.Assets|Field|API|HCGF.Assets.AssetPlayMode.Host = 2",
@@ -1909,5 +1909,12 @@
     "HCGF.UI|type|Interface|Public:sealed=False:abstract=True:readonly=False|HCGF.UI.IViewTransition|;",
     "HCGF.UI|type|Interface|Public:sealed=False:abstract=True:readonly=False|HCGF.UI.IView|;",
     "HCGF.UI|type|Structure|Public:sealed=True:abstract=False:readonly=True|HCGF.UI.UIWindowRegistration|System.ValueType;"
-  ]
+  ],
+  "contractVersion": "1.0.0",
+  "frozenDate": "2026-12-08",
+  "validatedCommit": "1c5f80b10ae0e6c65cd1c0af980e16ca01390414",
+  "apiContentSha256": "3212d2ab2a8a6b08c396c59f34ad675710cc4a0b085014b29d7df38ee47e9622",
+  "sourceCI": "https://github.com/agioracle/unity-hybrid-casual-game-framework/actions/runs/47977644988",
+  "unityCI": "https://github.com/agioracle/unity-hybrid-casual-game-framework/actions/runs/47977645047",
+  "unityCIAttempt": 2
 }

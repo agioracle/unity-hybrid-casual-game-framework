@@ -2,7 +2,7 @@
 
 [简体中文](CI_VERIFICATION.zh-CN.md)
 
-Source checks run on GitHub-hosted Ubuntu for pushes and pull requests. Unity candidate checks run on a provisioned macOS runner for trusted `main` / `codex/**` pushes or manual dispatch; pull-request code never automatically executes on this runner. Both workflows request read-only repository permissions. A queued job is not a successful run.
+Source checks run on GitHub-hosted Ubuntu for pushes and pull requests. Unity candidate checks run on a provisioned macOS runner by manual dispatch after provisioning the exact requested SHA; pull-request code never automatically executes on this runner. Both workflows request read-only repository permissions. A queued job is not a successful run.
 
 ## Unity runner preparation
 
@@ -12,10 +12,12 @@ For the first run, prefer a repository-scoped **ephemeral** runner with labels `
 
 The job runs full EditMode/PlayMode, asset/DI validation, both platform contract checks, real HTTP simulation, physically trimmed module combinations and exports. Reports/XML are uploaded even on failure; databases and bearer-token storage are excluded. The local reference service is started/stopped by the tests. Its HTTP tests include actual process restarts and post-commit socket disconnection.
 
+Provision the disposable checkout's root `Library/PackageCache` as well as each isolated project cache. The physical-composition runner copies the pinned UniTask, VContainer, test-framework, NUnit, R3.Unity and YooAsset packages from that root cache. An APFS copy from a verified isolated cache is sufficient; do not launch Unity against the active developer project. The first CI attempt exposed this missing prerequisite.
+
+The bootstrap branch temporarily enabled trusted push triggers to run a workflow not yet present on the default branch. After the first verified run, Unity returns to manual dispatch because no persistent runner is installed. GitHub dispatch requires the workflow to exist on the default branch; until merged, the recorded run remains rerunnable. Source CI continues automatically.
+
 ## Freeze decision
 
-`api-baseline.json` is still a candidate. Its current API content is unchanged by the service simulation work. Normal checks never rewrite it, and `--write-candidate` now refuses a frozen baseline.
+Public contract 1.0.0 is frozen with unchanged API content. Normal checks never rewrite the baseline, and `--write-candidate` refuses a frozen baseline. See the [freeze record](API_CONTRACT_FREEZE.md) for the commit, CI results, compatibility window and production acceptance boundary.
 
-Before declaring the public contract frozen, bind the selected commit to successful source and Unity CI runs, retain fixed consumers/adapters/serialized fixtures, and record the contract version, supported source/behavior compatibility and upgrade policy. The user's local-service test scope supplies simulated backend/payment integration evidence; it does not certify a specific real store or identity provider. Device performance and production channel acceptance remain release gates after contract review. A metadata edit alone does not establish a stable release.
-
-Only make successful checks required in branch protection after their exact names and behavior have been verified in GitHub. Avoid requiring a manually provisioned Unity job on every PR without an available runner/provisioning process.
+The verified source job is named `check`; the Unity job is `candidate`. Source CI runs automatically, but a passing run does not imply branch protection is enabled. Repository branch-protection policy is separate from this verification setup. Do not require a manually provisioned Unity job on every PR without an available runner/provisioning process.

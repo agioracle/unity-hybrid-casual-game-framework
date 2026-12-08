@@ -21,9 +21,9 @@ Unity 固定为 2022.3.62f3；UniTask 2.5.10、VContainer 1.17.0、YooAsset 2.3.
 
 ## API、SPI 与行为治理
 
-`Tools/contracts/api-baseline.json` 是**冻结前候选**，逐个平台保留公开/受保护签名、参数默认值、枚举常量、类型约束和继承关系。`Tools/verify_contracts.py --project ...` 使用 Unity 的实际 Roslyn 输入检查已安装程序集；缺失/不可解析输入不算通过。它检查签名删除、改动和向现有 SPI 新增必实现成员，允许新增独立可选接口。候选更新必须显式 `--write-candidate`，正常检查和 CI 不更新它。
+`Tools/contracts/api-baseline.json` 是**契约 1.0.0 冻结基线**（见[冻结记录](API_CONTRACT_FREEZE.zh-CN.md)），逐个平台保留公开/受保护签名、参数默认值、枚举常量、类型约束和继承关系。`Tools/verify_contracts.py --project ...` 使用 Unity 的实际 Roslyn 输入检查已安装程序集；缺失/不可解析输入不算通过。它检查签名删除、改动和向现有 SPI 新增必实现成员，允许新增独立可选接口。正常检查和 CI 不更新它，`--write-candidate` 拒绝覆盖冻结基线。
 
-固定消费方及自定义模型/广告/身份/云适配器位于 `Tools/contracts/fixtures/`；固定序列化配置位于包的 `Tests/Fixtures/CompatibilitySettings.asset`。故障测试负责即时/延迟完成、取消、恢复、通知顺序等行为兼容，API 文本比较不能代替这些测试。稳定发布后同一主版本保留原签名、默认值、SaveKey、存档字段与枚举编号；新增能力通过可选接口或显式安装，不向第三方 SPI 强加必实现成员。破坏性变更需新主版本、迁移步骤和旧数据恢复演练。
+固定消费方及自定义模型/广告/身份/云适配器位于 `Tools/contracts/fixtures/`；固定序列化配置位于包的 `Tests/Fixtures/CompatibilitySettings.asset`。故障测试负责即时/延迟完成、取消、恢复、通知顺序等行为兼容，API 文本比较不能代替这些测试。从本次冻结起同一契约主版本保留原签名、默认值、SaveKey、存档字段与枚举编号；新增能力通过可选接口或显式安装，不向第三方 SPI 强加必实现成员。破坏性变更需新主版本、迁移步骤和旧数据恢复演练。
 
 检查器规则固定为 HCGF001（线程/阻塞）、002（游戏越层 SDK 调用）、003（游戏直接 PlayerPrefs）、004（丢弃关键业务结果）、005（可直接判断的生命周期导航）、006（游戏调用旧 IAP 回调接口）、007（缺少必需窗口参数）。别名与完全限定名按符号解析。仅同一行 `// hcgf-allow HCGFxxx: 至少 20 字符原因` 允许局部豁免，报告保留原因；没有全局跳过开关。Editor/测试与合法平台适配器采用明确扫描范围，不将普通 `Forget` 一律禁用。跨任意方法链的自等待由运行时 deadline/Faulted/迟到清理保护；不声称静态证明所有调用链。
 
@@ -42,6 +42,6 @@ Unity 固定为 2022.3.62f3；UniTask 2.5.10、VContainer 1.17.0、YooAsset 2.3.
 
 报告必须记录平台、源码/依赖/工具版本、产物 hash、设备/网络、样本量和分位数。`Blocked`、`NotRun`、模拟环境或内部 Mock 产物均不能批准正式发布。
 
-源码 CI 在 GitHub Linux 运行依赖、配置、工具、后端与 JS 检查。手动 Unity candidate verification 工作流需要带授权的 hcgf-unity-2022 macOS runner，以及已准备双 SDK、匹配请求 SHA 的干净可丢弃检出（HCGF_VERIFICATION_ROOT）。若仍有待同步差异则阻断；不杀用户 Editor、不覆盖用户项目。本轮只配置了该 CI 工作流，尚未在 CI runner 上实际执行；本地报告是独立证据。
+源码 CI 在 GitHub Linux 运行依赖、配置、工具、后端与 JS 检查。手动 Unity candidate verification 工作流需要带授权的 hcgf-unity-2022 macOS runner，以及已准备双 SDK、匹配请求 SHA 的干净可丢弃检出（HCGF_VERIFICATION_ROOT）。若仍有待同步差异则阻断；不杀用户 Editor、不覆盖用户项目。源码与 Unity CI 已实跑通过，完整证据见[冻结记录](API_CONTRACT_FREEZE.zh-CN.md)；本地开发者工具报告仍是独立证据。
 
 产品模式由显式模块组合与 `AcceptNewPurchases` 表达，独立于 `ReleaseMockPolicy`：IAA 只安装广告能力；IAP-only 只安装购买能力；Hybrid 同时安装并配置账号/云集成。无需额外模式枚举或动态插件管理器。生成的游戏配置表现在通过既有查询/属性名返回副本；旧代码对数组字段的直接赋值应在发布前迁到 schema 源。免费商品必须显式设 `isFree=true`。
