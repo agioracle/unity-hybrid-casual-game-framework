@@ -41,6 +41,8 @@ The test store is local-only: `/v1/test/purchases/dispatch|query` also requires 
 
 `python3 Tools/verify_cloud_protocol.py` runs real UnityWebRequest→HTTP→SQLite integration including post-migration purchases, lost responses after server fulfillment, restart mirror recovery, confirmation and spend conflicts. Its adapter exists only in the Editor test assembly. Reusable AuthoritativeOperations, complete-mirror refund/revocation reconciliation and lost-response recovery are covered by the reference protocol. Production verification and device acceptance remain pending.
 
+See the [release guide](../../Docs/PLATFORM_SDK_AND_RELEASE.md) for support scope and open gates, and the [QA guide](../../Docs/TROUBLESHOOTING_AND_QA.md) for reproduction commands.
+
 ## Process-level simulation acceptance
 
 Run `python3 -m unittest discover -s Tools/reference_backend -p 'test*.py' -v` for all 34 checks, including 10 black-box HTTP cases. Each black-box case starts a separate loopback server with a temporary SQLite database, kills/restarts the process where required, and asserts durable state through HTTP. No real accounts, money or store credentials are used.

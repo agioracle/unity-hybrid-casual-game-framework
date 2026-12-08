@@ -98,6 +98,45 @@ ByteDance reviewers **reject** Douyin Mini Game submissions that omit or mis-imp
 
 `export` uses each isolated project's existing platform BatchExporter; missing exporters report Blocked. WeChat uses `-quit`; the async Douyin entry point exits itself. Reports capture source hashes within the sync scope, exporter hash, logs and key artifact hashes/sizes. Missing or stale WASM/data cannot pass. Refresh developer tools and verify runtime behavior after export. The command exports local test builds only; it does not upload.
 
-Official WeChat CLI 0.3.11 currently reports `canvas not found` for `automation_game_action` on this Unity canvas. Do not modify the SDK/canvas to fabricate success. Retain CLI screenshots/logs and use native window input; verify Home, gameplay, result and return screens together with FSM logs in the window console. Re-establish screenshot/log baselines after refresh or export. Real payments, cloud and device acceptance remain separate.
+See the [QA guide](TROUBLESHOOTING_AND_QA.md) for Unity-canvas interaction troubleshooting and evidence collection.
 
 The runner defaults `--timeout-seconds` to 1800 per Unity process. Timeout terminates only its own child and leaves lock files intact; timeout, interruption and mid-run preflight failures cannot pass.
+
+
+## Support scope and release gates
+
+This records the verification baseline on 2026-12-08, not production approval. Production identity/cloud and payment providers remain unselected. Missing environments remain Blocked/NotRun; relabeling commitments as experimental does not remove release requirements.
+
+Pinned dependencies: Unity 2022.3.62f3, UniTask 2.5.10, VContainer 1.17.0, YooAsset 2.3.18, R3 NuGet 1.3.1 and R3.Unity Git commit `a8d5fb3c2d0afd124223084e94c9e0ee73497510`. `Tools/verify_dependencies.py` checks manifest/lock agreement, full Git hashes, NuGet and key GUIDs. Upgrades require behavior and serialization impact review.
+
+| Scope | Local evidence | Still required before release |
+|---|---|---|
+| Core / minimal Bootstrap | Physically trimmed project compiles and boots without UI/Config/Network implementations | Target IL2CPP and device validation |
+| IAA | No purchase/login/cloud initialization; trimmed project passes | Production ad configuration/provider and device behavior |
+| IAP-only | No ad implementation; separate entitlements and purchases pass | Selected store ownership, recovery, confirmation and refund sandbox |
+| LiveOps | No UI dependency; independent composition passes | Game rules and target-device acceptance |
+| Hybrid | Local faults and real HTTP/SQLite cloud/migration/purchase/authority integration | Production authentication/backend, devices, historical asset admission and order reconciliation |
+| WeChat / Douyin mini games | Separate SDK projects, tests, asset guards, High Stripping exports and IDE interaction | Real-device networking/lifecycle/minimum performance and commercial capabilities |
+| Native iOS / Android | Shared kernels and SDK-free compositions; no native release/store acceptance | Toolchains, production SDKs, devices and store sandboxes |
+| Subscription auto-renewal | Not an implemented commitment | Separate renewal, grace-period, revocation and platform protocol design |
+
+Source and isolated Unity CI have passed: 213 EditMode, 4 PlayMode and 27 HTTP protocol checks per platform, five physical compositions, asset/DI and contract checks, and High Stripping exports. The 34 backend tests include 10 independent-process HTTP scenarios covering disconnect, restart, refunds and idempotent recovery. Version and remote evidence links are in the [API baseline](../Tools/contracts/api-baseline.json); compatibility policy is in the [architecture guide](ARCHITECTURE.md). CI establishes simulated integration behavior, not real-provider certification.
+
+Developer tools verified Home→Gameplay→Result→Home on both platforms, plus WeChat attack/pause/resume. WeChat showed 0 errors / 17 warnings; Douyin had no new errors and 10 existing startup/graphics warnings. Douyin pause has not passed acceptance. IDE interaction and CI exports are separate evidence: successful export cannot replace interaction, device or store acceptance.
+
+Before release, integrate real login-code exchange and credential refresh; verify store ownership, delayed approval, recovery/confirmation, refunds/revocation and historical-order mapping. Complete cross-device migration/cloud/authority checks and platform callback-thread acceptance. Historical IAA assets need explicit admission/conversion policy before entering authoritative economics. Auto-renewing subscriptions are not implemented. Replace starter salts, ad IDs and production configuration. Only installed capabilities impose their corresponding release gates; IAA does not need a purchase backend.
+
+### Capacity and performance budgets
+
+These are candidate targets. Minimum devices, operating systems and platform runtimes are unspecified, so they are neither measured results nor frozen budgets. Declare supported hardware and network conditions after measurement.
+
+| Metric | Candidate budget/rule | Measurement |
+|---|---|---|
+| Business snapshot | 64 KiB representative synthetic sample; target ≤256 KiB | Serialization/signing/real persistence/peak allocations; permanent order growth needs capacity alerts and backend archival policy |
+| Individual stored record | Never exceed selected `SnapshotStoreCapabilities.MaxRecordBytes` | Reject before state installation/channel dispatch; count A/B/import/owner records against total platform quota |
+| Synchronous/pause save | Minimum-device p95 ≤20 ms, p99 ≤40 ms | ≥100 actual platform writes; cached readback or Editor averages do not qualify |
+| UI/state GC | No extra allocation in warmed routine Tick; macro-transition leases return to baseline | Ten full cycles; pools/scenes/UI/audio/assets and peak memory |
+| Shutdown | Drain accepted work; retain ownership on fault | Default FSM exit deadline 10 s, entry 60 s, explicitly configurable; OS termination cannot guarantee async drainage |
+| Package/startup | Project main-package target <4 MB; minimum-device cold first-screen target <3 s | Final platform subpackage/CDN output and device timing; raw WASM total size is not main-package size |
+
+Reports record platform, source/dependency/tool versions, artifact hashes, device/network, sample counts and percentiles. Simulated storage, Editor averages, internal mocks and Blocked/NotRun results cannot approve production release.

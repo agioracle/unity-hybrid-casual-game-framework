@@ -2,7 +2,7 @@
 
 最小根在提供存储后安装 `SessionInstaller(new SessionSettings(gameId, platformId))`；完整预设在平台初始化后自动执行。游戏读取 `IPlayerSession.Current`，异步前捕获完整快照，并通过 `IsCurrent` 拒绝旧回调。持久 `SaveScope` 标识游戏/平台/主体；瞬时 generation 不作为存储命名空间。
 
-匿名身份仅在确认缺失时创建，持久化成功后才进入 Ready。空值、损坏或持久化失败进入 RecoveryRequired。开始切换立即使旧回调失效，过期 ticket 不能完成切换。`BeginTransition` / `CompleteTransition` 属于协调器 SPI，不是 Presenter 登录入口。持久账号切换、后端认证和迁移回执仍属于 P4；仅此模块不能证明迁移安全。
+匿名身份仅在确认缺失时创建，持久化成功后才进入 Ready。空值、损坏或持久化失败进入 RecoveryRequired。开始切换立即使旧回调失效，过期 ticket 不能完成切换。`BeginTransition` / `CompleteTransition` 属于协调器 SPI，不是 Presenter 登录入口。持久账号切换及迁移回执由可选[账号/云协调器](../Cloud/README.zh-CN.md)实现，后端登录须安装选定的认证适配器；仅安装 Session 不会执行账号迁移或认证生产身份。
 
 如已注册平台快照存储，则由其确认身份持久化；否则使用本地/Editor 存储。不同平台的命名空间独立，不隐式共享账号。
 

@@ -2,7 +2,7 @@
 
 Install `SessionInstaller(new SessionSettings(gameId, platformId))` in a minimal root after providing storage. The full preset installs it automatically after platform initialization. Game code reads `IPlayerSession.Current` and captures the entire snapshot to fence async callbacks with `IsCurrent`. Persistent `SaveScope` identifies game/platform/owner; transient generation is never a storage namespace.
 
-A missing anonymous identity is created once and must persist before Ready. Empty/corrupt identities and persistence failures enter RecoveryRequired. A transition invalidates earlier callbacks immediately; stale tickets cannot complete it. `BeginTransition` / `CompleteTransition` are coordinator SPI, not presenter login APIs. Durable active-account switching, backend authentication and migration receipts remain P4 work; this module alone does not certify migration safety.
+A missing anonymous identity is created once and must persist before Ready. Empty/corrupt identities and persistence failures enter RecoveryRequired. A transition invalidates earlier callbacks immediately; stale tickets cannot complete it. `BeginTransition` / `CompleteTransition` are coordinator SPI, not presenter login APIs. Durable account switching and migration receipts are implemented by the optional [account/cloud coordinators](../Cloud/README.md); install a selected authenticator for backend login. Session alone does not perform account migration or certify production identity.
 
 The platform snapshot store, when registered, supplies confirmed identity persistence. Otherwise local/editor storage is used. Different platforms have independent namespaces and do not share an account implicitly.
 

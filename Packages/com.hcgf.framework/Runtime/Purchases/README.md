@@ -12,7 +12,7 @@ Authoritative mode requires `IPurchaseAuthority`: server binding, dedup and gran
 
 The ledger and owner reservations survive progress reset and are never FIFO-evicted. Capacity exhaustion refuses further commits. Preserve historical catalogs and a recovery path when stopping sales; physically removing a module with unresolved transactions is not a supported migration. Local reservations only establish uniqueness on this device; cross-device uniqueness requires the server.
 
-No production store adapter or subscription renewal support is supplied or claimed. The local reference store is Editor-test-only. Do not wrap the old `IIapService` success callback as verified evidence. Existing legacy transaction IDs cannot establish original owner or reconstruct IDs already evicted by older versions: reconcile historical orders with the selected backend before enabling legacy customers' purchases. Public APIs are still pre-freeze.
+No production store adapter or subscription renewal support is supplied or claimed. The local reference store is Editor-test-only. Do not wrap the old `IIapService` success callback as verified evidence. Existing legacy transaction IDs cannot establish original owner or reconstruct IDs already evicted by older versions: reconcile historical orders with the selected backend before enabling legacy customers' purchases. Public APIs follow the frozen contract 1.x [compatibility policy](../../../../Docs/ARCHITECTURE.md).
 
 
 ## Authority and readiness

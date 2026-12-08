@@ -16,9 +16,9 @@ Initial legacy import reads primary and `.bak` keys without modifying them. It p
 
 `ResetProgress(scope, epoch)` commits a new epoch while preserving paid/mixed wallets, deduplication, import watermarks, unknown module data and protected records. Records marked `blocksReset` reject reset before any write. `DeleteAll()` is an obsolete progress-reset alias, not account deletion or cloud erasure. Default inventory is created once; a valid empty inventory never grants initial items again.
 
-Legacy `ICloudSaveSync` adapters that modify raw KV are rejected before initialization/network activity. `NullCloudSaveSync` remains valid. The new snapshot cloud protocol and economic/IAP domain migration are still being implemented; the current presence of SaveBatch does not make old separated reward callbacks atomic.
+Legacy `ICloudSaveSync` adapters that modify raw KV are rejected before initialization/network activity. `NullCloudSaveSync` remains valid. Use the [snapshot cloud coordinator](../Cloud/README.md) and transactional economy/purchase domain entry points. SaveBatch does not make custom, separated reward callbacks atomic.
 
-A/B commits require independent records and a trustworthy host completion result. File/mini-game adapters do not guarantee safety against device loss, uninstall or manual rollback. Strict cross-device paid balances require a transactional authority. Byte budgets reject oversized candidates before writing; production performance and real-channel acceptance remain separately recorded in the reliability implementation status.
+A/B commits require independent records and a trustworthy host completion result. File/mini-game adapters do not guarantee safety against device loss, uninstall or manual rollback. Strict cross-device paid balances require a transactional authority. Byte budgets reject oversized candidates before writing; production performance and real-channel gates are recorded in the [release guide](../../../../Docs/PLATFORM_SDK_AND_RELEASE.md).
 
 ## Model guardrails
 

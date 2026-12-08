@@ -154,9 +154,9 @@ Before considering any feature, refactor, or release complete:
 3. **Documentation Sync**: When adding or changing public framework/template APIs, modules, or directory conventions, keep both English (`*.md`) and Simplified Chinese (`*.zh-CN.md`) docs synchronized.
 
 
-## Reliability candidate addendum
+## Reliability and compatibility requirements
 
-- Read [Docs/RELEASE_SUPPORT_MATRIX.md](Docs/RELEASE_SUPPORT_MATRIX.md) and the implementation status before claiming stable release readiness. Reference/IDE checks do not establish real-channel/device acceptance.
+- Read the support scope and release gates in [Docs/PLATFORM_SDK_AND_RELEASE.md](Docs/PLATFORM_SDK_AND_RELEASE.md) and the verification requirements in [Docs/TROUBLESHOOTING_AND_QA.md](Docs/TROUBLESHOOTING_AND_QA.md) before claiming stable release readiness. Reference/IDE checks do not establish real-channel/device acceptance.
 - Await and inspect `OperationResult` / `SaveCommitResult`, especially `PendingRecovery`. Capture `OpenToken` before an await; UI cancellation must not discard an owned purchase or already observed reward.
 - Keep reward plans in domain services, with a stable business claim ID; do not generate a new ID every time a result window opens. Required quest progress, claim flags and rewards belong in the same `SaveBatch`.
 - Commercial authority mirrors use `SyncEligible = false`; ordinary progress-cloud payloads cannot replace paid entitlements. Changing sync/reset policy requires an explicit schema migration. Never bypass `IPurchaseHistoryGuard` by clearing legacy transaction IDs.

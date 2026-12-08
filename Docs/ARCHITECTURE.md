@@ -14,51 +14,24 @@ Hybrid-casual games combine **hyper-casual instant core gameplay** (3-second tim
 
 ---
 
-## 2. Two-Tier Modular Dependency Graph (Framework UPM + Game Template Kits)
+## 2. Three-Tier Modular Dependencies
 
-HCGF enforces a strict two-tier separation:
+HCGF enforces three unidirectional tiers; runtime assembly references are authoritative:
 - **Tier 1 — Framework (`Packages/com.hcgf.framework`, v0.2.0)**: Domain-agnostic mechanisms (`Core`, `Network`, `Assets`, `Save`, `Config`, `Audio`, `UI`, `Platform.*`, `Bootstrap`). Shared across projects via UPM with zero gameplay assumptions or UI prefabs.
-- **Tier 2 — Game Template Feature Kits (`Assets/Template/Modules/`)**: Pluggable hybrid-casual business kits (`Economy`, `Monetization`, `LiveOps`, `UI`, `Debug`). Each kit owns its own `.asmdef` and `IInstaller` and communicates across kits strictly via `IEventBus` / `ICommandBus`, so unused kits can be deleted with zero compile breakage.
+- **Tier 2 — Game Template Feature Kits (`Assets/Template/Modules/`)**: Pluggable hybrid-casual business kits (`Economy`, `Monetization`, `LiveOps`, `UI`, `Debug`). Kits use explicit assemblies and Installers. Game coordinates required cross-kit mutations in one batch; EventBus carries facts, and CommandBus is installed only for interception pipelines.
+
+- **Tier 3 — Concrete game (`Assets/Game/`)**: Bootstrap composes modules; Features share Game.Core contracts or events without placing game rules in the framework. The diagram shows tier relationships; `.asmdef` files define exact dependencies. LiveOps depends on Save, not UI; minimal Bootstrap does not depend on full modules.
 
 ```mermaid
 flowchart TD
-    Game["Concrete Game (Assets/Game/)"] --> T_Econ["Template.Economy"]
-    Game --> T_Mon["Template.Monetization"]
-    Game --> T_Live["Template.LiveOps (CheckIn / Quest)"]
-    Game --> T_UI["Template.UI (Toast, FlyingReward)"]
-    Game --> T_Dbg["Template.Debug (Command Registry)"]
-    Game --> Bootstrap["HCGF.Bootstrap"]
-
-    T_Econ --> Save["HCGF.Save (+HMAC Integrity)"]
-    T_Mon --> Platform["HCGF.Platform"]
-    T_Live --> UI["HCGF.UI (MVP, RedDot, Widgets, PopupQueue)"]
-    T_UI --> UI
-    T_Dbg --> Save
-
-    Bootstrap --> UI
-    Bootstrap --> Network["HCGF.Network (WebGL HTTP)"]
-    Bootstrap --> Audio["HCGF.Audio"]
-    Bootstrap --> Config["HCGF.Config (+RemoteConfig, Loc)"]
-    Bootstrap --> Save
-    Bootstrap --> Assets["HCGF.Assets (+MemoryPressure, Preload)"]
-    Bootstrap --> PlatformWX["HCGF.Platform.WeChat"]
-    Bootstrap --> PlatformDY["HCGF.Platform.Douyin"]
-
-    PlatformWX --> Platform
-    PlatformDY --> Platform
-
-    UI --> Assets
-    UI --> Config
-    Audio --> Assets
-    Config --> Assets
-
-    Assets --> Core["HCGF.Core (DI, EventBus, Scoped CommandBus, FSM, Time, Timer, Pool)"]
-    Network --> Core
-    Save --> Core
-    Platform --> Core
-    UI --> Core
-    Audio --> Core
-    Config --> Core
+    Game["Game: Bootstrap / Features / Core"] --> Kits["Template: optional feature kits"]
+    Game --> Preset["HCGF.Bootstrap.Preset: full composition"]
+    Game --> Bootstrap["HCGF.Bootstrap: minimal composition"]
+    Preset --> Bootstrap
+    Preset --> Modules["Installed framework modules"]
+    Kits --> Modules
+    Modules --> Core["HCGF.Core"]
+    Bootstrap --> Core
 ```
 
 ---
@@ -77,21 +50,21 @@ sequenceDiagram
 
     View->>Presenter: Button.OnClickAsObservable()
     Presenter->>Service: _economy.TrySpend(ItemIds.Coin, cost)
-    Service->>Model: TrySpendInternal() -> MarkDirty()
+    Service->>Model: Mutate / SaveBatch (install DTO after commit)
     Model-->>Presenter: ReadOnlyReactiveProperty<long> emits new balance
     Presenter-->>View: View.CoinText.text = formatted
     Service->>Bus: Publish(ItemChangedEvent)
 ```
 
 ### Engineering Guardrails: Preventing VContainer & Command Bloat
-1. **Coarse-Grained VContainer Only**: Register module-level services (`IEconomyService`, `ILiveOpsService`), persistent models, top-level window `Presenter`s, and macro `GameState`s—**never** high-frequency gameplay entities (bullets, VFX, floating text) or passive `ViewBase` prefabs (`UIService` skips `InjectGameObject`, and `GameObjectPool` uses native `Object.Instantiate`). DI-constructed classes use `[Preserve]` / `[Inject]` so `Assets/link.xml` does not lock entire assemblies against IL2CPP stripping.
+1. **Coarse-Grained VContainer Only**: Register module-level services (`IEconomyService`, `ILiveOpsService`), persistent models, top-level window `Presenter`s, and macro `GameState`s—**never** high-frequency gameplay entities (bullets, VFX, floating text) or passive `ViewBase` prefabs (`UIService` skips `InjectGameObject`, and `GameObjectPool` uses native `Object.Instantiate`). Annotate each DI-resolved parameterized constructor directly with `[Preserve]` / `[Inject]`; a class-level `[Preserve]` alone is insufficient. `Assets/link.xml` need not retain whole assemblies.
 2. **Pragmatic Command Pattern (90 / 10 Rule)**:
    - **90% of business mutations** (spending coins, claiming check-ins, upgrading heroes, buying NoAds) use **direct Domain Service methods** (`F12` jumps straight to logic; zero per-command IL2CPP struct generic codegen).
-   - **10% specialized cases** use `HCGF.Core.Commands`: **`IUndoableCommand` + `CommandHistory`** when gameplay genuinely needs Undo/Redo/Replay, **`IAsyncCommand` + `AsyncCommandQueue`** for sequential multi-step choreography, and **`ICommandBus`** strictly as an optional tool when decoupling unknown cross-module callers.
+   - **10% specialized cases** use `HCGF.Core.Commands`: **`IUndoableCommand` + `CommandHistory`** when gameplay genuinely needs Undo/Redo/Replay, **`IAsyncCommand` + `AsyncCommandQueue`** for sequential multi-step choreography, and **`ICommandBus`** only when an explicit auditing/throttling/telemetry interceptor pipeline is needed.
 
 ---
 
-## 5. UI Architecture & Rendering Performance
+## 4. UI Architecture & Rendering Performance
 
 Mobile and WebGL frame budgets are often bottlenecked by uGUI Canvas rebuilds and overdraw. `HCGF.UI` addresses both automatically:
 
@@ -102,7 +75,7 @@ Mobile and WebGL frame budgets are often bottlenecked by uGUI Canvas rebuilds an
 
 ---
 
-## 6. Multi-Platform Adaptation Matrix
+## 5. Multi-Platform Adaptation Matrix
 
 | Capability | Native App (iOS / Android) | WeChat Mini Game (`HCGF_WECHAT_MINIGAME`) | Douyin Mini Game (`HCGF_DOUYIN_MINIGAME`) |
 |---|---|---|---|
@@ -117,12 +90,12 @@ Mobile and WebGL frame budgets are often bottlenecked by uGUI Canvas rebuilds an
 
 ### Integrating Official WeChat / Douyin Unity Exporters
 1. Install the official **WeChat MiniGame Unity SDK** (`com.qq.weixin.minigame`) or **ByteDance StarkSDK / TTSDK** (`com.bytedance.starksdk`) and YooAsset's **MiniGame FileSystem extension**.
-2. Click `HCGF -> Switch Profile -> WeChat Mini Game (WebGL)` (or `Douyin Mini Game (WebGL)`). This sets `HCGF_WECHAT_MINIGAME` / `HCGF_DOUYIN_MINIGAME`, enables `High` IL2CPP stripping, disables WASM C++ exceptions, and disables redundant Unity WebGL compression.
+2. Click `HCGF -> Switch Profile -> WeChat Mini Game (WebGL)` (or `Douyin Mini Game (WebGL)`). This sets `HCGF_WECHAT_MINIGAME` / `HCGF_DOUYIN_MINIGAME`, enables `High` IL2CPP stripping, sets WebGL exception support to `ExplicitlyThrownExceptionsOnly`, and disables redundant Unity WebGL compression.
 3. In your `FrameworkLifetimeScope` subclass, override `CreateYooParametersFactory()` to return `WechatFileSystemCreater` / `TiktokFileSystemCreater` from YooAsset's MiniGame sample.
 
 ---
 
-## 7. Performance Checklist for Production Hybrid-Casual Games
+## 6. Performance Checklist for Production Hybrid-Casual Games
 
 - **Zero Hot-Path Allocations**: Keep `EventBus` events and `CommandBus` commands as `readonly struct`s; use `ListPool<T>` for temporary collections; leave `Log.Verbose`/`Log.Info` in place (stripped at compile time via `[Conditional]`).
 - **Prewarm Gameplay Pools During Level Transition**: Call `await pool.PrewarmAsync("VFX/HitSpark", 24, ct)` inside your `GameplayState.EnterAsync`—prewarming yields every 8 instances so loading animations stay smooth at 60 FPS.
@@ -133,4 +106,27 @@ Bootstrap is split into `HCGF.Bootstrap` (Core/UniTask/VContainer) and `HCGF.Boo
 
 ## Snapshot persistence migration
 
-The save service now requires a ready player session and a confirming snapshot store. Related claims/rewards must use a detached SaveBatch and check the three-state commit result; old raw-KV cloud adapters are rejected. Progress reset preserves commercial and recovery records. See the [Save module](../Packages/com.hcgf.framework/Runtime/Save/README.md) for recovery, import watermarks and test storage isolation. Domain API migration is still in progress.
+The save service now requires a ready player session and a confirming snapshot store. Related claims/rewards must use a detached SaveBatch and check the three-state commit result; old raw-KV cloud adapters are rejected. Progress reset preserves commercial and recovery records. See the [Save module](../Packages/com.hcgf.framework/Runtime/Save/README.md) for recovery, import watermarks and test storage isolation. Related business changes must use the current domain entry points, not separated claim/reward callbacks.
+
+
+## API and data compatibility policy
+
+Public API/SPI contract 1.0.0 is frozen; the package remains 0.2.0. Contract freeze is not production-release approval. The version, freeze date, validated commit, CI links and signatures are recorded in [api-baseline.json](../Tools/contracts/api-baseline.json). Throughout contract 1.x, preserve public/protected signatures, named parameters, defaults, enum values, constraints, inheritance and third-party extension obligations. Pre-freeze development snapshots and independent binary-plugin ABI compatibility are not promised.
+
+Fixed consumers, custom adapters and models are in the [contract fixture](../Tools/contracts/fixtures/FixedConsumer.cs); the fixed Unity configuration is [CompatibilitySettings.asset](../Packages/com.hcgf.framework/Tests/Fixtures/CompatibilitySettings.asset). Every subsequent 1.x implementation must keep validating these fixtures without editing them to conceal regressions. Normal contract checks never update the baseline; `--write-candidate` refuses frozen baselines.
+
+Add capabilities through separate optional interfaces, overloads and explicit Installers, without imposing new required members on existing third-party SPIs. Preserve success/failure/cancellation, owned-operation recovery, notification order and absent-module behavior. Changes to SaveKeys, persisted fields, enum values, script GUIDs and reset/sync policies require explicit migration and old-data recovery tests. Breaking changes require a new major contract, retaining the old baseline and documenting migration, rollback boundaries and support windows. Textual API comparison does not replace behavior tests. New blocking rules also need applicability and migration guidance.
+
+## Module composition and recovery boundaries
+
+Product mode uses explicit composition and `AcceptNewPurchases`, independently of `ReleaseMockPolicy`. IAA omits Purchases, Cloud and AccountSession; IAP-only omits Ads; Hybrid installs selected account, cloud and purchase adapters. Installed metadata must match real registrations. Missing required capabilities fail before side effects; unavailable optional online capabilities restrict only dependent operations. Physical trimming covers minimal, IAA, IAP-only, LiveOps, Hybrid and the full preset, without enumerating every module subset.
+
+Prepare and commit related rewards, claims, debits and required quest progress in one SaveBatch. DTOs are authoritative; R3 is a read-only projection and EventBus is not a required-business-effect delivery mechanism. Inspect OperationResult / SaveCommitResult: PendingRecovery or Indeterminate resumes the original operation, never a fresh reward ID. Format import, guest binding and transition to authoritative economics are separate migrations. Local HMAC does not make historical IAA balances server-trusted; admission policy belongs to the game/backend.
+
+Apps use persistent guest identities. WeChat/Douyin accounts use stable subjects resolved through platform authentication, never login codes as player IDs; platform namespaces remain independent. Guest migration freezes source writes. Applied and Aborted are mutually exclusive durable server outcomes; NotFound, timeout or canceled waiting cannot unfreeze the source. Persist source receipt, target snapshot and active pointer in recoverable order without assuming cross-scope file atomicity. Ordinary account switching never silently imports guest balances.
+
+Commercial entitlements use schema 5, preserve legacy transaction IDs and set `SyncEligible=false`; ordinary cloud state cannot restore revoked entitlements. IPurchaseHistoryGuard blocks intake, replay and binding until legacy orders are reconciled; never clear markers to bypass it. Stopping sales retains original-owner recovery, confirmation, entitlements and permanent evidence. Absent modules retain unknown data. Do not remove owners of unresolved operations or roll back to binaries that ignore newer schemas, freeze records or historical orders.
+
+Pool, scene and UI owners track late results and release their own leases. Closing UI cancels the caller's wait without losing accepted orders. Failed FSM entry cleans acquired resources; failed/timed-out exit retains Faulted state and late cleanup. Lifecycle code must not await its own navigation queue. Only services owning async work need shutdown steps; no general transaction or dynamic plugin framework is required.
+
+See [Save](../Packages/com.hcgf.framework/Runtime/Save/README.md), [Session](../Packages/com.hcgf.framework/Runtime/Session/README.md), [Cloud](../Packages/com.hcgf.framework/Runtime/Cloud/README.md), [Purchases](../Packages/com.hcgf.framework/Runtime/Purchases/README.md) and [Bootstrap](../Packages/com.hcgf.framework/Runtime/Bootstrap/README.md) for protocols and extension points. See the [release guide](PLATFORM_SDK_AND_RELEASE.md) for production scope and the [QA guide](TROUBLESHOOTING_AND_QA.md) for regression requirements.

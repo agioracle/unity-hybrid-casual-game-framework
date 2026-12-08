@@ -14,50 +14,23 @@
 
 ---
 
-## 2. 两层模块化依赖拓扑（框架 UPM + 模板特性套件）
+## 2. 三层单向模块依赖
 
 - **第一层 — 底层框架包（`Packages/com.hcgf.framework`，v0.2.0）**：纯机制、零业务枚举与预制体依赖，跨项目通过 UPM 共享。
-- **第二层 — 游戏模板套件（`Assets/Template/Modules/`）**：5 个独立 `.asmdef` + `IInstaller` 的可插拔业务套件，套件间仅通过 `IEventBus` / `ICommandBus` 解耦通信。
+- **第二层 — 游戏模板套件（`Assets/Template/Modules/`）**：按需安装的业务套件；跨套件业务由 Game 协调，必需变更在同一批次完成，EventBus 用于事实通知，CommandBus 仅在需要拦截管线时安装。
+
+- **第三层 — 具体游戏（`Assets/Game/`）**：Bootstrap 组合模块；Features 通过 Game.Core 共享契约或事件协作，不向框架注入业务规则。图示为分层关系，具体依赖以 `.asmdef` 为准；LiveOps 依赖 Save，不依赖 UI，最小 Bootstrap 不依赖完整模块。
 
 ```mermaid
 flowchart TD
-    Game["具体游戏工程 (Assets/Game/)"] --> T_Econ["Template.Economy"]
-    Game --> T_Mon["Template.Monetization"]
-    Game --> T_Live["Template.LiveOps (CheckIn / Quest)"]
-    Game --> T_UI["Template.UI (Toast/飞金币)"]
-    Game --> T_Dbg["Template.Debug (命令注册制)"]
-    Game --> Bootstrap["HCGF.Bootstrap"]
-
-    T_Econ --> Save["HCGF.Save (+HMAC 校验)"]
-    T_Mon --> Platform["HCGF.Platform"]
-    T_Live --> UI["HCGF.UI (MVP/红点树/基础组件/弹窗队列)"]
-    T_UI --> UI
-    T_Dbg --> Save
-
-    Bootstrap --> UI
-    Bootstrap --> Network["HCGF.Network (WebGL HTTP)"]
-    Bootstrap --> Audio["HCGF.Audio"]
-    Bootstrap --> Config["HCGF.Config (+云控/多语言)"]
-    Bootstrap --> Save
-    Bootstrap --> Assets["HCGF.Assets (+低内存治理/预下载)"]
-    Bootstrap --> PlatformWX["HCGF.Platform.WeChat"]
-    Bootstrap --> PlatformDY["HCGF.Platform.Douyin"]
-
-    PlatformWX --> Platform
-    PlatformDY --> Platform
-
-    UI --> Assets
-    UI --> Config
-    Audio --> Assets
-    Config --> Assets
-
-    Assets --> Core["HCGF.Core (DI/EventBus/作用域CommandBus/FSM/Time/Timer/Pool)"]
-    Network --> Core
-    Save --> Core
-    Platform --> Core
-    UI --> Core
-    Audio --> Core
-    Config --> Core
+    Game["Game: Bootstrap / Features / Core"] --> Kits["Template: optional feature kits"]
+    Game --> Preset["HCGF.Bootstrap.Preset: full composition"]
+    Game --> Bootstrap["HCGF.Bootstrap: minimal composition"]
+    Preset --> Bootstrap
+    Preset --> Modules["Installed framework modules"]
+    Kits --> Modules
+    Modules --> Core["HCGF.Core"]
+    Bootstrap --> Core
 ```
 
 ---
@@ -74,17 +47,17 @@ sequenceDiagram
 
     View->>Presenter: Button.OnClickAsObservable()
     Presenter->>Service: _economy.TrySpend(ItemIds.Coin, cost)
-    Service->>Model: TrySpendInternal() -> MarkDirty()
+    Service->>Model: Mutate / SaveBatch（提交后安装 DTO）
     Model-->>Presenter: ReadOnlyReactiveProperty<long> 推送新余额
     Presenter-->>View: 更新界面文本
     Service->>Bus: Publish(ItemChangedEvent)
 ```
 
 ### 防代码膨胀与防过度复杂两条铁律
-1. **克制使用 VContainer（粗粒度注入原则）**：仅将模块级服务（`IEconomyService`、`ILiveOpsService`）、持久化 `Model`、顶层窗口 `Presenter` 与宏观 `GameState` 注册进容器；**严禁**对高频战斗实体（子弹、怪物、特效、飘字）或被动 `ViewBase` 预制体做依赖注入（`UIService` 不调用 `InjectGameObject`，`GameObjectPool` 直接使用原生 `Object.Instantiate`）。DI 实例类通过 `[Preserve]` / `[Inject]` 精确标记，`Assets/link.xml` 无需锁定业务程序集，保障小游戏 `High` Stripping 最大化裁剪无用代码。
+1. **克制使用 VContainer（粗粒度注入原则）**：仅将模块级服务（`IEconomyService`、`ILiveOpsService`）、持久化 `Model`、顶层窗口 `Presenter` 与宏观 `GameState` 注册进容器；**严禁**对高频战斗实体（子弹、怪物、特效、飘字）或被动 `ViewBase` 预制体做依赖注入（`UIService` 不调用 `InjectGameObject`，`GameObjectPool` 直接使用原生 `Object.Instantiate`）。DI 解析的参数构造函数必须直接标记 `[Preserve]` / `[Inject]`，仅标在类上不足以保留参数构造；`Assets/link.xml` 无需锁定整个业务程序集。
 2. **克制使用 Command 模式（二八法则）**：
    - **90% 的常规业务操作**（扣货币、领签到、升属性、买免广告）直接调用 **Domain Service 普通方法**——`F12` 一键直达逻辑，彻底消除大量 `struct Command` 在 IL2CPP 下的泛型机器码膨胀与样板代码。
-   - **仅 10% 特定场景使用 `HCGF.Core.Commands`**：需要撤销/重做/回放的操作使用 **`IUndoableCommand` + `CommandHistory`**；需要严格串行排队的异步演出使用 **`IAsyncCommand` + `AsyncCommandQueue`**；`ICommandBus` 仅作为需要跨未知模块解耦触发时的可选工具。
+   - **仅 10% 特定场景使用 `HCGF.Core.Commands`**：需要撤销/重做/回放的操作使用 **`IUndoableCommand` + `CommandHistory`**；需要严格串行排队的异步演出使用 **`IAsyncCommand` + `AsyncCommandQueue`**；`ICommandBus` 仅在明确需要审计、节流或遥测拦截管线时安装。
 
 ---
 
@@ -122,4 +95,27 @@ sequenceDiagram
 
 ## 快照存档迁移
 
-存档服务现需已就绪玩家会话与确认持久化的快照存储。关联领取/奖励须使用脱离实时模型的 SaveBatch 并检查提交三态；旧的原始 KV 云适配器会被拒绝。进度重置保留商业及恢复记录。恢复、导入水位和测试存储隔离见 [Save 模块](../Packages/com.hcgf.framework/Runtime/Save/README.zh-CN.md)。领域 API 迁移仍在实施。
+存档服务现需已就绪玩家会话与确认持久化的快照存储。关联领取/奖励须使用脱离实时模型的 SaveBatch 并检查提交三态；旧的原始 KV 云适配器会被拒绝。进度重置保留商业及恢复记录。恢复、导入水位和测试存储隔离见 [Save 模块](../Packages/com.hcgf.framework/Runtime/Save/README.zh-CN.md)。关联业务必须通过当前领域入口提交，不使用分离的领奖/发奖回调。
+
+
+## API 与数据兼容政策
+
+公开 API/SPI 契约 1.0.0 已冻结，包版本仍为 0.2.0；契约冻结不等于生产发布批准。版本、冻结日期、已验证提交、CI 链接和签名清单统一保存在 [api-baseline.json](../Tools/contracts/api-baseline.json)。整个契约 1.x 系列必须保留公开/受保护签名、命名参数、默认值、枚举编号、类型约束、继承及第三方扩展义务；不承诺预冻结开发快照或独立二进制插件 ABI 兼容。
+
+固定消费方/自定义适配器与模型位于 [契约夹具](../Tools/contracts/fixtures/FixedConsumer.cs)，固定 Unity 配置位于 [CompatibilitySettings.asset](../Packages/com.hcgf.framework/Tests/Fixtures/CompatibilitySettings.asset)。后续 1.x 实现继续验证这些夹具，不通过修改夹具掩盖回归。正常契约检查不更新基线，`--write-candidate` 拒绝覆盖冻结基线。
+
+新增能力优先使用独立可选接口、重载和显式 Installer，不向现有第三方 SPI 强加必实现成员。保持成功/失败/取消、已受理操作恢复、通知顺序和模块缺席语义。SaveKey、持久字段、枚举编号、脚本 GUID 及 reset/sync 策略改变需要显式迁移和旧数据恢复测试。破坏性变更另立主版本，保留旧基线，提供迁移、回退边界和支持窗口；API 文本比较不能替代行为测试。新增阻塞规则同样须说明适用范围和迁移方法。
+
+## 模块组合与恢复边界
+
+产品模式由显式组合及 `AcceptNewPurchases` 表达，独立于 `ReleaseMockPolicy`。IAA 不安装 Purchases、Cloud 或 AccountSession；IAP-only 不安装 Ads；Hybrid 按需接入账号、云与支付适配器。安装描述与真实注册必须一致，缺失必需能力在副作用前失败；可选在线能力不可用时，仅限制依赖该能力的业务。物理裁剪覆盖最小、IAA、IAP-only、LiveOps、Hybrid 和默认完整组合，无需穷举模块幂集。
+
+跨模型奖励、领取标记、扣款和必需任务进度在同一 SaveBatch 内准备并提交；DTO 是权威状态，R3 是只读投影，EventBus 不承担必须成功的业务效果。检查 OperationResult / SaveCommitResult；PendingRecovery 或 Indeterminate 必须恢复原操作，不能生成新 ID 重做奖励。格式升级、匿名绑定和经济权威切换是独立迁移步骤；本地 HMAC 不赋予旧 IAA 余额服务端可信性，历史资产接纳规则由游戏/后端确定。
+
+应用使用持久匿名身份；微信/抖音账号来自平台认证解析的稳定主体，登录 code 不是玩家 ID，各平台命名空间独立。匿名迁移冻结源写入，Applied 与 Aborted 是互斥的服务端持久终态；NotFound、超时或取消等待不能解冻源。源回执、目标快照和活动指针按可恢复顺序提交，不假设跨作用域文件原子更新。普通账号切换不隐式导入匿名余额。
+
+商业权益 schema 5 保留旧交易 ID，`SyncEligible=false`，普通云档不能恢复已撤销权益。未核对旧交易通过 IPurchaseHistoryGuard 阻止新购、重放及绑定，不得清空标记绕过检查。停售保留原主体订单恢复、确认、权益与永久凭据；模块缺席保留未知数据。存在未决操作时不能移除所属模块，也不能回滚到忽略新 schema、冻结记录或历史订单的旧二进制。
+
+池、场景和 UI 持有者必须跟踪迟到结果并释放各自租约；窗口关闭取消调用方等待，不丢弃已受理订单。FSM 进入失败清理已取得资源，退出失败或超时保留 Faulted 和迟到清理，禁止生命周期内等待自身导航队列。只有拥有异步责任的服务需要关闭步骤，不建设通用事务或动态插件框架。
+
+具体协议和扩展入口见 [Save](../Packages/com.hcgf.framework/Runtime/Save/README.zh-CN.md)、[Session](../Packages/com.hcgf.framework/Runtime/Session/README.zh-CN.md)、[Cloud](../Packages/com.hcgf.framework/Runtime/Cloud/README.zh-CN.md)、[Purchases](../Packages/com.hcgf.framework/Runtime/Purchases/README.zh-CN.md) 与 [Bootstrap](../Packages/com.hcgf.framework/Runtime/Bootstrap/README.zh-CN.md)。生产支持范围见[发布指南](PLATFORM_SDK_AND_RELEASE.zh-CN.md)，回归要求见[QA 指南](TROUBLESHOOTING_AND_QA.zh-CN.md)。
