@@ -15,6 +15,8 @@ namespace HCGF.Bootstrap
     [CreateAssetMenu(menuName = "HCGF/Framework Settings", fileName = "FrameworkSettings")]
     public sealed class FrameworkSettings : ScriptableObject
     {
+        [Tooltip("Stable save namespace. Set once per game before launch; changing it creates a different player namespace.")]
+        public string gameId = "hcgf.sample";
         public PlatformSettings platform = new PlatformSettings();
         public NetworkSettings network = new NetworkSettings();
         public AssetSettings assets = new AssetSettings();

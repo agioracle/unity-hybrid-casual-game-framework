@@ -97,8 +97,6 @@ namespace HCGF.Template.Economy
             new Dictionary<string, ReactiveProperty<long>>(16, StringComparer.Ordinal);
         private readonly Dictionary<string, RegenRule> _regenRules =
             new Dictionary<string, RegenRule>(4, StringComparer.Ordinal);
-        private readonly Dictionary<string, long> _regenAnchors =
-            new Dictionary<string, long>(4, StringComparer.Ordinal);
         private readonly Dictionary<string, ReactiveProperty<int>> _secondsToNextRegen =
             new Dictionary<string, ReactiveProperty<int>>(4, StringComparer.Ordinal);
 
@@ -120,6 +118,8 @@ namespace HCGF.Template.Economy
         }
 
         public override string SaveKey => "tpl.economy.inventory";
+        public override string ModuleId => "hcgf.template.economy";
+        public override int SchemaVersion => 2;
 
         public int MaxEnergy => (int)GetMaxCapacity(ItemIds.Energy);
         public ReadOnlyReactiveProperty<int> SecondsToNextEnergy => ObserveSecondsToNextRegen(ItemIds.Energy);
@@ -136,177 +136,119 @@ namespace HCGF.Template.Economy
         }
 
         public ReadOnlyReactiveProperty<int> ObserveSecondsToNextRegen(string itemId) => GetOrCreateRegenCountdown(itemId);
-
         public ReadOnlyReactiveProperty<long> Observe(string itemId) => GetOrCreate(itemId);
-        public long Get(string itemId) => GetOrCreate(itemId).CurrentValue;
-        public bool CanAfford(string itemId, long cost) => cost >= 0 && Get(itemId) >= cost;
-
+        public long Get(string itemId) => Amount(Data, itemId);
+        public bool CanAfford(string itemId, long cost) => !string.IsNullOrWhiteSpace(itemId) && cost >= 0 && Get(itemId) >= cost;
         public bool CanAffordBundle(ItemStack[] costs)
         {
-            if (costs == null || costs.Length == 0) return true;
-            for (var i = 0; i < costs.Length; i++)
-            {
-                var id = costs[i].itemId;
-                var amount = costs[i].amount;
-                if (string.IsNullOrEmpty(id) || amount < 0) return false;
-                if (amount == 0) continue;
-
-                // Sum duplicate itemIds in the bundle without heap allocation.
-                var required = amount;
-                var seenEarlier = false;
-                for (var j = 0; j < i; j++)
-                {
-                    if (costs[j].itemId == id)
-                    {
-                        seenEarlier = true;
-                        break;
-                    }
-                }
-                if (seenEarlier) continue;
-
-                for (var k = i + 1; k < costs.Length; k++)
-                {
-                    if (costs[k].itemId == id) required += costs[k].amount;
-                }
-
-                if (Get(id) < required) return false;
-            }
+            var totals = Aggregate(costs);
+            foreach (var pair in totals) if (Get(pair.Key) < pair.Value) return false;
             return true;
         }
-
-        internal void AddInternal(string itemId, long delta)
+        internal static Dictionary<string, long> Aggregate(ItemStack[] items)
         {
-            if (string.IsNullOrEmpty(itemId) || delta <= 0) return;
-            var prop = GetOrCreate(itemId);
-            var next = prop.CurrentValue + delta;
-            prop.Value = next;
-
-            if (_regenRules.ContainsKey(itemId))
+            if (items == null) throw new ArgumentNullException(nameof(items), "Use an explicit empty bundle for a free operation.");
+            var totals = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (var item in items)
             {
-                var maxCap = GetMaxCapacity(itemId);
-                if (maxCap > 0 && next >= maxCap)
-                {
-                    _regenAnchors[itemId] = 0;
-                    GetOrCreateRegenCountdown(itemId).Value = 0;
-                }
+                if (string.IsNullOrWhiteSpace(item.itemId) || item.amount < 0) throw new ArgumentException("Bundle requires valid IDs and nonnegative amounts.");
+                totals.TryGetValue(item.itemId, out var amount);
+                totals[item.itemId] = checked(amount + item.amount);
             }
-            MarkDirty();
+            return totals;
         }
-
-        internal bool TrySpendInternal(string itemId, long cost)
+        internal bool PrepareSpend(SaveBatch batch, ItemStack[] costs)
         {
-            if (string.IsNullOrEmpty(itemId) || cost < 0) return false;
-            if (cost == 0) return true;
-            var prop = GetOrCreate(itemId);
-            if (prop.CurrentValue < cost) return false;
-
-            DeductUnchecked(itemId, cost, prop);
-            MarkDirty();
+            var totals = Aggregate(costs);
+            var data = batch.Edit(this);
+            foreach (var pair in totals) if (Amount(data, pair.Key) < pair.Value) return false;
+            foreach (var pair in totals) Change(data, pair.Key, -pair.Value);
             return true;
         }
-
-        // Atomic multi-item spend: validates the entire bundle before mutating any balance.
-        internal bool TrySpendBundleInternal(ItemStack[] costs)
+        internal void PrepareGrant(SaveBatch batch, ItemStack[] items)
         {
-            if (!CanAffordBundle(costs)) return false;
-            if (costs == null || costs.Length == 0) return true;
-
-            var anyChanged = false;
-            for (var i = 0; i < costs.Length; i++)
-            {
-                var id = costs[i].itemId;
-                var cost = costs[i].amount;
-                if (cost <= 0) continue;
-                DeductUnchecked(id, cost, GetOrCreate(id));
-                anyChanged = true;
-            }
-
-            if (anyChanged) MarkDirty();
-            return true;
+            var totals = Aggregate(items);
+            var data = batch.Edit(this);
+            // Validate every balance before editing the draft, including overflow.
+            foreach (var pair in totals) checked { _ = Amount(data, pair.Key) + pair.Value; }
+            foreach (var pair in totals) Change(data, pair.Key, pair.Value);
         }
-
+        private static long Amount(InventorySaveDto data, string id)
+        {
+            if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("Item ID is required.", nameof(id));
+            return data.items.Find(x => x.id == id)?.amount ?? 0;
+        }
+        private void Change(InventorySaveDto data, string id, long delta)
+        {
+            var item = data.items.Find(x => x.id == id);
+            if (item == null) { item = new InventoryItemDto { id = id }; data.items.Add(item); }
+            var before = item.amount;
+            item.amount = checked(before + delta);
+            var cap = GetMaxCapacity(id);
+            if (cap <= 0) return;
+            if (item.amount >= cap) SetAnchor(data, id, 0);
+            else if (before >= cap) SetAnchor(data, id, _time.UtcNowSeconds);
+        }
+        private static void SetAnchor(InventorySaveDto data, string id, long time)
+        {
+            var anchor = data.regenAnchors.Find(x => x.id == id);
+            if (anchor == null) { anchor = new RegenAnchorDto { id = id }; data.regenAnchors.Add(anchor); }
+            anchor.anchorUtc = time;
+        }
         public void TickAllRegens()
         {
-            foreach (var kv in _regenRules)
+            if (!HasSnapshot) return;
+            foreach (var pair in _regenRules)
             {
-                var itemId = kv.Key;
-                var rule = kv.Value;
-                var maxCap = GetMaxCapacity(itemId);
-                if (maxCap <= 0) continue;
-
-                var prop = GetOrCreate(itemId);
-                _regenAnchors.TryGetValue(itemId, out var anchorUtc);
-
-                var eval = OfflineRegenClock.Evaluate(
-                    prop.CurrentValue,
-                    maxCap,
-                    rule.regenSeconds,
-                    anchorUtc,
-                    _time.UtcNowSeconds);
-
-                if (eval.NewAmount != prop.CurrentValue) prop.Value = eval.NewAmount;
-                if (eval.NewAnchorUtc != anchorUtc) _regenAnchors[itemId] = eval.NewAnchorUtc;
-                if (eval.Changed) MarkDirty();
-                GetOrCreateRegenCountdown(itemId).Value = eval.SecondsToNext;
+                var id = pair.Key;
+                var cap = GetMaxCapacity(id);
+                if (cap <= 0) continue;
+                var amount = Get(id);
+                var anchor = Data.regenAnchors.Find(x => x.id == id)?.anchorUtc ?? 0;
+                var eval = OfflineRegenClock.Evaluate(amount, cap, pair.Value.regenSeconds, anchor, _time.UtcNowSeconds);
+                if (eval.Changed) Mutate(data =>
+                {
+                    var item = data.items.Find(x => x.id == id);
+                    if (item == null) { item = new InventoryItemDto { id = id }; data.items.Add(item); }
+                    item.amount = eval.NewAmount;
+                    SetAnchor(data, id, eval.NewAnchorUtc);
+                });
+                GetOrCreateRegenCountdown(id).Value = eval.SecondsToNext;
             }
         }
 
+        protected override InventorySaveDto CreateDefaultData()
+        {
+            var result = new InventorySaveDto();
+            if (_settings.initialItems != null)
+                foreach (var item in _settings.initialItems)
+                {
+                    if (string.IsNullOrWhiteSpace(item.itemId) || item.amount < 0)
+                        throw new InvalidOperationException("Initial inventory entries require valid IDs and nonnegative amounts.");
+                    var existing = result.items.Find(x => x.id == item.itemId);
+                    if (existing == null) result.items.Add(new InventoryItemDto { id = item.itemId, amount = item.amount });
+                    else existing.amount = checked(existing.amount + item.amount);
+                }
+            return result;
+        }
+
+        protected override void Validate(InventorySaveDto data)
+        {
+            if (data.version > SchemaVersion) throw new NotSupportedException("Future inventory schema.");
+            if (data.items == null || data.regenAnchors == null) throw new InvalidOperationException("Inventory lists are required.");
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in data.items)
+                if (item == null || string.IsNullOrWhiteSpace(item.id) || item.amount < 0 || !ids.Add(item.id))
+                    throw new InvalidOperationException("Invalid or duplicate inventory entry.");
+            ids.Clear();
+            foreach (var anchor in data.regenAnchors)
+                if (anchor == null || string.IsNullOrWhiteSpace(anchor.id) || anchor.anchorUtc < 0 || !ids.Add(anchor.id))
+                    throw new InvalidOperationException("Invalid or duplicate regeneration anchor.");
+        }
         protected override void OnLoaded()
         {
-            _regenAnchors.Clear();
-            if (Data.regenAnchors != null)
-            {
-                for (var i = 0; i < Data.regenAnchors.Count; i++)
-                {
-                    var a = Data.regenAnchors[i];
-                    if (!string.IsNullOrEmpty(a.id)) _regenAnchors[a.id] = a.anchorUtc;
-                }
-            }
-
-            foreach (var prop in _items.Values) prop.Value = 0;
-
-            if (Data.items == null || Data.items.Count == 0)
-            {
-                if (_settings.initialItems != null)
-                {
-                    for (var i = 0; i < _settings.initialItems.Length; i++)
-                    {
-                        var item = _settings.initialItems[i];
-                        if (!string.IsNullOrEmpty(item.itemId) && item.amount > 0)
-                        {
-                            GetOrCreate(item.itemId).Value = item.amount;
-                        }
-                    }
-                }
-            }
-            else
-            {
-                for (var i = 0; i < Data.items.Count; i++)
-                {
-                    var dto = Data.items[i];
-                    if (!string.IsNullOrEmpty(dto.id)) GetOrCreate(dto.id).Value = dto.amount;
-                }
-            }
-
-            TickAllRegens();
-        }
-
-        protected override void OnBeforeSave()
-        {
-            Data.items.Clear();
-            foreach (var kv in _items)
-            {
-                Data.items.Add(new InventoryItemDto { id = kv.Key, amount = kv.Value.CurrentValue });
-            }
-
-            Data.regenAnchors.Clear();
-            foreach (var kv in _regenAnchors)
-            {
-                if (kv.Value > 0)
-                {
-                    Data.regenAnchors.Add(new RegenAnchorDto { id = kv.Key, anchorUtc = kv.Value });
-                }
-            }
+            foreach (var pair in _items) pair.Value.Value = Get(pair.Key);
+            foreach (var item in Data.items) GetOrCreate(item.id).Value = item.amount;
         }
 
         public void Dispose()
@@ -317,26 +259,11 @@ namespace HCGF.Template.Economy
             _secondsToNextRegen.Clear();
         }
 
-        private void DeductUnchecked(string itemId, long cost, ReactiveProperty<long> prop)
-        {
-            var hasRegen = _regenRules.ContainsKey(itemId);
-            var maxCap = hasRegen ? GetMaxCapacity(itemId) : 0;
-            var wasFull = hasRegen && maxCap > 0 && prop.CurrentValue >= maxCap;
-
-            prop.Value -= cost;
-
-            // Start the regen timer only when dropping from full -> below cap so an active timer is never reset.
-            if (wasFull && prop.CurrentValue < maxCap)
-            {
-                _regenAnchors[itemId] = _time.UtcNowSeconds;
-            }
-        }
-
         private ReactiveProperty<long> GetOrCreate(string itemId)
         {
             if (!_items.TryGetValue(itemId, out var prop))
             {
-                prop = new ReactiveProperty<long>(0);
+                prop = new ReactiveProperty<long>(Get(itemId));
                 _items.Add(itemId, prop);
             }
             return prop;

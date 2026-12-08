@@ -23,3 +23,7 @@ var res = await _http.GetAsync("/v1/config", cancellationToken: ct);
 // Non-idempotent POST (allowRetry = false by default)
 var receipt = await _http.PostJsonAsync<VerifyReq, VerifyRes>("/v1/iap/verify", req, cancellationToken: ct);
 ```
+
+## Credentials and retries
+
+Each call captures URL, default headers and request headers before awaiting; retries never pick up a different account's new default token. Authorization/Cookie/X-API-Key and configured sensitiveHeaders require the baseUrl origin and disable automatic redirects. Credentials require HTTPS, except loopback HTTP for reference tests. Public CDN requests may still use other origins. POST retry stays opt-in; idempotent retries must reuse the persisted operation ID and body. The owning coordinator still checks account/session/epoch before applying a callback.

@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using Game.Core;
@@ -24,6 +26,7 @@ namespace Game.Gameplay
         private readonly IAudioService _audio;
         private readonly IGameFlowNavigator _navigator;
         private bool _finished;
+        private bool _preloadPaused, _poolUsed, _audioUsed, _musicStarted, _recordingStarted, _hudRequested;
 
         [UnityEngine.Scripting.Preserve]
         public GameplayState(
@@ -51,6 +54,7 @@ namespace Game.Gameplay
         public async UniTask EnterAsync(CancellationToken cancellationToken)
         {
             _finished = false;
+            _preloadPaused = true;
             _preload.Pause();
 
             var levelNumber = _progression.CurrentLevel.CurrentValue;
@@ -59,10 +63,18 @@ namespace Game.Gameplay
             else
                 _session.StartLevel(levelNumber);
 
+            _poolUsed = true;
             await _pool.PrewarmAsync(GameplayHudPresenter.FloatingDamageLocation, 6, cancellationToken);
+            _audioUsed = true;
             await _audio.PreloadSfxAsync("Audio/Sfx/hit", cancellationToken);
+            _musicStarted = true;
             _audio.PlayMusicAsync("Audio/Music/battle", 0.3f, cancellationToken).Forget();
-            if (_recorder.IsSupported) _recorder.StartRecording(120);
+            if (_recorder.IsSupported)
+            {
+                _recordingStarted = true;
+                _recorder.StartRecording(120);
+            }
+            _hudRequested = true;
             await _ui.OpenAsync<GameplayHudPresenter>(cancellationToken);
         }
 
@@ -83,13 +95,33 @@ namespace Game.Gameplay
 
         public async UniTask ExitAsync(CancellationToken cancellationToken)
         {
-            _session.SetPaused(false);
-            if (_ui.IsOpen<GameplayPausePopupPresenter>())
-                await _ui.CloseAsync<GameplayPausePopupPresenter>(cancellationToken);
-            if (_recorder.IsRecording) _recorder.StopRecording();
-            _pool.TrimInactive();
-            _audio.ReleaseSfxCache();
-            await _ui.CloseAsync<GameplayHudPresenter>(cancellationToken);
+            // Cleanup is independent of the canceled request, attempts every acquired resource,
+            // and retains failed ownership flags so a repeated Exit can retry them.
+            var errors = new List<Exception>();
+            try { _session.SetPaused(false); } catch (Exception e) { errors.Add(e); }
+            try
+            {
+                if (_ui.IsOpen<GameplayPausePopupPresenter>())
+                    await _ui.CloseAsync<GameplayPausePopupPresenter>(CancellationToken.None);
+            }
+            catch (Exception e) { errors.Add(e); }
+            try
+            {
+                if (_hudRequested) await _ui.CloseAsync<GameplayHudPresenter>(CancellationToken.None);
+                _hudRequested = false;
+            }
+            catch (Exception e) { errors.Add(e); }
+            try
+            {
+                if (_recordingStarted && _recorder.IsRecording) _recorder.StopRecording();
+                _recordingStarted = false;
+            }
+            catch (Exception e) { errors.Add(e); }
+            try { if (_poolUsed) _pool.TrimInactive(); _poolUsed = false; } catch (Exception e) { errors.Add(e); }
+            try { if (_musicStarted) _audio.StopMusic(0f); _musicStarted = false; } catch (Exception e) { errors.Add(e); }
+            try { if (_audioUsed) _audio.ReleaseSfxCache(); _audioUsed = false; } catch (Exception e) { errors.Add(e); }
+            try { if (_preloadPaused) _preload.Resume(); _preloadPaused = false; } catch (Exception e) { errors.Add(e); }
+            if (errors.Count > 0) throw new AggregateException("Gameplay cleanup failed.", errors);
         }
 
         private void Finish(bool won)

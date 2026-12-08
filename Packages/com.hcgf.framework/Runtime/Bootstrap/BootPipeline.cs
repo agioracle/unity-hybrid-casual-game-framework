@@ -6,8 +6,6 @@ using Cysharp.Threading.Tasks;
 using HCGF.Core;
 using HCGF.Core.Events;
 using HCGF.Core.Lifecycle;
-using HCGF.Platform;
-using HCGF.UI;
 using VContainer;
 using VContainer.Unity;
 
@@ -16,16 +14,20 @@ namespace HCGF.Bootstrap
     /// <summary>
     /// VContainer <see cref="IAsyncStartable"/> entry point that executes all registered <see cref="IBootStep"/>s
     /// in ascending <see cref="IBootStep.Order"/>, publishes weighted <see cref="BootProgressEvent"/>s, retries
-    /// transient network steps, wires mini-game safe area, and finally hands control to <see cref="IGameEntry"/>.
+    /// transient network steps, and finally hands control to <see cref="IGameEntry"/>.
     /// </summary>
     [UnityEngine.Scripting.Preserve]
-    public sealed class BootPipeline : IAsyncStartable
+    public sealed class BootPipeline : IAsyncStartable, IDisposable
     {
         private readonly IReadOnlyList<IBootStep> _steps;
         private readonly IGameEntry _gameEntry;
-        private readonly IPlatformService _platform;
         private readonly IEventBus _bus;
-        private readonly FrameworkSettings _settings;
+        private readonly BootSettings _settings;
+        private readonly CancellationTokenSource _lifetime = new CancellationTokenSource();
+        private readonly UniTaskCompletionSource _finished = new UniTaskCompletionSource();
+        private bool _started;
+        private bool _stopping;
+        private bool _disposed;
 
         public const string MissingGameEntryMessage =
             "[HCGF.Bootstrap] Missing IGameEntry registration! Register your game's entry point inside ConfigureGame(IContainerBuilder), e.g.: " +
@@ -34,26 +36,66 @@ namespace HCGF.Bootstrap
         [UnityEngine.Scripting.Preserve]
         public BootPipeline(
             IEnumerable<IBootStep> steps,
-            IPlatformService platform,
             IEventBus bus,
-            FrameworkSettings settings,
+            BootSettings settings,
             IGameEntry gameEntry = null)
         {
             if (gameEntry == null)
                 throw new InvalidOperationException(MissingGameEntryMessage);
 
-            _steps = steps.OrderBy(s => s.Order).ToArray();
+            var registered = (steps ?? throw new ArgumentNullException(nameof(steps))).ToArray();
+            var seen = new List<IBootStep>();
+            double total = 0;
+            foreach (var step in registered)
+            {
+                if (step == null || string.IsNullOrWhiteSpace(step.Description)) throw new ArgumentException("Boot steps require a non-empty description.", nameof(steps));
+                if (seen.Any(previous => ReferenceEquals(previous, step))) throw new ArgumentException("Duplicate boot step instance: " + step.Description, nameof(steps));
+                seen.Add(step);
+                if (float.IsNaN(step.Weight) || float.IsInfinity(step.Weight) || step.Weight <= 0) throw new ArgumentException("Boot step weight must be finite and positive: " + step.Description, nameof(steps));
+                total += step.Weight;
+            }
+            if (total > float.MaxValue) throw new ArgumentException("Total boot weight overflows.", nameof(steps));
+            // Equal orders intentionally retain explicit registration order; no hidden dependency inference.
+            _steps = registered.OrderBy(s => s.Order).ToArray();
             _gameEntry = gameEntry;
-            _platform = platform;
-            _bus = bus;
-            _settings = settings;
+            _bus = bus ?? throw new ArgumentNullException(nameof(bus));
+            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         }
 
         public async UniTask StartAsync(CancellationToken cancellation)
         {
-            SafeAreaFitter.SafeAreaProvider = _platform.GetSafeArea;
-            SafeAreaFitter.InvalidateAll();
+            if (_stopping || _disposed) throw new ObjectDisposedException(nameof(BootPipeline));
+            if (_started) throw new InvalidOperationException("BootPipeline can only start once.");
+            _started = true;
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _lifetime.Token);
+            try { await RunAsync(linked.Token); }
+            finally { _finished.TrySetResult(); }
+        }
 
+        public void StopAccepting()
+        {
+            if (_stopping) return;
+            _stopping = true;
+            _lifetime.Cancel();
+        }
+
+        public UniTask DrainAsync()
+        {
+            StopAccepting();
+            return _started ? _finished.Task : UniTask.CompletedTask;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            StopAccepting();
+            _disposed = true;
+            _lifetime.Dispose();
+        }
+
+        private async UniTask RunAsync(CancellationToken cancellation)
+        {
+            cancellation.ThrowIfCancellationRequested();
             var totalWeight = 0f;
             for (var i = 0; i < _steps.Count; i++) totalWeight += Math.Max(0.01f, _steps[i].Weight);
             if (totalWeight <= 0f) totalWeight = 1f;
@@ -73,17 +115,17 @@ namespace HCGF.Bootstrap
                 // (avoids System.Progress<T>'s SynchronizationContext.Post allocation and out-of-order delivery).
                 var progress = Cysharp.Threading.Tasks.Progress.Create<float>(p =>
                 {
-                    var clamped = p < 0f ? 0f : p > 1f ? 1f : p;
+                    var clamped = float.IsNaN(p) ? 0f : p < 0f ? 0f : p > 1f ? 1f : p;
                     _bus.Publish(new BootProgressEvent(baseProgress + span * clamped, step.Description));
                 });
 
+                cancellation.ThrowIfCancellationRequested();
                 await ExecuteWithRetryAsync(step, progress, cancellation);
-                // Refresh safe area once Platform init finishes and mini-game window metrics become available.
-                if (step.Order == BootOrder.Platform) SafeAreaFitter.InvalidateAll();
+                cancellation.ThrowIfCancellationRequested();
                 completedWeight += stepWeight;
             }
 
-            SafeAreaFitter.InvalidateAll();
+            cancellation.ThrowIfCancellationRequested();
             _bus.Publish(new BootProgressEvent(1f, "Ready"));
             Log.Info("Boot", "All boot steps succeeded -> starting IGameEntry");
             await _gameEntry.OnBootCompletedAsync(cancellation);
@@ -92,10 +134,11 @@ namespace HCGF.Bootstrap
         private async UniTask ExecuteWithRetryAsync(IBootStep step, IProgress<float> progress, CancellationToken ct)
         {
             var attempts = 0;
-            var maxRetries = step.Retryable ? Math.Max(0, _settings.maxStepRetries) : 0;
+            var maxRetries = step.Retryable ? Math.Max(0, _settings.MaxStepRetries) : 0;
 
             while (true)
             {
+                ct.ThrowIfCancellationRequested();
                 attempts++;
                 try
                 {
@@ -115,7 +158,7 @@ namespace HCGF.Bootstrap
                         throw;
                     }
 
-                    var backoff = _settings.retryDelaySeconds * attempts;
+                    var backoff = _settings.RetryDelaySeconds * attempts;
                     Log.Warning("Boot", $"Step '{step.Description}' failed (attempt {attempts}), retrying in {backoff:0.0}s: {e.Message}");
                     if (backoff > 0f)
                     {

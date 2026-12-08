@@ -16,7 +16,8 @@
     "HCGF.Template.UI",
     "UniTask",
     "R3.Unity",
-    "UnityEngine.UI"
+    "UnityEngine.UI",
+    "HCGF.Template.Entitlements"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],

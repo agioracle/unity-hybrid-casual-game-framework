@@ -53,3 +53,7 @@ Run these **8 high-risk scenarios** on real iOS & Android devices (inside WeChat
 | 6 | **Overnight Background Resume (`LiveOps`)** | Leave mini-game in background across daily reset time (or advance test server clock + background/foreground); Daily Check-In and Daily Quest red-dots refresh automatically without restarting. |
 | 7 | **iOS Low-Memory Survival** | In a Development build, tap `GM -> [System] Trigger LowMemory Trim` 5 times during gameplay -> lobby transitions; zero missing sprites, zero audio mute lockups, and stable memory (`< 350 MB` on iOS mini-game). |
 | 8 | **Platform-Specific Review Gates (Douyin & Release)** | On Douyin: Sidebar entry navigates to sidebar and unlocks reward upon sidebar relaunch; `< 3s` round handles recorder gracefully. On Release package: GM pill is completely absent and `Validate Mini-Game Assets` passes with `0` errors/warnings. |
+
+## Snapshot persistence migration
+
+The save service now requires a ready player session and a confirming snapshot store. Related claims/rewards must use a detached SaveBatch and check the three-state commit result; old raw-KV cloud adapters are rejected. Progress reset preserves commercial and recovery records. See the [Save module](../Packages/com.hcgf.framework/Runtime/Save/README.md) for recovery, import watermarks and test storage isolation. Domain API migration is still in progress.

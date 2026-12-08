@@ -17,7 +17,7 @@ namespace HCGF.Platform
     /// enforces interstitial cooldowns, and tracks ad impressions in <see cref="IAnalyticsService"/>.
     /// </summary>
     [UnityEngine.Scripting.Preserve]
-    public sealed class AdsService : IAdsService
+    public sealed class AdsService : IAdsService, IAdsReadiness
     {
         private readonly IAdProvider _provider;
         private readonly IEventBus _bus;
@@ -25,29 +25,46 @@ namespace HCGF.Platform
         private readonly PlatformSettings _settings;
         private float _lastInterstitialTime = -999f;
         private bool _showing;
+        private bool _initialized;
+        private bool _initializationFailed;
+        private bool _stopping;
 
         [UnityEngine.Scripting.Preserve]
-        public AdsService(IAdProvider provider, IEventBus bus, IAnalyticsService analytics, PlatformSettings settings)
+        public AdsService(IAdProvider provider, IEventBus bus, IAnalyticsService analytics, PlatformSettings settings, bool requireInitialization = false)
         {
             _provider = provider;
             _bus = bus;
             _analytics = analytics;
-            _settings = settings;
+            _settings = settings; _initialized = !requireInitialization;
         }
 
-        public bool IsRewardedReady(string placement = "default") => !_showing && _provider.IsRewardedReady(placement);
+        internal void CompleteInitialization(bool succeeded) { _initialized = succeeded; _initializationFailed = !succeeded; }
+        public CapabilityReadiness GetRewardedReadiness(string placement = "default")
+        {
+            if (_stopping) return new CapabilityReadiness(CapabilityState.Disabled, "shutdown");
+            if (_initializationFailed) return new CapabilityReadiness(CapabilityState.Unavailable, "ad_initialization_failed");
+            if (!_initialized) return new CapabilityReadiness(CapabilityState.Initializing, "ad_initializing");
+            if (_showing) return new CapabilityReadiness(CapabilityState.Busy, "ad_showing");
+            return _provider.IsRewardedReady(placement) ? new CapabilityReadiness(CapabilityState.Ready) :
+                new CapabilityReadiness(CapabilityState.Unavailable, "placement_not_ready");
+        }
+        public void StopAccepting() => _stopping = true;
+        public async UniTask DrainAsync() { while (_showing) await UniTask.Yield(); }
+
+        public bool IsRewardedReady(string placement = "default") => _initialized && !_stopping && !_showing && _provider.IsRewardedReady(placement);
 
         public async UniTask<AdResult> ShowRewardedAsync(string placement = "default", CancellationToken cancellationToken = default)
         {
+            if (!_initialized || _stopping) return AdResult.NotReady;
             if (_showing) return AdResult.Failed;
             if (!_provider.IsRewardedReady(placement)) return AdResult.NotReady;
 
             _showing = true;
-            _bus.Publish(new AudioInterruptEvent(true));
+            NotifyAudio(true);
             try
             {
                 var result = await _provider.ShowRewardedAsync(placement, cancellationToken);
-                _analytics.Track("ad_rewarded", new Dictionary<string, object>
+                TrackResult("ad_rewarded", new Dictionary<string, object>
                 {
                     ["placement"] = placement,
                     ["result"] = result.ToString(),
@@ -62,12 +79,13 @@ namespace HCGF.Platform
             finally
             {
                 _showing = false;
-                _bus.Publish(new AudioInterruptEvent(false));
+                NotifyAudio(false);
             }
         }
 
         public UniTask<AdResult> TryShowInterstitialAsync(string placement = "default", CancellationToken cancellationToken = default)
         {
+            if (!_initialized || _stopping) return UniTask.FromResult(AdResult.NotReady);
             if (_showing) return UniTask.FromResult(AdResult.Failed);
             if (Time.realtimeSinceStartup - _lastInterstitialTime < _settings.interstitialCooldownSeconds)
                 return UniTask.FromResult(AdResult.Cooldown);
@@ -77,12 +95,13 @@ namespace HCGF.Platform
 
         public async UniTask<AdResult> ShowInterstitialAsync(string placement = "default", CancellationToken cancellationToken = default)
         {
+            if (!_initialized || _stopping) return AdResult.NotReady;
             if (_showing) return AdResult.Failed;
             if (!_provider.IsInterstitialReady(placement))
                 return AdResult.NotReady;
 
             _showing = true;
-            _bus.Publish(new AudioInterruptEvent(true));
+            NotifyAudio(true);
             try
             {
                 var result = await _provider.ShowInterstitialAsync(placement, cancellationToken);
@@ -90,7 +109,7 @@ namespace HCGF.Platform
                 {
                     _lastInterstitialTime = Time.realtimeSinceStartup;
                 }
-                _analytics.Track("ad_interstitial", new Dictionary<string, object>
+                TrackResult("ad_interstitial", new Dictionary<string, object>
                 {
                     ["placement"] = placement,
                     ["result"] = result.ToString(),
@@ -100,11 +119,22 @@ namespace HCGF.Platform
             finally
             {
                 _showing = false;
-                _bus.Publish(new AudioInterruptEvent(false));
+                NotifyAudio(false);
             }
         }
 
-        public void ShowBanner(string placement = "default") => _provider.ShowBanner(placement);
+        private void NotifyAudio(bool interrupted)
+        {
+            try { _bus.Publish(new AudioInterruptEvent(interrupted)); }
+            catch (Exception e) { Log.Warning("Ads", "Audio notification failed: " + e.GetType().Name); }
+        }
+        private void TrackResult(string name, IReadOnlyDictionary<string, object> properties)
+        {
+            try { _analytics.Track(name, properties); }
+            catch (Exception e) { Log.Warning("Ads", "Analytics notification failed: " + e.GetType().Name); }
+        }
+
+        public void ShowBanner(string placement = "default") { if (_initialized && !_stopping) _provider.ShowBanner(placement); }
         public void HideBanner() => _provider.HideBanner();
     }
 

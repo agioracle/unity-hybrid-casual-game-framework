@@ -4,6 +4,7 @@ using System.Threading;
 using Cysharp.Threading.Tasks;
 using HCGF.Core;
 using HCGF.Core.Events;
+using HCGF.Core.Identity;
 using HCGF.Core.Lifecycle;
 using HCGF.Core.Storage;
 
@@ -27,179 +28,328 @@ namespace HCGF.Save
     public interface ISaveService
     {
         bool IsLoaded { get; }
+        bool RecoveryRequired { get; }
+        SaveSnapshot CommittedSnapshot { get; }
         void Register(ISaveable saveable);
         void LoadAll();
-
-        /// <summary>Writes only models that changed since the last save.</summary>
         void SaveDirty();
-
         void SaveAll();
-
-        /// <summary>Deletes every registered key (GDPR "delete my data", debug menu).</summary>
+        SaveBatch BeginBatch();
+        SaveCommitResult Commit(SaveBatch batch);
+        SaveCommitResult RecoverPending();
+        SaveCommitResult ResetProgress(SaveScope scope, long epoch);
+        [Obsolete("Use ResetProgress with captured scope/epoch. This does not delete accounts, orders or paid assets.")]
         void DeleteAll();
     }
 
-    /// <summary>
-    /// Coordinates persistence of all <see cref="ISaveable"/> models: loads them during boot, autosaves dirty
-    /// models periodically and on pause/quit (mini games are frequently killed in background without a quit callback).
-    /// </summary>
     [UnityEngine.Scripting.Preserve]
     public sealed class SaveService : ISaveService, IDisposable
     {
-        private readonly IKeyValueStorage _storage;
+        private readonly IKeyValueStorage _legacy;
         private readonly ISerializer _serializer;
         private readonly SaveSettings _settings;
-        private readonly ICloudSaveSync _cloudSync;
-        private readonly List<ISaveable> _saveables = new List<ISaveable>(16);
+        private readonly ISaveSnapshotStore _store;
+        private readonly IPlayerSession _session;
+        private readonly List<ISnapshotSaveable> _models = new List<ISnapshotSaveable>();
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private readonly IDisposable _pauseSubscription;
         private readonly IDisposable _quitSubscription;
-        private bool _pushInFlight;
-        private bool _pushQueued;
+        private SnapshotJournal _journal;
+        private SaveCommitCoordinator _commits;
+        private PlayerSessionSnapshot _owner;
+        private bool _loading;
+        private bool _stopping;
+        private bool _disposed;
+        private bool _loadFailed;
+        private bool _autoSaveStarted;
+        private SnapshotJournal _stagedJournal;
+        private SaveScope _stagedScope;
+        public bool IsLoaded { get; private set; }
+        public bool RecoveryRequired => _loadFailed || (_commits?.RecoveryRequired ?? false);
+        public SaveSnapshot CommittedSnapshot => _journal?.Committed;
 
         [UnityEngine.Scripting.Preserve]
-        public SaveService(
-            IKeyValueStorage storage,
-            ISerializer serializer,
-            IEventBus bus,
-            SaveSettings settings,
-            ICloudSaveSync cloudSync = null)
+        public SaveService(IKeyValueStorage storage, ISerializer serializer, IEventBus bus, SaveSettings settings,
+            ISaveSnapshotStore snapshotStore, IPlayerSession session, ICloudSaveSync cloudSync = null)
         {
-            _storage = storage;
-            _serializer = serializer;
-            _settings = settings;
-            _cloudSync = cloudSync;
-            _pauseSubscription = bus.Subscribe<AppPauseEvent>(e => { if (e.IsPaused) SaveDirty(); });
-            _quitSubscription = bus.Subscribe<AppQuitEvent>(_ => SaveDirty());
+            _legacy = storage ?? throw new ArgumentNullException(nameof(storage));
+            _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
+            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _store = snapshotStore ?? throw new ArgumentNullException(nameof(snapshotStore));
+            _session = session ?? throw new ArgumentNullException(nameof(session));
+            if (cloudSync != null && !(cloudSync is NullCloudSaveSync))
+                throw new NotSupportedException("Legacy ICloudSaveSync writes raw KV and cannot run with snapshot saves. Upgrade the cloud adapter.");
+            _pauseSubscription = bus.Subscribe<AppPauseEvent>(e => { if (e.IsPaused) TryAutoSave(); });
+            _quitSubscription = bus.Subscribe<AppQuitEvent>(_ => TryAutoSave());
         }
-
-        public bool IsLoaded { get; private set; }
-
         public void Register(ISaveable saveable)
         {
+            EnsureAlive();
+            if (_loading || _stopping || RecoveryRequired) throw new InvalidOperationException("Cannot register during save loading/shutdown/recovery.");
             if (saveable == null) throw new ArgumentNullException(nameof(saveable));
-            if (_saveables.Contains(saveable)) return;
-
-            var key = saveable.SaveKey;
-            if (string.IsNullOrWhiteSpace(key))
+            if (!(saveable is ISnapshotSaveable model)) throw new NotSupportedException("Implement the snapshot model SPI: " + saveable.GetType().FullName);
+            if (_models.Contains(model)) return;
+            if (string.IsNullOrWhiteSpace(model.SaveKey) || string.IsNullOrWhiteSpace(model.ModuleId) || model.SchemaVersion < 1)
+                throw new ArgumentException("SaveKey, ModuleId and schema must be valid.", nameof(saveable));
+            if (_models.Exists(m => m.SaveKey == model.SaveKey)) throw new InvalidOperationException("Duplicate SaveKey '" + model.SaveKey + "'.");
+            if (IsLoaded) RequireCurrent();
+            model.Bind(this, RequireModelMutation, _serializer);
+            if (IsLoaded)
             {
-                throw new ArgumentException(
-                    $"[HCGF.Save] Saveable model '{saveable.GetType().FullName}' has a null or empty SaveKey.",
-                    nameof(saveable));
-            }
-
-            for (var i = 0; i < _saveables.Count; i++)
-            {
-                if (string.Equals(_saveables[i].SaveKey, key, StringComparison.Ordinal))
+                RequireCurrent();
+                var entry = _journal.Committed.entries.Find(e => e.saveKey == model.SaveKey);
+                if (entry != null)
                 {
-                    throw new InvalidOperationException(
-                        $"[HCGF.Save] Duplicate SaveKey '{key}' detected between '{_saveables[i].GetType().FullName}' and '{saveable.GetType().FullName}'. " +
-                        "Every SaveableModel must declare a unique SaveKey to prevent silent save data overwrite.");
-                }
-            }
-
-            _saveables.Add(saveable);
-            if (IsLoaded) saveable.Load(_storage, _serializer); // late registration (e.g. scene-scoped models)
-        }
-
-        public void LoadAll()
-        {
-            for (var i = 0; i < _saveables.Count; i++) _saveables[i].Load(_storage, _serializer);
-            if (!IsLoaded && _settings.autoSaveInterval > 0) AutoSaveLoopAsync(_cts.Token).Forget();
-            IsLoaded = true;
-            Log.Info("Save", $"Loaded {_saveables.Count} saveables");
-        }
-
-        public void SaveDirty()
-        {
-            if (!IsLoaded) return; // never overwrite real data with defaults before load
-            var any = false;
-            for (var i = 0; i < _saveables.Count; i++)
-            {
-                if (!_saveables[i].IsDirty) continue;
-                _saveables[i].Save(_storage, _serializer);
-                any = true;
-            }
-            if (any)
-            {
-                _storage.Flush();
-                ScheduleCloudPush();
-            }
-        }
-
-        public void SaveAll()
-        {
-            if (!IsLoaded) return;
-            for (var i = 0; i < _saveables.Count; i++) _saveables[i].Save(_storage, _serializer);
-            _storage.Flush();
-            ScheduleCloudPush();
-        }
-
-        public void DeleteAll()
-        {
-            for (var i = 0; i < _saveables.Count; i++)
-            {
-                var key = _saveables[i].SaveKey;
-                _storage.Delete(key);
-                _storage.Delete($"{key}.bak");
-            }
-            _storage.Flush();
-            for (var i = 0; i < _saveables.Count; i++) _saveables[i].Reset();
-        }
-
-        public void Dispose()
-        {
-            SaveDirty();
-            _cts.Cancel();
-            _cts.Dispose();
-            _pauseSubscription.Dispose();
-            _quitSubscription.Dispose();
-        }
-
-        // Coalesce bursty local saves so at most one cloud push runs at a time, followed by one catch-up push if needed.
-        private void ScheduleCloudPush()
-        {
-            if (_cloudSync == null || !_cloudSync.IsAvailable || _cts.IsCancellationRequested) return;
-            _pushQueued = true;
-            if (!_pushInFlight) PushCloudLoopAsync(_cts.Token).Forget();
-        }
-
-        private async UniTaskVoid PushCloudLoopAsync(CancellationToken ct)
-        {
-            _pushInFlight = true;
-            try
-            {
-                while (_pushQueued && !ct.IsCancellationRequested)
-                {
-                    _pushQueued = false;
-                    try
+                    if (entry.moduleId != model.ModuleId) throw new InvalidOperationException("SaveKey changed module ownership.");
+                    var prepared = model.PrepareInstall(entry.payload, entry.schemaVersion, _serializer);
+                    if (entry.schemaVersion < model.SchemaVersion)
                     {
-                        await _cloudSync.PushAsync(_storage, ct);
-                    }
-                    catch (OperationCanceledException)
-                    {
+                        var payload = model.UpgradePayload(entry.payload, entry.schemaVersion, _serializer);
+                        _models.Add(model);
+                        try
+                        {
+                            var batch = _commits.BeginBatch();
+                            batch.Drafts.Add(model, new SaveBatch.Draft(model.Revision, prepared, () => payload));
+                            RequireCommitted(_commits.Commit(batch));
+                        }
+                        catch { _loadFailed = true; throw; }
                         return;
                     }
-                    catch (Exception ex)
+                    ValidateModelPolicy(entry, model);
+                    try { model.Install(prepared); }
+                    catch { _loadFailed = true; throw; }
+                    Publish(model);
+                }
+                else
+                {
+                    // Persist the initialized entry before making it available; no legacy import after the watermark.
+                    var payload = model.DefaultPayload(_serializer);
+                    var prepared = model.PrepareInstall(payload, model.SchemaVersion, _serializer);
+                    _models.Add(model);
+                    try
                     {
-                        Log.Warning("Save", $"Cloud save push failed: {ex.Message}");
+                        var batch = _commits.BeginBatch();
+                        batch.Drafts.Add(model, new SaveBatch.Draft(model.Revision, prepared, () => payload));
+                        RequireCommitted(_commits.Commit(batch));
                     }
+                    catch { _loadFailed = true; throw; }
+                    return;
                 }
             }
-            finally
-            {
-                _pushInFlight = false;
-            }
+            _models.Add(model);
         }
-
+        public void LoadAll()
+        {
+            EnsureAlive();
+            if (IsLoaded) { RequireCurrent(); return; }
+            if (_loading || _stopping || _loadFailed) throw new InvalidOperationException("Save load already started or failed; create a new scope for recovery.");
+            _owner = _session.Current;
+            if (!_owner.IsReady) throw new InvalidOperationException("Player identity must be ready before loading saves.");
+            _loading = true;
+            try
+            {
+                var legacyCodec = new IntegritySerializer(_serializer, _settings.integritySalt, true, true);
+                _journal = new FormatImport(_store, _owner.Scope, _legacy, legacyCodec, _serializer, _settings.integritySalt).Open(_models, !_owner.IsAuthenticated && !_owner.Scope.OwnerId.StartsWith("account:", StringComparison.Ordinal));
+                if (_journal.RecoveryRequired) throw new InvalidOperationException("A snapshot slot is damaged; reconcile before opening gameplay writes.");
+                var snapshot = _journal.Committed;
+                var prepared = new Dictionary<ISnapshotSaveable, object>();
+                var missing = false;
+                foreach (var model in _models)
+                {
+                    var entry = snapshot.entries.Find(e => e.saveKey == model.SaveKey);
+                    if (entry != null && entry.moduleId != model.ModuleId) throw new InvalidOperationException("SaveKey changed module ownership.");
+                    if (entry == null)
+                    {
+                        entry = new SnapshotEntry { moduleId = model.ModuleId, saveKey = model.SaveKey, schemaVersion = model.SchemaVersion,
+                            resetPolicy = model.ResetPolicy, syncEligible = model.SyncEligible, payload = model.DefaultPayload(_serializer) };
+                        snapshot.entries.Add(entry); missing = true;
+                    }
+                    else if (entry.schemaVersion < model.SchemaVersion)
+                    {
+                        entry.payload = model.UpgradePayload(entry.payload, entry.schemaVersion, _serializer);
+                        entry.schemaVersion = model.SchemaVersion;
+                        entry.syncEligible = model.SyncEligible; entry.resetPolicy = model.ResetPolicy;
+                        missing = true;
+                    }
+                    ValidateModelPolicy(entry, model);
+                    prepared.Add(model, model.PrepareInstall(entry.payload, entry.schemaVersion, _serializer));
+                }
+                if (missing) RequireCommitted(_journal.Commit(snapshot));
+                foreach (var pair in prepared) pair.Key.Install(pair.Value);
+                _commits = new SaveCommitCoordinator(_journal, _serializer, _models);
+                IsLoaded = true;
+                foreach (var pair in prepared) Publish(pair.Key);
+                if (!_autoSaveStarted && _settings.autoSaveInterval > 0)
+                { _autoSaveStarted = true; AutoSaveLoopAsync(_cts.Token).Forget(); }
+                Log.Info("Save", $"Loaded {_models.Count} snapshot models");
+            }
+            catch { IsLoaded = false; _loadFailed = true; throw; }
+            finally { _loading = false; }
+        }
+        public SaveBatch BeginBatch() { RequireCurrent(); return _commits.BeginBatch(); }
+        public SaveCommitResult Commit(SaveBatch batch)
+        {
+            RequireCurrent();
+            if (batch == null) throw new ArgumentNullException(nameof(batch));
+            return _commits.Commit(batch);
+        }
+        public SaveCommitResult RecoverPending()
+        {
+            RequireCurrent(allowRecovery: true);
+            return _commits.Recover();
+        }
+        public void SaveDirty()
+        {
+            RequireCurrent();
+            if (_models.Exists(m => m.IsDirty) || _models.Exists(m => !_journal.Committed.entries.Exists(e => e.saveKey == m.SaveKey)))
+                RequireCommitted(_commits.Commit(null));
+        }
+        public void SaveAll() { RequireCurrent(); RequireCommitted(_commits.Commit(null, true)); }
+        public SaveCommitResult ResetProgress(SaveScope scope, long epoch)
+        {
+            RequireCurrent();
+            if (scope != _owner.Scope || epoch != _journal.Committed.epoch) throw new InvalidOperationException("Stale or foreign reset request.");
+            return _commits.Commit(null, resetProgress: true);
+        }
+        [Obsolete("Use ResetProgress with captured scope/epoch. Protected and paid records are preserved.")]
+        public void DeleteAll() { RequireCurrent(); RequireCommitted(ResetProgress(_owner.Scope, _journal.Committed.epoch)); }
+        // Narrow friend-assembly SPI for the account coordinator; never exposed on ISaveService.
+        internal SaveCommitResult CommitRecoveryRecord(SaveScope scope, ProtectedSaveRecord record)
+        {
+            EnsureAlive();
+            if (!IsLoaded || _stopping || RecoveryRequired || _owner.Scope != scope || _session.Current.Scope != scope)
+                throw new InvalidOperationException("Recovery record belongs to an unavailable scope.");
+            var batch = _commits.BeginBatch(); batch.RecoveryRecord = record;
+            return _commits.Commit(batch);
+        }
+        internal void StageMigratedScope(SaveScope target, IEnumerable<SnapshotEntry> entries, long epoch,
+            SnapshotSyncMetadata metadata, ProtectedSaveRecord receipt)
+        {
+            EnsureAlive();
+            // Upgrade the target's schema and ownership/sync policy before considering any remote payload.
+            PrepareAccountScope(target);
+            var journal = _stagedJournal;
+            var existing = journal.Committed.recovery.Find(r => r.kind == receipt.kind && r.id == receipt.id);
+            if (existing != null)
+            {
+                if (existing.payload != receipt.payload) throw new InvalidOperationException("Migration receipt changed.");
+                return; // Already staged: do not replay over newer target progress.
+            }
+            if (journal.Committed.recovery.Exists(r => r.blocksReset || r.blocksWrites))
+                throw new InvalidOperationException("Resolve target recovery records before migration application.");
+            foreach (var entry in entries)
+            {
+                var model = _models.Find(m => m.SaveKey == entry.saveKey);
+                if (model != null) model.PrepareInstall(entry.payload, entry.schemaVersion, _serializer);
+            }
+            var commits = new SaveCommitCoordinator(journal, _serializer, new List<ISnapshotSaveable>());
+            var batch = commits.BeginBatch(); batch.ApplyRemoteEntries(entries, epoch);
+            batch.SetSyncMetadata(metadata); batch.RecoveryRecord = receipt;
+            RequireCommitted(commits.Commit(batch));
+        }
+        /// <summary>Validate and initialize the target without importing installation-wide legacy keys or changing live models.</summary>
+        internal void PrepareAccountScope(SaveScope target)
+        {
+            EnsureAlive();
+            if (_stagedJournal == null || _stagedScope != target)
+            {
+                var codec = new IntegritySerializer(_serializer, _settings.integritySalt, true, true);
+                _stagedJournal = new FormatImport(_store, target, _legacy, codec, _serializer, _settings.integritySalt).Open(_models, false);
+                _stagedScope = target;
+            }
+            var journal = _stagedJournal;
+            if (journal.RecoveryRequired && journal.PendingCommitId != null) RequireCommitted(journal.RecoverPending());
+            if (journal.RecoveryRequired) throw new InvalidOperationException("Target save requires recovery.");
+            var candidate = journal.Committed; var changed = false;
+            if (candidate.recovery.Exists(r => r.blocksWrites)) throw new InvalidOperationException("Target owner is frozen by a migration.");
+            foreach (var model in _models)
+            {
+                var entry = candidate.entries.Find(e => e.saveKey == model.SaveKey);
+                if (entry == null)
+                {
+                    entry = new SnapshotEntry { moduleId = model.ModuleId, saveKey = model.SaveKey, schemaVersion = model.SchemaVersion,
+                        resetPolicy = model.ResetPolicy, syncEligible = model.SyncEligible, payload = model.DefaultPayload(_serializer) };
+                    candidate.entries.Add(entry); changed = true;
+                }
+                if (entry.moduleId != model.ModuleId) throw new InvalidOperationException("Target save module mismatch.");
+                if (entry.schemaVersion < model.SchemaVersion)
+                { entry.payload = model.UpgradePayload(entry.payload, entry.schemaVersion, _serializer); entry.schemaVersion = model.SchemaVersion; entry.syncEligible = model.SyncEligible; entry.resetPolicy = model.ResetPolicy; changed = true; }
+                ValidateModelPolicy(entry, model);
+                model.PrepareInstall(entry.payload, entry.schemaVersion, _serializer);
+            }
+            if (changed) RequireCommitted(journal.Commit(candidate));
+        }
+        internal SaveCommitResult RecoverCoordination(SaveScope source)
+        {
+            EnsureAlive();
+            if (_loadFailed || _stopping || !IsLoaded || _owner.Scope != source || _session.Current.Scope != source ||
+                (_session.Current.State != PlayerSessionState.Ready && _session.Current.State != PlayerSessionState.Transitioning))
+                throw new InvalidOperationException("Cannot recover this account transition.");
+            return _commits.Recover();
+        }
+        internal void RebindCurrentSession()
+        {
+            EnsureAlive();
+            if (RecoveryRequired || _stopping || !_session.Current.IsReady || _models.Exists(m => m.IsDirty))
+                throw new InvalidOperationException("Drain the old scope before rebinding.");
+            _stagedJournal = null;
+            IsLoaded = false;
+            LoadAll(); // Same model instances; install every DTO before publishing refreshed projections.
+        }
+        public void StopAccepting() { _stopping = true; _cts.Cancel(); }
+        public UniTask DrainAsync()
+        {
+            FlushForShutdown();
+            return UniTask.CompletedTask;
+        }
+        private void FlushForShutdown()
+        {
+            if (IsLoaded && !RecoveryRequired && _models.Exists(m => m.IsDirty)) RequireCommitted(_commits.Commit(null));
+            if (RecoveryRequired) throw new InvalidOperationException("Save shutdown requires persistence recovery.");
+        }
+        public void Dispose()
+        {
+            if (_disposed) return;
+            try { StopAccepting(); FlushForShutdown(); }
+            finally { _disposed = true; _cts.Dispose(); _pauseSubscription.Dispose(); _quitSubscription.Dispose(); }
+        }
+        private void RequireCurrent(bool allowRecovery = false)
+        {
+            EnsureAlive();
+            if (!IsLoaded || _loading || _stopping || !_session.IsCurrent(_owner) || (!allowRecovery && (RecoveryRequired || (_journal?.Committed?.recovery.Exists(r => r.blocksWrites) ?? false))))
+                throw new InvalidOperationException("Save scope is not ready/current or requires recovery.");
+        }
+        private static void ValidateModelPolicy(SnapshotEntry entry, ISnapshotSaveable model)
+        {
+            if (entry.syncEligible != model.SyncEligible || entry.resetPolicy != model.ResetPolicy)
+                throw new InvalidOperationException("Save model policy changed without a schema migration: " + model.SaveKey);
+        }
+        private static void Publish(ISnapshotSaveable model)
+        {
+            try { model.Publish(); } catch (Exception ex) { Log.Warning("Save", "Loaded model projection failed: " + ex.Message); }
+        }
+        private void EnsureAlive() { MainThreadGuard.Require(); if (_disposed) throw new ObjectDisposedException(nameof(SaveService)); }
+        private void RequireModelMutation()
+        {
+            RequireCurrent();
+            if (_commits.IsBusy) throw new InvalidOperationException("Model mutation during save commit is forbidden.");
+        }
+        private static void RequireCommitted(SaveCommitResult result)
+        {
+            if (result.Status != SaveCommitStatus.Committed) throw new InvalidOperationException("Save persistence is " + result.Status + "; commitId=" + result.CommitId);
+        }
+        private void TryAutoSave()
+        {
+            if (!IsLoaded || _stopping || RecoveryRequired || (_journal?.Committed?.recovery.Exists(r => r.blocksWrites) ?? false)) return;
+            try { SaveDirty(); } catch (Exception ex) { Log.Warning("Save", "Autosave deferred: " + ex.Message); }
+        }
         private async UniTaskVoid AutoSaveLoopAsync(CancellationToken ct)
         {
             var interval = TimeSpan.FromSeconds(_settings.autoSaveInterval);
             while (!ct.IsCancellationRequested)
             {
-                var cancelled = await UniTask.Delay(interval, ignoreTimeScale: true, cancellationToken: ct).SuppressCancellationThrow();
-                if (cancelled) return;
-                SaveDirty();
+                if (await UniTask.Delay(interval, ignoreTimeScale: true, cancellationToken: ct).SuppressCancellationThrow()) return;
+                TryAutoSave();
             }
         }
     }
@@ -208,41 +358,15 @@ namespace HCGF.Save
     public sealed class SaveBootStep : IBootStep
     {
         private readonly ISaveService _save;
-        private readonly IKeyValueStorage _storage;
-        private readonly ICloudSaveSync _cloudSync;
-
         [UnityEngine.Scripting.Preserve]
-        public SaveBootStep(ISaveService save, IKeyValueStorage storage, ICloudSaveSync cloudSync = null)
-        {
-            _save = save;
-            _storage = storage;
-            _cloudSync = cloudSync;
-        }
-
+        public SaveBootStep(ISaveService save) { _save = save; }
         public int Order => BootOrder.Save;
         public string Description => "Loading progress";
         public float Weight => 0.5f;
         public bool Retryable => false;
-
-        public async UniTask ExecuteAsync(IProgress<float> progress, CancellationToken cancellationToken)
+        public UniTask ExecuteAsync(IProgress<float> progress, CancellationToken cancellationToken)
         {
-            if (_cloudSync != null && _cloudSync.IsAvailable)
-            {
-                try
-                {
-                    await _cloudSync.PullAsync(_storage, cancellationToken);
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    Log.Warning("Save", $"Cloud save pull skipped (continuing offline): {ex.Message}");
-                }
-            }
-
-            _save.LoadAll();
+            cancellationToken.ThrowIfCancellationRequested(); _save.LoadAll(); return UniTask.CompletedTask;
         }
     }
 }

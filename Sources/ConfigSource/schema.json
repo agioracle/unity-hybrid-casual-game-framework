@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "name": "LevelConfigEntry",
+      "fields": [
+        {
+          "name": "level",
+          "type": "int",
+          "default": 1
+        },
+        {
+          "name": "bossNameKey",
+          "type": "string",
+          "default": "boss.slime"
+        },
+        {
+          "name": "bossHp",
+          "type": "int",
+          "default": 85
+        },
+        {
+          "name": "timeLimitSeconds",
+          "type": "float",
+          "default": 15
+        },
+        {
+          "name": "rewardCoins",
+          "type": "long",
+          "default": 50
+        }
+      ]
+    },
+    {
+      "name": "ShopOfferConfig",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "titleKey",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "costItemId",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "costAmount",
+          "type": "long",
+          "default": 0
+        },
+        {
+          "name": "rewardItemId",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "rewardAmount",
+          "type": "long",
+          "default": 0
+        },
+        {
+          "name": "isNoAdsIap",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "name": "isFree",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "LocalizationEntryDto",
+      "fields": [
+        {
+          "name": "key",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "default": ""
+        }
+      ]
+    }
+  ],
+  "tables": [
+    {
+      "name": "LevelConfigTable",
+      "row": "LevelConfigEntry",
+      "member": "levels",
+      "file": "levels.json",
+      "constant": "LevelsLocation",
+      "location": "Configs/Tables/levels",
+      "manifestField": "levelsJson"
+    },
+    {
+      "name": "ShopConfigTable",
+      "row": "ShopOfferConfig",
+      "member": "offers",
+      "file": "shop.json",
+      "constant": "ShopLocation",
+      "location": "Configs/Tables/shop",
+      "manifestField": "shopJson"
+    }
+  ],
+  "localization": {
+    "name": "LocalizationTableDto",
+    "row": "LocalizationEntryDto",
+    "member": "entries",
+    "bindings": [
+      {
+        "field": "locEnJson",
+        "file": "loc_en.json"
+      },
+      {
+        "field": "locZhJson",
+        "file": "loc_zh.json"
+      }
+    ]
+  }
+}

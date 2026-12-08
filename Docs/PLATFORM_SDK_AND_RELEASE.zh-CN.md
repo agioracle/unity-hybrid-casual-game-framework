@@ -8,7 +8,7 @@
 
 ## 1. 原生 App（iOS / Android）接入正式商业化 SDK
 
-编辑器与 Development 构建下，`PlatformInstaller` 注册本地桩实现（`MockAdProvider`、`MockIapService`、`DebugAnalyticsService`）。在 **Release 构建**中，两者的默认策略均为 `ReleaseMockPolicy.FailClosedInRelease`——运行时**安全拒绝（绝不免费白嫖或发放模拟广告奖励）**，同时**不阻断“先只接广告测试玩法、暂未接入 IAP”的测试发版**。待对应商业化通道准备正式上线时，将 `PlatformSettings.releaseAdsPolicy` / `releaseIapPolicy` 切换为 `ReleaseMockPolicy.RequireProductionAdapter`，`HcgfBuildPreprocessor` 即会在未配置真实适配器时阻断 Release 构建。纯 IAA 项目也可显式注册 `NullIapService`。
+`PlatformInstaller` 默认安装宿主与广告，不注册或初始化支付。纯 IAA 无需 NullIap；IAP-only 可用 `installAds: false`。广告替身仍受 ReleaseMockPolicy 约束。新的支付路径必须显式安装已核验的 Purchases 处理器，旧 IIapService 不再驱动模板发货。
 
 接入正式 SDK 时，只需在 `GameLifetimeScope.ConfigureGame(builder)` 末尾注册真实适配器覆盖默认实现（VContainer 对同一接口取最后一次注册生效）：
 
@@ -18,22 +18,11 @@
 builder.Register<AppLovinMaxAdProvider>(Lifetime.Singleton).As<IAdProvider>();
 ```
 
-### 1.2 内购、幂等发货与挂起订单恢复（`IIapService` + `IHttpService`）
-仅关闭网络重试（`allowRetry: false`）**不足以**防止商店重放订单或“扣款成功但落盘前闪退”导致的重复发奖与丢单。HCGF 在 `IIapService` 与 `MonetizationService` 之间定义了最小交易闭环协议：
-1. **持久化去重**：基于 `MonetizationModel.HasProcessedTransaction(txId)` 拦截同一订单重放，绝不重复发货；
-2. **先发货落盘**：发放道具/权益后立即执行 `SaveService.SaveDirty()` 落盘；
-3. **落盘后完单**：持久化完成后再调用 `IIapService.ConfirmPurchaseAsync(txId)` 通知平台完单（Acknowledge / FinishTransaction）；
-4. **挂起单恢复**：启动/登录时调用 `_monetization.RecoverPendingPurchasesAsync(...)` 拉取 `IIapService.QueryPendingPurchasesAsync()` 中的未完结订单并幂等补发。
+### 1.2 核验购买与可恢复发货
 
-向后端发送内购凭据校验请求时，同样保持 `allowRetry: false`（`IHttpService.PostJsonAsync` 默认值）并配合服务端订单号幂等校验：
-```csharp
-var verifyRes = await _http.PostJsonAsync<ReceiptVerifyReq, ReceiptVerifyResp>(
-    "/api/v1/iap/verify",
-    new ReceiptVerifyReq { productId = productId, receipt = rawReceipt },
-    allowRetry: false,
-    cancellationToken: ct);
-```
-在登录成功或点击 iOS “恢复购买”按钮后，调用 `_monetization.RestoreEntitlements(ownedProductIds)` 同步免广告与终身卡权益，并调用 `_monetization.RecoverPendingPurchasesAsync(...)` 恢复未完结订单。
+参见 [Purchases 契约](../Packages/com.hcgf.framework/Runtime/Purchases/README.zh-CN.md)。持久意图先于渠道调用；原归属核验先于发货；奖励、权益映射和账本同批提交；提交后才能确认。UI 取消不丢订单。停售保留 `RecoverPendingPurchasesAsync(ct)`。
+
+HTTP 非幂等 POST 仍保持默认 `allowRetry: false`，恢复协调器仅重放已持久化的同一请求。不得调用旧的直接字符串权益恢复接口，也不得由当前登录或商品 ID 猜测交易归属。生产渠道尚未选定，参考协议测试不能代替商店沙箱和真机验收。
 
 ### 1.3 对接权威服务端时间防改表作弊（`ITimeService`）
 后端登录返回服务器 UTC 秒级时间戳后立即调用：
@@ -62,26 +51,18 @@ _time.SyncServerTime(loginResp.serverUtcSeconds);
     └── DouyinMiniGame/                    # 仅安装抖音 com.bytedance.starksdk + unitytools
 ```
 
-每次主干代码、配置或资源更新后，在仓库根目录一键同步：
-```bash
-# 同步全部隔离工程（自动保护 WX-WASM-SDK-V2、WebGLTemplates 与 com.bytedance.starksdk）
-./Tools/sync_isolated_projects.sh all
+每次主干更新后，先生成并审查同步计划，再应用精确的文件哈希。脚本不再直接覆盖隔离工程。SDK、缓存和平台验证目录保持独立；每次覆盖前保留备份。
 
-# 仅预览变更差异（不改动任何文件）
-./Tools/sync_isolated_projects.sh --dry-run all
+```bash
+python3 Tools/verify_minigames.py plan-sync --plan /tmp/hcgf-sync.json
+# 审查 changes 后执行；任何源/目标变化都会要求重新生成计划
+python3 Tools/verify_minigames.py apply-sync --plan /tmp/hcgf-sync.json
+python3 Tools/verify_minigames.py test
+python3 Tools/verify_minigames.py validate
+python3 Tools/verify_minigames.py export
 ```
 
-### 命令行静默回归验证（不抢占主工程桌面 Unity 编辑器锁）
-```bash
-UNITY="/Applications/Unity/Hub/Editor/2022.3.62f3/Unity.app/Contents/MacOS/Unity"
-
-# 1. 在微信隔离工程运行 EditMode 与 PlayMode 真 SDK 测试套件
-"$UNITY" -batchmode -nographics -projectPath IsolatedProjects/WeChatMiniGame -runTests -testPlatform EditMode -testResults IsolatedProjects/WeChatMiniGame/VerificationLogs/editmode.xml -logFile -
-"$UNITY" -batchmode -nographics -projectPath IsolatedProjects/WeChatMiniGame -runTests -testPlatform PlayMode -testResults IsolatedProjects/WeChatMiniGame/VerificationLogs/playmode.xml -logFile -
-
-# 2. 执行构建前置资源与 IL2CPP DI 质检门禁
-"$UNITY" -batchmode -nographics -quit -projectPath IsolatedProjects/WeChatMiniGame -executeMethod HCGF.Editor.MiniGameAssetValidator.ValidateProjectAssets -logFile -
-```
+`--target wechat|douyin` 可选择单端。工具检查 Unity 版本、Editor 占用、SDK 隔离和同步路径；不删除锁文件，不停止用户 Editor。退出后残留的锁文件只有在进程与文件占用均排除后才允许由 Unity 自行处理。测试 XML 缺失、零测试、跳过或失败都不会通过。结构化结果与日志保存在 `IsolatedProjects/VerificationLogs/`。PlayMode 使用注入的临时存储，不清空设备 PlayerPrefs；SDK 存储由专用适配器测试验证。构建产物和开发者工具运行结果仍需单独验收。
 
 ---
 
@@ -112,3 +93,11 @@ UNITY="/Applications/Unity/Hub/Editor/2022.3.62f3/Unity.app/Contents/MacOS/Unity
 - [ ] **全套测试全绿**：`HCGF.Tests`、`HCGF.Template.Tests`、`Game.Tests` 与 `Game.Tests.PlayMode` 全部通过（`0` 失败）。
 - [ ] **正式广告位 ID 已填入**：`PlatformSettings` 中的 `rewardedAdUnitId`、`interstitialAdUnitId` 及各 `rewardedPlacements` 已填入微信流量主 / 抖音穿山甲 / MAX 正式广告位 ID。
 - [ ] **关闭 Development Build**：正式导出时取消勾选 `Development Build`，确保 `GMDebugOverlay` 自动剥离为 0 字节空操作且 `Log.Verbose/Info` 编译期剔除。
+
+### 导出和交互证据
+
+`export` 使用隔离工程已有的平台 BatchExporter；缺失时报告 Blocked。微信同步入口带 `-quit`，抖音异步入口自行退出。报告记录同步范围源码哈希、导出器哈希、日志与关键产物哈希/大小；缺失或时间早于本次导出的 WASM/data 不能通过。导出通过后仍需刷新开发者工具并验证运行。该命令只导出本地测试包，不上传。
+
+微信官方 CLI 0.3.11 在当前 Unity 画布上 `automation_game_action` 报 `canvas not found`；不要修改 SDK/Canvas 来伪造通过。保留 CLI 截图/日志能力，改用原生窗口输入，并同时核对主界面、战斗、结算、返回画面与窗口控制台 FSM 日志。刷新/重新导出后重新建立截图和日志基线。真实支付、云和真机另行验收。
+
+验证 runner 的 `--timeout-seconds` 默认 1800，按每个 Unity 进程计时。超时仅终止自己启动的进程，不删除锁文件；超时、中断或中途预检失败均记录为未通过。

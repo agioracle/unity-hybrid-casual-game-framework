@@ -22,11 +22,13 @@ namespace Game.Core
     /// <summary>Shared payload passed from Gameplay to Result without coupling peer feature assemblies.</summary>
     public readonly struct LevelOutcomeArgs
     {
+        public readonly string OutcomeId;
         public readonly bool Won;
         public readonly long BaseCoins;
 
-        public LevelOutcomeArgs(bool won, long baseCoins)
+        public LevelOutcomeArgs(bool won, long baseCoins, string outcomeId = null)
         {
+            OutcomeId = outcomeId ?? System.Guid.NewGuid().ToString("N");
             Won = won;
             BaseCoins = baseCoins;
         }
@@ -60,6 +62,18 @@ namespace Game.Core
     public interface IProgressionService
     {
         void CompleteLevel(bool won, long rewardCoins);
+        UniTask<HCGF.Core.OperationResult> CompleteLevelAsync(LevelOutcomeArgs outcome, CancellationToken ct = default);
+    }
+
+    /// <summary>Outcome rewards own their atomic claims; presenters never prepare save batches.</summary>
+    public interface IResultRewardService
+    {
+        int AdMultiplier { get; }
+        long ShareCoins { get; }
+        bool HasAdReward(string outcomeId);
+        bool HasShareReward(string outcomeId);
+        UniTask<HCGF.Core.OperationResult> ClaimAdAsync(string outcomeId, CancellationToken ct = default);
+        UniTask<HCGF.Core.OperationResult> ShareAsync(string outcomeId, string title, CancellationToken ct = default);
     }
 
     /// <summary>Read-only combat stats contract consumed by Gameplay and implemented by HeroUpgrade.</summary>
@@ -75,6 +89,8 @@ namespace Game.Core
         long UpgradeCost { get; }
         long BreakthroughCoinCost { get; }
         long BreakthroughGemCost { get; }
+        UniTask<HCGF.Core.OperationResult> UpgradeAsync(CancellationToken ct = default);
+        UniTask<HCGF.Core.OperationResult> BreakthroughAsync(CancellationToken ct = default);
         bool TryUpgrade();
         bool TryBreakthrough();
     }
@@ -83,6 +99,8 @@ namespace Game.Core
     public interface IGameLiveOpsService
     {
         bool IsSidebarRewardClaimed { get; }
+        UniTask<HCGF.Core.OperationResult> ClaimDailyCheckInAsync(CancellationToken ct = default);
+        UniTask<HCGF.Core.OperationResult> ClaimQuestAsync(string questId, CancellationToken ct = default);
         bool TryClaimDailyCheckIn();
         bool TryClaimQuest(string questId);
         bool TryClaimSidebarReward();

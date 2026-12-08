@@ -4,7 +4,6 @@
   "references": [
     "HCGF.Core",
     "HCGF.Save",
-    "HCGF.UI",
     "UniTask",
     "VContainer",
     "R3.Unity"

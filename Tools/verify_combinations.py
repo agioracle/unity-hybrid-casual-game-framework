@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Compile/test fresh physically trimmed Unity projects. No SDK, source Editor, or existing project is modified."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import sys
+import time
+from verify_minigames import ROOT, UNITY, run_process, test_result, VERSION
+
+CASES = {
+    'core': (['Core', 'Bootstrap'], [], []),
+    'iaa': (['Core', 'Bootstrap', 'Session', 'Save', 'Platform', 'Assets', 'Config'], ['Monetization'], ['SaveFixture', 'IaaTests']),
+    'iap': (['Core', 'Bootstrap', 'Session', 'Save', 'Purchases'], ['Monetization/Entitlements'], ['SaveFixture', 'IapTests']),
+    'liveops': (['Core', 'Bootstrap', 'Session', 'Save'], ['LiveOps'], ['SaveFixture', 'LiveOpsTests']),
+    'hybrid': (['Core', 'Bootstrap', 'Session', 'Save', 'Platform', 'Assets', 'Config', 'Purchases', 'Cloud', 'Network'], ['Monetization'], ['SaveFixture', 'IaaTests', 'IapTests', 'HybridTests']),
+}
+BASE_PACKAGES = {'com.cysharp.unitask': '2.5.10', 'jp.hadashikick.vcontainer': '1.17.0', 'com.unity.test-framework': '1.1.33', 'com.unity.ext.nunit': '1.0.6'}
+MODULES = ['imgui', 'jsonserialize', 'ui', 'physics', 'physics2d', 'animation', 'audio', 'assetbundle', 'unitywebrequest', 'imageconversion']
+DLL_PACKAGES = ['R3.1.3.1', 'System.Runtime.CompilerServices.Unsafe.6.0.0', 'System.Threading.Channels.8.0.0', 'Microsoft.Bcl.AsyncInterfaces.6.0.0', 'Microsoft.Bcl.TimeProvider.8.0.0', 'System.ComponentModel.Annotations.5.0.0']
+
+
+def copy_tree(source, target, ignore=None):
+    if not source.is_dir() or source.is_symlink() or any(p.is_symlink() for p in source.rglob('*')):
+        raise RuntimeError('Missing or linked source: ' + str(source))
+    shutil.copytree(source, target, ignore=ignore)
+
+
+def package_source(name, version):
+    candidates = []
+    for path in (ROOT / 'Library/PackageCache').glob(name + '@*'):
+        if json.loads((path / 'package.json').read_text()).get('version') == version:
+            candidates.append(path)
+    if len(candidates) != 1:
+        raise RuntimeError('Expected one installed package: ' + name + ' ' + version)
+    return candidates[0]
+
+
+def prepare(name, stamp, modules, kits, fixtures):
+    project = ROOT / 'IsolatedProjects' / ('Composition-' + name + '-' + stamp)
+    project.mkdir()  # Refuse to reuse or overwrite any prior project.
+    (project / 'ProjectSettings').mkdir(); (project / 'Packages').mkdir(); (project / 'Assets/Tests').mkdir(parents=True)
+    (project / 'ProjectSettings/ProjectVersion.txt').write_text('m_EditorVersion: ' + VERSION + '\n')
+    packages = dict(BASE_PACKAGES)
+    if name != 'core': packages['com.cysharp.r3'] = '1.3.1'
+    if 'Assets' in modules: packages['com.tuyoogame.yooasset'] = '2.3.18'
+    for package, version in packages.items(): copy_tree(package_source(package, version), project / 'Packages' / package)
+    manifest = {'dependencies': packages | {'com.unity.modules.' + m: '1.0.0' for m in MODULES}}
+    (project / 'Packages/manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    if name != 'core':
+        for package in DLL_PACKAGES: copy_tree(ROOT / 'Assets/Packages' / package, project / 'Assets/Packages' / package)
+    for module in modules:
+        source = ROOT / 'Packages/com.hcgf.framework/Runtime' / module
+        copy_tree(source, project / 'Assets/HCGF' / module, shutil.ignore_patterns('Preset', 'Preset.meta') if module == 'Bootstrap' else None)
+    for kit in kits: copy_tree(ROOT / 'Assets/Template/Modules' / kit, project / 'Assets/Template' / kit)
+    shutil.copy2(ROOT / 'Packages/com.hcgf.framework/Tests/Minimal/MinimalBootTests.cs', project / 'Assets/Tests/MinimalBootTests.cs')
+    for fixture in fixtures: shutil.copy2(ROOT / 'Tools/composition_fixtures' / (fixture + '.cs'), project / 'Assets/Tests' / (fixture + '.cs'))
+    refs = ['UniTask', 'VContainer', 'UnityEngine.TestRunner', 'UnityEditor.TestRunner']
+    for path in (project / 'Assets').rglob('*.asmdef'): refs.append(json.loads(path.read_text())['name'])
+    if name != 'core': refs.append('R3.Unity')
+    asm = {'name': 'HCGF.Tests.Combinations', 'references': sorted(set(refs)), 'includePlatforms': ['Editor'], 'overrideReferences': True,
+           'precompiledReferences': ['nunit.framework.dll'] + (['R3.dll'] if name != 'core' else []), 'autoReferenced': False, 'defineConstraints': ['UNITY_INCLUDE_TESTS']}
+    (project / 'Assets/Tests/HCGF.Tests.Combinations.asmdef').write_text(json.dumps(asm, indent=2) + '\n')
+    hashes = {str(p.relative_to(project)): hashlib.sha256(p.read_bytes()).hexdigest() for p in (project / 'Assets').rglob('*') if p.is_file()}
+    (project / 'composition.json').write_text(json.dumps({'modules': modules, 'kits': kits, 'sources': hashes}, indent=2) + '\n')
+    return project
+
+
+def main():
+    argparse.ArgumentParser(description=__doc__).parse_args()
+    stamp = str(time.time_ns()); evidence = ROOT / 'IsolatedProjects/VerificationLogs' / ('combinations-' + stamp); evidence.mkdir(parents=True)
+    results = []
+    try:
+        for name, (modules, kits, fixtures) in CASES.items():
+            project = prepare(name, stamp, modules, kits, fixtures)
+            print('Running physical composition:', name, flush=True)
+            output = evidence / (name + '.xml')
+            command = [str(UNITY), '-batchmode', '-nographics', '-projectPath', str(project), '-runTests', '-testPlatform', 'EditMode',
+                       '-testResults', str(output), '-logFile', str(evidence / (name + '.log'))]
+            with (evidence / (name + '.stdout.log')).open('w') as stream: code = run_process(command, stream, 300)
+            result = test_result(output, code); result.update(composition=name, project=str(project)); results.append(result)
+            print(json.dumps(result), flush=True)
+    except (Exception, KeyboardInterrupt) as error:
+        results.append({'status': 'Failed', 'error': str(error)})
+    passed = len(results) == len(CASES) and all(r['status'] == 'Passed' for r in results)
+    (evidence / 'report.json').write_text(json.dumps({'status': 'Passed' if passed else 'Failed', 'checks': results}, indent=2) + '\n')
+    print('Evidence:', evidence, flush=True)
+    return 0 if passed else 1
+
+
+if __name__ == '__main__': sys.exit(main())

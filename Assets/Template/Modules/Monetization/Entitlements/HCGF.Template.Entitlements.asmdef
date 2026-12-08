@@ -1,0 +1,12 @@
+{
+  "name": "HCGF.Template.Entitlements",
+  "rootNamespace": "HCGF.Template.Monetization",
+  "references": [
+    "HCGF.Core",
+    "HCGF.Save",
+    "UniTask",
+    "VContainer",
+    "R3.Unity"
+  ],
+  "autoReferenced": true
+}

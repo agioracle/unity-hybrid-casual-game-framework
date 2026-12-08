@@ -1,3 +1,4 @@
+using HCGF.Core.Modules;
 using HCGF.Assets;
 using HCGF.Audio;
 using HCGF.Config;
@@ -5,6 +6,7 @@ using HCGF.Core;
 using HCGF.Network;
 using HCGF.Platform;
 using HCGF.Save;
+using HCGF.Session;
 using HCGF.UI;
 using UnityEngine;
 using VContainer;
@@ -17,29 +19,30 @@ namespace HCGF.Bootstrap
     /// Installs pure domain-agnostic framework services; game template feature kits and gameplay
     /// modules are composed inside <see cref="ConfigureGame"/>.
     /// </summary>
-    public abstract class FrameworkLifetimeScope : LifetimeScope
+    public abstract class FrameworkLifetimeScope : MinimalFrameworkLifetimeScope
     {
         [SerializeField] private FrameworkSettings settings;
 
         protected FrameworkSettings Settings => settings != null ? settings : (settings = ScriptableObject.CreateInstance<FrameworkSettings>());
 
-        protected override void Awake()
-        {
-            DontDestroyOnLoad(gameObject);
-            base.Awake();
-        }
+        protected override BootSettings BootConfiguration => new BootSettings(Settings.maxStepRetries, Settings.retryDelaySeconds);
 
-        protected sealed override void Configure(IContainerBuilder builder)
+        protected override void InstallFrameworkModules(IContainerBuilder builder)
         {
             var cfg = Settings;
             builder.RegisterInstance(cfg);
 
-            // 1. Core (EventBus, Scoped CommandBus, FSM, TimeService, TimerService, AppLifecycle)
-            new CoreInstaller().Install(builder);
-
             // 2. Platform defaults + conditional mini-game adapter overrides
             new PlatformInstaller(cfg.platform).Install(builder);
             InstallPlatformOverrides(builder, cfg.platform);
+            builder.RegisterModule("hcgf.session", new[] { typeof(HCGF.Core.Identity.IPlayerSession) }, new[] { typeof(HCGF.Core.Storage.IKeyValueStorage) });
+            builder.Register(r => new SessionSettings(cfg.gameId, SessionPlatformId(r.Resolve<IPlatformService>().Kind)), Lifetime.Singleton);
+            builder.Register(r => new PlayerSession(r.Resolve<HCGF.Core.Storage.IKeyValueStorage>(),
+                r.Resolve<SessionSettings>(), r.TryResolve<HCGF.Core.Storage.ISaveSnapshotStore>(out var store) ? store : null),
+                Lifetime.Singleton).AsSelf().As<HCGF.Core.Identity.IPlayerSession>().As<HCGF.Core.Identity.IPlayerSessionController>();
+            builder.Register<SessionBootStep>(Lifetime.Singleton).As<HCGF.Core.Lifecycle.IBootStep>();
+            builder.Register(r => new HCGF.Core.Lifecycle.ShutdownStep("hcgf.session", 600,
+                r.Resolve<PlayerSession>().Stop, () => Cysharp.Threading.Tasks.UniTask.CompletedTask), Lifetime.Transient);
 
             // 3. Network, Assets (+MemoryPressure/Preload/Pool), Config (+RemoteConfig/Loc), Save, Audio, UI (+RedDot/PopupQueue)
             new NetworkInstaller(cfg.network).Install(builder);
@@ -48,6 +51,8 @@ namespace HCGF.Bootstrap
             new SaveInstaller(cfg.save).Install(builder);
             new AudioInstaller().Install(builder);
             new UIInstaller(cfg.ui).Install(builder);
+            builder.Register(r => new SafeAreaBootStep(r.Resolve<IPlatformService>().GetSafeArea), Lifetime.Singleton)
+                .As<HCGF.Core.Lifecycle.IBootStep>().As<System.IDisposable>();
 
             // Wire default low-memory responders (inactive pool trim + SFX cache) and post-unload platform GC without cross-module coupling.
             builder.RegisterBuildCallback(r =>
@@ -60,21 +65,21 @@ namespace HCGF.Bootstrap
                 }
             });
 
-            // 4. Game Template kits + concrete game registrations
-            ConfigureGame(builder);
+        }
 
-            // Fail fast with an actionable remediation guide if the developer forgot to register IGameEntry.
-            builder.RegisterBuildCallback(r =>
+        private static string SessionPlatformId(PlatformKind kind)
+        {
+            // Stored namespace literals must survive future enum/display-name refactors.
+            switch (kind)
             {
-                if (!r.TryResolve<HCGF.Core.Lifecycle.IGameEntry>(out _))
-                {
-                    throw new System.InvalidOperationException(
-                        $"{BootPipeline.MissingGameEntryMessage} (Scope: {GetType().Name})");
-                }
-            });
-
-            // 5. Boot pipeline entry point
-            builder.RegisterEntryPoint<BootPipeline>();
+                case PlatformKind.Editor: return "Editor";
+                case PlatformKind.Android: return "Android";
+                case PlatformKind.iOS: return "iOS";
+                case PlatformKind.WebGL: return "WebGL";
+                case PlatformKind.WeChatMiniGame: return "WeChatMiniGame";
+                case PlatformKind.DouyinMiniGame: return "DouyinMiniGame";
+                default: throw new System.ArgumentOutOfRangeException(nameof(kind));
+            }
         }
 
         /// <summary>Installs asset management, pooling, preload, and low-memory services.</summary>
@@ -106,7 +111,7 @@ namespace HCGF.Bootstrap
         }
 
         /// <summary>Register Game Template kits, game states, windows, configs, models, and <c>IGameEntry</c> here.</summary>
-        protected abstract void ConfigureGame(IContainerBuilder builder);
+        protected abstract override void ConfigureGame(IContainerBuilder builder);
 
         private sealed class ActionMemoryReleasable : IMemoryReleasable
         {

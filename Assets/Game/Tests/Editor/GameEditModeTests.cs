@@ -28,8 +28,15 @@ using VContainer;
 namespace Game.Tests
 {
     /// <summary>EditMode unit tests for Tier 3 concrete game slices (<c>Game.Core</c>, <c>Game.Gameplay</c>, <c>Game.Features</c>).</summary>
-    public sealed class GameEditModeTests
+    public sealed partial class GameEditModeTests
     {
+        private sealed class TestPlayerSession : HCGF.Core.Identity.IPlayerSession
+        {
+            public HCGF.Core.Identity.PlayerSessionSnapshot Current => new HCGF.Core.Identity.PlayerSessionSnapshot(
+                new HCGF.Core.Identity.SaveScope("test-game", "test-platform", "test-owner"), 1, false, HCGF.Core.Identity.PlayerSessionState.Ready);
+            public bool IsCurrent(HCGF.Core.Identity.PlayerSessionSnapshot captured) => captured.Scope == Current.Scope && captured.Generation == Current.Generation;
+        }
+
         [Test]
         public void HeroUpgradeModel_UpgradesAndPersistsAcrossReload()
         {
@@ -41,6 +48,8 @@ namespace Game.Tests
                 new CoreInstaller().Install(builder);
                 new PlatformInstaller(new PlatformSettings()).Install(builder);
                 builder.RegisterInstance<IKeyValueStorage>(storage);
+            builder.RegisterInstance<ISaveSnapshotStore>(storage);
+            builder.RegisterInstance<HCGF.Core.Identity.IPlayerSession>(new TestPlayerSession());
                 new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
                 new EconomyInstaller(new EconomySettings
                 {
@@ -60,7 +69,7 @@ namespace Game.Tests
                 Assert.AreEqual(12, hero.AttackDamage);
                 Assert.AreEqual(40L, hero.UpgradeCost);
 
-                Assert.IsTrue(hero.TryUpgrade(economy));
+                Assert.IsTrue(new HeroUpgradeService(hero, economy, save).TryUpgrade());
                 Assert.AreEqual(2, hero.PowerLevel.CurrentValue);
                 Assert.AreEqual(16, hero.AttackDamage);
                 save.SaveAll();
@@ -111,6 +120,8 @@ namespace Game.Tests
             var builder = new ContainerBuilder();
             new CoreInstaller().Install(builder);
             builder.RegisterInstance<IKeyValueStorage>(storage);
+            builder.RegisterInstance<ISaveSnapshotStore>(storage);
+            builder.RegisterInstance<HCGF.Core.Identity.IPlayerSession>(new TestPlayerSession());
             builder.RegisterInstance(manifest);
             builder.Register<ProceduralSampleAssetService>(Lifetime.Singleton).As<IAssetService>();
             new ConfigInstaller().Install(builder);
@@ -126,12 +137,16 @@ namespace Game.Tests
 
             var levels = configs.Get<LevelConfigTable>();
             Assert.AreEqual(5, levels.levels.Length);
+            levels.levels[0].bossHp = 999; levels.GetLevel(1).bossHp = 888;
+            Assert.AreEqual(85, configs.Get<LevelConfigTable>().GetLevel(1).bossHp);
             Assert.AreEqual(85, levels.GetLevel(1).bossHp);
             Assert.AreEqual("boss.titan", levels.GetLevel(5).bossNameKey);
             Assert.Greater(levels.GetLevel(10).bossHp, levels.GetLevel(5).bossHp);
 
             var shop = configs.Get<ShopConfigTable>();
             Assert.AreEqual(3, shop.offers.Length);
+            shop.offers[0].costAmount = -1; shop.FindById("coin_pack_small").costAmount = -2;
+            Assert.AreEqual(10, shop.FindById("coin_pack_small").costAmount);
             Assert.IsNotNull(shop.FindById("coin_pack_small"));
 
             loc.SetLanguage("en");
@@ -151,6 +166,8 @@ namespace Game.Tests
             new CoreInstaller().Install(builder);
             new PlatformInstaller(new PlatformSettings { mockAdDelaySeconds = 0f }).Install(builder);
             builder.RegisterInstance<IKeyValueStorage>(storage);
+            builder.RegisterInstance<ISaveSnapshotStore>(storage);
+            builder.RegisterInstance<HCGF.Core.Identity.IPlayerSession>(new TestPlayerSession());
             builder.RegisterInstance(manifest);
             builder.Register<ProceduralSampleAssetService>(Lifetime.Singleton).As<IAssetService>();
             new ConfigInstaller().Install(builder);
@@ -172,13 +189,13 @@ namespace Game.Tests
             var inv = resolver.Resolve<InventoryModel>();
             var monetization = resolver.Resolve<MonetizationModel>();
 
-            Assert.IsTrue(shop.TryPurchaseOfferAsync("coin_pack_small").GetAwaiter().GetResult());
+            Assert.IsTrue(shop.TryPurchaseOfferAsync("coin_pack_small").GetAwaiter().GetResult().Succeeded);
             Assert.AreEqual(10, inv.Get(ItemIds.Gem));
             Assert.AreEqual(200, inv.Get(ItemIds.Coin));
 
             Assert.IsFalse(monetization.HasNoAds.CurrentValue);
-            Assert.IsTrue(shop.TryPurchaseOfferAsync("remove_ads").GetAwaiter().GetResult());
-            Assert.IsTrue(monetization.HasNoAds.CurrentValue);
+            Assert.AreEqual(OperationStatus.Unavailable, shop.TryPurchaseOfferAsync("remove_ads").GetAwaiter().GetResult().Status);
+            Assert.IsFalse(monetization.HasNoAds.CurrentValue);
         }
 
         [Test]
@@ -189,6 +206,8 @@ namespace Game.Tests
             new CoreInstaller().Install(builder);
             new PlatformInstaller(new PlatformSettings()).Install(builder);
             builder.RegisterInstance<IKeyValueStorage>(storage);
+            builder.RegisterInstance<ISaveSnapshotStore>(storage);
+            builder.RegisterInstance<HCGF.Core.Identity.IPlayerSession>(new TestPlayerSession());
             builder.Register<RedDotService>(Lifetime.Singleton).As<IRedDotService>();
             new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
             new EconomyInstaller(new EconomySettings
@@ -204,14 +223,14 @@ namespace Game.Tests
             var hero = resolver.Resolve<HeroUpgradeModel>();
 
             // Not enough gems (needs 3): atomic rollback must leave Coins untouched.
-            Assert.IsFalse(hero.TryBreakthrough(economy));
+            Assert.IsFalse(new HeroUpgradeService(hero, economy, resolver.Resolve<ISaveService>()).TryBreakthrough());
             Assert.AreEqual(100, inv.Get(ItemIds.Coin));
             Assert.AreEqual(2, inv.Get(ItemIds.Gem));
             Assert.AreEqual(1, hero.PowerLevel.CurrentValue);
 
             // Grant 1 more gem -> succeeds and advances +2 levels.
             economy.Grant(ItemIds.Gem, 1, "test");
-            Assert.IsTrue(hero.TryBreakthrough(economy));
+            Assert.IsTrue(new HeroUpgradeService(hero, economy, resolver.Resolve<ISaveService>()).TryBreakthrough());
             Assert.AreEqual(40, inv.Get(ItemIds.Coin));
             Assert.AreEqual(0, inv.Get(ItemIds.Gem));
             Assert.AreEqual(3, hero.PowerLevel.CurrentValue);
@@ -262,7 +281,7 @@ namespace Game.Tests
         }
 
         [Test]
-        public void GameLiveOpsCoordinator_AdvancesWatchAdQuestAndClaimsSidebarReward()
+        public void GameLiveOpsCoordinator_NotificationsCannotGrantQuestProgress_AndSidebarClaimIsAtomic()
         {
             var storage = new InMemoryKeyValueStorage();
             var fakeSidebar = new FakeSidebarService { IsSupported = false, LaunchedFromSidebar = false };
@@ -271,18 +290,21 @@ namespace Game.Tests
             new PlatformInstaller(new PlatformSettings()).Install(builder);
             builder.RegisterInstance<ISidebarService>(fakeSidebar);
             builder.RegisterInstance<IKeyValueStorage>(storage);
+            builder.RegisterInstance<ISaveSnapshotStore>(storage);
+            builder.RegisterInstance<HCGF.Core.Identity.IPlayerSession>(new TestPlayerSession());
             builder.Register<RedDotService>(Lifetime.Singleton).As<IRedDotService>();
             new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
             new EconomyInstaller(new EconomySettings
             {
                 initialItems = new[] { new ItemStack(ItemIds.Coin, 0), new ItemStack(ItemIds.Energy, 10) },
             }).Install(builder);
-            new CheckInInstaller(new CheckInSettings { redDotPath = GameRedDots.DailyCheckIn }).Install(builder);
+            new CheckInInstaller(new CheckInSettings()).Install(builder);
             new QuestInstaller(new QuestSettings
             {
-                redDotPath = GameRedDots.Quests,
+
                 dailyQuests = new[] { new QuestDefinition { id = "watch_ad", target = 1 } },
             }).Install(builder);
+            builder.RegisterSaveable<SidebarRewardModel>();
             builder.Register<GameLiveOpsCoordinator>(Lifetime.Singleton).AsSelf().As<IGameLiveOpsService>();
 
             using var resolver = builder.Build();
@@ -293,6 +315,10 @@ namespace Game.Tests
             liveOps.Start();
 
             bus.Publish(new RewardedAdCompletedEvent("result_x3"));
+            Assert.IsFalse(liveOps.TryClaimQuest("watch_ad"), "Notifications cannot substitute for the committed reward batch.");
+            var questBatch = resolver.Resolve<ISaveService>().BeginBatch();
+            resolver.Resolve<IQuestService>().PrepareAdvance(questBatch, "watch_ad", 1);
+            Assert.AreEqual(SaveCommitStatus.Committed, resolver.Resolve<ISaveService>().Commit(questBatch).Status);
             Assert.IsTrue(liveOps.TryClaimQuest("watch_ad"));
             Assert.AreEqual(100, inv.Get(ItemIds.Coin));
 
@@ -342,8 +368,19 @@ namespace Game.Tests
             Assert.IsEmpty(violations, "Peer features must communicate via Game.Core contracts or IEventBus:\n" + string.Join("\n", violations));
         }
 
-        private sealed class InMemoryKeyValueStorage : IKeyValueStorage
+        private sealed class InMemoryKeyValueStorage : IKeyValueStorage, ISaveSnapshotStore
         {
+            public SnapshotStoreCapabilities Capabilities => new SnapshotStoreCapabilities(850 * 1024, true, true);
+            public string Read(string key) => HasKey(key) ? GetString(key) : null;
+            public SaveCommitStatus NextWrite = SaveCommitStatus.Committed;
+            public int Writes;
+            public SaveCommitStatus Write(string key, string value)
+            {
+                Writes++;
+                if (NextWrite != SaveCommitStatus.NotCommitted) SetString(key, value);
+                return NextWrite;
+            }
+
             private readonly Dictionary<string, string> _strings = new Dictionary<string, string>();
             private readonly Dictionary<string, int> _ints = new Dictionary<string, int>();
             public string GetString(string key, string defaultValue = "") => _strings.TryGetValue(key, out var v) ? v : defaultValue;

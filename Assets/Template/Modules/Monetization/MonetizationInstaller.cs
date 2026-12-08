@@ -1,4 +1,11 @@
+using HCGF.Core.Modules;
 using HCGF.Save;
+using HCGF.Core;
+using HCGF.Core.Events;
+using HCGF.Core.Identity;
+using HCGF.Core.Lifecycle;
+using HCGF.Config;
+using HCGF.Platform;
 using VContainer;
 using VContainer.Unity;
 
@@ -13,9 +20,16 @@ namespace HCGF.Template.Monetization
 
         public void Install(IContainerBuilder builder)
         {
+            builder.RegisterModule("hcgf.template.monetization", new[] { typeof(IMonetizationService) }, new[] { typeof(HCGF.Save.ISaveService), typeof(HCGF.Platform.IAdsService), typeof(HCGF.Core.Identity.IPlayerSession) });
             builder.RegisterInstance(_settings);
-            builder.RegisterSaveable<MonetizationModel>();
-            builder.Register<MonetizationService>(Lifetime.Singleton).As<IMonetizationService>().AsSelf();
+            new EntitlementInstaller(new EntitlementSettings { noAdsEntitlementId = _settings.noAdsEntitlementId }).Install(builder);
+            builder.Register(r => new MonetizationService(r.Resolve<IAdsService>(),
+                r.TryResolve<IPurchaseService>(out var purchases) ? purchases : null, r.Resolve<IPlayerSession>(),
+                r.Resolve<MonetizationModel>(), _settings, r.Resolve<IRemoteConfigService>(), r.Resolve<IEventBus>(),
+                r.Resolve<IAnalyticsService>(), r.Resolve<ISaveService>(), r.Resolve<ITimeService>()), Lifetime.Singleton)
+                .As<IMonetizationService>().AsSelf();
+            builder.Register(r => new ShutdownStep("hcgf.monetization", 1020, r.Resolve<MonetizationService>().StopAccepting,
+                r.Resolve<MonetizationService>().DrainAsync), Lifetime.Transient);
         }
     }
 }

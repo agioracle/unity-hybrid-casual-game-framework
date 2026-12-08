@@ -14,6 +14,9 @@ Suppose we are adding a **Lucky Spin (`SpinWheel`)** feature under `Assets/Game/
 ```csharp
 // Assets/Game/Core/Contracts/ISpinWheelService.cs
 using R3;
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using HCGF.Core;
 
 namespace Game.Core
 {
@@ -21,6 +24,7 @@ namespace Game.Core
     {
         ReadOnlyReactiveProperty<int> FreeSpinsRemaining { get; }
         bool TrySpin(out long wonCoins);
+        UniTask<OperationResult> ClaimAdBonusAsync(CancellationToken ct = default);
     }
 }
 ```
@@ -29,6 +33,10 @@ namespace Game.Core
 ### 2. Persistent Model + Direct Domain Service (`Features/SpinWheel/Scripts/SpinWheelFeature.cs`)
 ```csharp
 using System;
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using HCGF.Core;
+using HCGF.Template.Monetization;
 using Game.Core;
 using HCGF.Save;
 using HCGF.Template.Economy;
@@ -55,16 +63,15 @@ namespace Game.Features.SpinWheel
         public override string SaveKey => "game.spin_wheel"; // Globally unique!
         public ReadOnlyReactiveProperty<int> FreeSpins => _freeSpins;
 
-        internal bool ConsumeSpinInternal()
+        internal bool PrepareSpin(SaveBatch batch)
         {
-            if (_freeSpins.CurrentValue <= 0) return false;
-            _freeSpins.Value--;
-            MarkDirty();
+            var data = batch.Edit(this);
+            if (data.freeSpins <= 0) return false;
+            data.freeSpins--;
             return true;
         }
 
         protected override void OnLoaded() => _freeSpins.Value = Math.Max(0, Data.freeSpins);
-        protected override void OnBeforeSave() => Data.freeSpins = _freeSpins.CurrentValue;
         public void Dispose() => _freeSpins.Dispose();
     }
 
@@ -75,24 +82,38 @@ namespace Game.Features.SpinWheel
         private readonly SpinWheelModel _model;
         private readonly IEconomyService _economy;
         private readonly IRedDotService _redDots;
+        private readonly ISaveService _save;
+        private readonly IMonetizationService _monetization;
 
         // MANDATORY: Annotate parameterized constructor for WebGL High Stripping!
         [UnityEngine.Scripting.Preserve]
-        public SpinWheelService(SpinWheelModel model, IEconomyService economy, IRedDotService redDots)
+        public SpinWheelService(SpinWheelModel model, IEconomyService economy, IRedDotService redDots, ISaveService save, IMonetizationService monetization)
         {
             _model = model;
             _economy = economy;
-            _redDots = redDots;
+            _redDots = redDots; _save = save; _monetization = monetization;
         }
 
         public ReadOnlyReactiveProperty<int> FreeSpinsRemaining => _model.FreeSpins;
 
+        // One introductory ad bonus per saved owner. Reopening the window cannot create another claim.
+        public UniTask<OperationResult> ClaimAdBonusAsync(CancellationToken ct = default)
+            => _monetization.ShowRewardedAsync("spin_extra", "game.spin_wheel:intro:v1", batch =>
+            {
+                _economy.PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, 200) }, "spin_ad");
+                return true;
+            }, ct);
+
         public bool TrySpin(out long wonCoins)
         {
             wonCoins = 0;
-            if (!_model.ConsumeSpinInternal()) return false;
+            var batch = _save.BeginBatch();
+            if (!_model.PrepareSpin(batch)) return false;
             wonCoins = 150;
-            _economy.Grant(ItemIds.Coin, wonCoins, "spin_wheel");
+            _economy.PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, wonCoins) }, "spin_wheel");
+            var commit = _save.Commit(batch);
+            if (commit.Status != HCGF.Core.Storage.SaveCommitStatus.Committed)
+                throw new InvalidOperationException("Spin requires recovery: " + commit.CommitId);
             _redDots.SetLeafCount(RedDotPath, _model.FreeSpins.CurrentValue);
             return true;
         }
@@ -128,20 +149,14 @@ namespace Game.Features.SpinWheel
     public sealed class SpinWheelPopupPresenter : Presenter<SpinWheelPopupView>
     {
         private readonly ISpinWheelService _spin;
-        private readonly IMonetizationService _monetization;
-        private readonly IEconomyService _economy;
         private readonly IFlyingRewardService _flying;
 
         [UnityEngine.Scripting.Preserve]
         public SpinWheelPopupPresenter(
             ISpinWheelService spin,
-            IMonetizationService monetization,
-            IEconomyService economy,
             IFlyingRewardService flying)
         {
             _spin = spin;
-            _monetization = monetization;
-            _economy = economy;
             _flying = flying;
         }
 
@@ -153,14 +168,20 @@ namespace Game.Features.SpinWheel
                     _flying.PlayBurst(Vector2.zero, new Vector2(0, 420), Color.yellow, 8);
             }).AddTo(Bindings);
 
-            View.AdSpinButton.OnClickAsObservable().Subscribe(_ =>
-                _monetization.ShowRewardedAsync(
-                    "spin_extra",
-                    () => _economy.Grant(ItemIds.Coin, 200, "spin_ad"),
-                    OpenToken).Forget()
-            ).AddTo(Bindings);
+            View.AdSpinButton.OnClickAsObservable().Subscribe(_ => ClaimAdAsync(OpenToken).Forget()).AddTo(Bindings);
 
             View.CloseButton.OnClickAsObservable().Subscribe(_ => CloseSelfAsync().Forget()).AddTo(Bindings);
+        }
+
+        private async UniTask ClaimAdAsync(CancellationToken token)
+        {
+            View.AdSpinButton.interactable = false;
+            var result = await _spin.ClaimAdBonusAsync(token);
+            if (token.IsCancellationRequested) return;
+            if (result.Succeeded) _flying.PlayBurst(Vector2.zero, new Vector2(0, 420), Color.yellow, 8);
+            else if (result.Status == HCGF.Core.OperationStatus.PendingRecovery)
+                View.SpinsText.text = "Reward needs recovery"; // Localize in the game; resume the original claim after save recovery.
+            View.AdSpinButton.interactable = !result.Succeeded && result.Status != HCGF.Core.OperationStatus.PendingRecovery;
         }
 
         protected override UniTask OnOpenAsync(CancellationToken cancellationToken)
@@ -232,9 +253,10 @@ Never resolve bullets, enemies, or floating damage via VContainer:
 await _pool.PrewarmAsync("Gameplay/EnemySlime", count: 24, cancellationToken);
 
 // 2. Zero-await synchronous spawn in hot combat loops:
-if (_pool.TrySpawn("Gameplay/EnemySlime", spawnPos, Quaternion.identity, arenaRoot, out var go))
+if (_pool.TryRent("Gameplay/EnemySlime", spawnPos, Quaternion.identity, arenaRoot, out var rental))
 {
-    go.GetComponent<EnemySlime>().Init(hp: 50, onDead: _pool.Despawn);
+    rental.Instance.GetComponent<EnemySlime>().Init(hp: 50, rental: rental);
+    // EnemySlime captures this rental per operation and calls rental.TryReturn() on completion.
 }
 
 // 3. Logical combat cooldowns via ITimerService (zero UniTask state-machine allocations, respects Time.timeScale):
@@ -249,8 +271,8 @@ _pool.TrimInactive();
 ## Recipe 4: Design Config Tables + Remote Config A/B Overrides
 
 1. Author source data in `Sources/ConfigSource/` (Excel / Luban / JSON) — never commit `.xlsx` inside `Assets/`.
-2. Export strongly-typed C# schemas to `Assets/Game/Core/Configs/Generated/` and data files to `Assets/Game/Data/Configs/Tables/`.
-3. Run **`Game -> Refresh Config Manifest`** (or load via YooAsset address in `GameConfigBootStep` at `Order = BootOrder.Config - 1`).
+2. Define DTO fields/defaults, table locations and manifest bindings in `Sources/ConfigSource/schema.json`. Run `python3 Sources/ConfigSource/export_configs.py` to generate DTOs, table data and `ConfigManifest.asset`, preserving existing Unity GUIDs. Never hand-edit outputs; keep query/game policies in partial classes in `Core/Configs/GameConfigQueries.cs`.
+3. Run `python3 Sources/ConfigSource/export_configs.py --check` for a non-writing drift check, also enforced by CI and the isolated runner. **`Game -> Refresh Config Manifest`** only reimports and checks generated bindings. Explicitly register new tables in `GameConfigBootStep` at `Order = BootOrder.Config - 1`.
 4. Layer `IRemoteConfigService` overrides over static table defaults for live tuning:
 
 ```csharp
@@ -281,7 +303,10 @@ protected override void Migrate(HeroSaveDto data)
         // Existing v1 players start with bonus crit level proportional to their v1 power:
         data.critRateLevel = Math.Max(1, data.powerLevel / 2);
         data.version = 2;
-        MarkDirty();
     }
 }
 ```
+
+## Snapshot persistence migration
+
+The save service now requires a ready player session and a confirming snapshot store. Related claims/rewards must use a detached SaveBatch and check the three-state commit result; old raw-KV cloud adapters are rejected. Progress reset preserves commercial and recovery records. See the [Save module](../Packages/com.hcgf.framework/Runtime/Save/README.md) for recovery, import watermarks and test storage isolation. Domain API migration is still in progress.

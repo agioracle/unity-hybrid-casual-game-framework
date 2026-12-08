@@ -12,17 +12,20 @@ Unity enforces a single-instance project lock, and WeChat (`WX-WASM-SDK-V2`) + D
 
 ## 1. Check Editor Locks & Sync Isolated Workspaces
 
-1. Check whether any Unity process holds a lock on the target isolated directory:
-   `ps aux | grep -i "[U]nity" || true`
+1. Run `python3 Tools/verify_minigames.py check`. Never print raw process arguments (Unity Hub can include credentials). Never remove locks or stop user Editors. The runner leaves unowned stale lock files for Unity itself to recover after process and open-file checks.
 2. Sync authoritative trunk code (`Packages/com.hcgf.framework`, `Assets/Game`, `Assets/Template`, `Assets/Settings`, `Assets/link.xml`) into the isolated mini-game workspaces using [sync_isolated_projects.sh](../../../Tools/sync_isolated_projects.sh):
    ```bash
-   ./Tools/sync_isolated_projects.sh all
+   python3 Tools/verify_minigames.py plan-sync --plan /tmp/hcgf-sync.json
+   # Review the exact changes, then apply. Changed inputs invalidate the plan.
+   python3 Tools/verify_minigames.py apply-sync --plan /tmp/hcgf-sync.json
    ```
    *(This script preserves each workspace's `WX-WASM-SDK-V2`, `WebGLTemplates`, `Packages/com.bytedance.starksdk`, and `MiniGameVerification` suites.)*
 
 ## 2. Run EditMode & PlayMode Regression Suites (`Unity 2022.3.62f3`)
 
 Run against `IsolatedProjects/WeChatMiniGame` and/or `IsolatedProjects/DouyinMiniGame` sequentially:
+
+Prefer `python3 Tools/verify_minigames.py test` (both platforms and suites). Use `--target wechat|douyin` or `--suite EditMode|PlayMode` for a narrower check. The runner requires non-empty result XML with all tests passed and preserves per-check JSON and logs. PlayMode fixtures inject temporary storage: do not call global `PlayerPrefs.DeleteAll`.
 
 ```bash
 UNITY="/Applications/Unity/Hub/Editor/2022.3.62f3/Unity.app/Contents/MacOS/Unity"
@@ -49,10 +52,12 @@ grep -E "<test-run " "$PROJ/VerificationLogs/playmode_results.xml"
 
 ## 3. Run Pre-Build Asset & IL2CPP Guardrail Scan
 
+Prefer `python3 Tools/verify_minigames.py validate`. It runs the fail-closed batch entry point and checks the completed report, not just the process exit code.
+
 ```bash
 "$UNITY" -batchmode -nographics -quit \
   -projectPath "$PROJ" \
-  -executeMethod HCGF.Editor.MiniGameAssetValidator.ValidateProjectAssets \
+  -executeMethod HCGF.Editor.MiniGameAssetValidator.ValidateProjectAssetsBatch \
   -logFile "$PROJ/VerificationLogs/validator.log"
 
 grep "\[HCGF Validator\]" -A 10 "$PROJ/VerificationLogs/validator.log"
@@ -63,3 +68,7 @@ grep "\[HCGF Validator\]" -A 10 "$PROJ/VerificationLogs/validator.log"
 - EditMode & PlayMode XML `<test-run>` lines MUST report `result="Passed"` and `failed="0"`.
 - `MiniGameAssetValidator` MUST report `0 error(s)` (note: default `SaveSettings.integritySalt` emits an expected warning on starter preset assets until replaced for a commercial release).
 - Detailed troubleshooting: [Docs/TROUBLESHOOTING_AND_QA.md](../../../Docs/TROUBLESHOOTING_AND_QA.md).
+
+## 5. Export for developer-tool acceptance
+
+Run `python3 Tools/verify_minigames.py export` after tests and validation pass. It invokes the existing isolated platform exporters, checks fresh WASM/data artifacts, and records source/exporter/artifact hashes. Missing exporters are Blocked. This exports locally without upload. Refresh each IDE against the recorded output and collect screen plus runtime-log evidence; do not infer interaction success from export success. On the current WeChat Unity canvas, use native window input if CLI touch reports `canvas not found`; do not patch the SDK or canvas ID.

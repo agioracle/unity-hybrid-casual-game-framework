@@ -1,19 +1,27 @@
 # HCGF.Save
 
-English | [简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md)
 
-Dirty-tracking persistence orchestrator with schema migration and release-build HMAC-SHA256 integrity protection.
+`SaveInstaller` installs a scoped A/B snapshot service. Register `IPlayerSession` and initialize identity before the save boot step; mini-game builds also require an `ISaveSnapshotStore` that confirms host persistence and isolates records. Native/Editor defaults use independent files under `Application.persistentDataPath/hcgf-snapshots`. Tests must override both KV and snapshot storage.
 
-## Key Components
+Register each `SaveableModel<TData>` with `RegisterSaveable<T>()`. Declare a stable `ModuleId`, unique `SaveKey`, `SchemaVersion` and explicit reset policy. The default reset policy is Preserve. `MarkDirty()` advances the model revision; successful persistence acknowledges only the captured revision. `OnBeforeSave` is a compatibility projection hook operating on a detached DTO during snapshot capture: no events, network calls or service mutation. New transactional models should keep their DTO authoritative. `OnLoaded` publishes projections after all transaction data is installed.
 
-- **`SaveableModel<TData>`**: Base class for persistent MVP Models. Tracks `IsDirty` so unchanged models never trigger costly synchronous storage bridge calls on WeChat/Douyin, rotates previous valid payloads into a `.bak` backup slot before overwriting, and provides `Migrate(TData)`, `OnLoaded()`, and `OnBeforeSave()` hooks.
-- **`ISaveService` / `SaveService`**: Enforces non-empty, globally unique `SaveKey` registration across models (preventing copy-paste key collisions from silently overwriting another model's save), loads all registered `ISaveable` models during `SaveBootStep`, flushes dirty models periodically (`SaveSettings.autoSaveInterval`), and flushes immediately on `AppPauseEvent` (`OnApplicationPause` / `WX.OnHide` / `TT.OnHide`) and `AppQuitEvent`.
-- **`IntegritySerializer`**: Decorator over `ISerializer` adding HMAC-SHA256 signing + optional XOR/Base64 obfuscation. Automatically enabled in non-Editor builds (`SaveSettings.enableIntegrityInRelease = true`) while still accepting legacy plaintext JSON during migration. Pre-build validation warns if `SaveSettings.integritySalt` is left at `SaveSettings.DefaultIntegritySalt` in Release builds.
-- **`ICloudSaveSync`**: End-to-end cloud-save synchronization contract (defaults to `NullCloudSaveSync`): automatically pulls into `IKeyValueStorage` during `SaveBootStep` before `LoadAll()`, and coalesces non-blocking async pushes after dirty flushes.
+`LoadAll()` is idempotent for the current loaded session and never discards dirty data. Before load, after shutdown, on stale sessions, or during unresolved persistence, writes fail. Late registration hydrates only the added model; absent modules' entries remain in the envelope. Unsupported schemas and corrupt storage require recovery, not default data.
 
-## Quick Usage
+Use `BeginBatch()` / `batch.Edit(model)` / `Commit(batch)` inside domain coordinators for related changes. Preparing a batch is synchronous and has no live model side effects. Stale, foreign or reused drafts are rejected. Commit first merges ordinary dirty models, then applies the draft to a single complete snapshot. Results are Committed, NotCommitted or Indeterminate and carry a commit ID. Indeterminate freezes new commits; `RecoverPending()` retries identical bytes and the same commit ID. Never rerun the reward increment to recover. Notifications cannot undo a confirmed commit.
 
-```csharp
-// Register a persistent model in ConfigureGame()
-builder.RegisterSaveable<MyProgressModel>();
-```
+`SaveDirty()` and `SaveAll()` use the same snapshot writer and throw if persistence is not confirmed. Autosave logs a failed attempt and continues its loop. Shutdown stops new work, flushes owned state, and refuses to report a clean drain while recovery is required; Dispose always cancels and unsubscribes.
+
+Initial legacy import reads primary and `.bak` keys without modifying them. It persists a signed Prepared record with a fixed candidate, writes that candidate, then persists the permanent Committed watermark. Missing/empty/bad primary can recover a valid backup. Ambiguous key mappings, changed sources, unreadable records or completed imports without valid snapshots require recovery. The watermark prevents old progress or rewards from being imported again after reset. Do not roll back to an old binary that writes the old format.
+
+`ResetProgress(scope, epoch)` commits a new epoch while preserving paid/mixed wallets, deduplication, import watermarks, unknown module data and protected records. Records marked `blocksReset` reject reset before any write. `DeleteAll()` is an obsolete progress-reset alias, not account deletion or cloud erasure. Default inventory is created once; a valid empty inventory never grants initial items again.
+
+Legacy `ICloudSaveSync` adapters that modify raw KV are rejected before initialization/network activity. `NullCloudSaveSync` remains valid. The new snapshot cloud protocol and economic/IAP domain migration are still being implemented; the current presence of SaveBatch does not make old separated reward callbacks atomic.
+
+A/B commits require independent records and a trustworthy host completion result. File/mini-game adapters do not guarantee safety against device loss, uninstall or manual rollback. Strict cross-device paid balances require a transactional authority. Byte budgets reject oversized candidates before writing; production performance and real-channel acceptance remain separately recorded in the reliability implementation status.
+
+## Model guardrails
+
+Use `Mutate(data => ...)` for ordinary local changes. The framework clones, validates and installs DTOs, advancing revision/dirty automatically. Mutation is rejected before registration/load, during commits/recovery, and after shutdown. Registered models cannot bypass snapshots using legacy `Load/Save/Reset`, or bind to two services. The default JsonUtility codec rejects dictionaries, nested collections, property-only DTOs and other known lossy shapes at registration. Custom ISerializer implementations own their round-trip guarantees. `Validate` checks data; `Migrate` edits only its supplied DTO, with no MarkDirty/events. Schema upgrades persist before models are exposed, including late registration.
+
+`SaveBatch.NotifyAfterCommit` is only for disposable presentation/analytics notifications; exceptions never undo durable business success. Required rewards/state changes belong in the batch, never in notifications.

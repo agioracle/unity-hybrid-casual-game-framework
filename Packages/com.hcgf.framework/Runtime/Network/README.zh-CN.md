@@ -19,3 +19,7 @@ _http.SetDefaultHeader("Authorization", $"Bearer {token}");
 var res = await _http.GetAsync("/v1/config", cancellationToken: ct);
 var receipt = await _http.PostJsonAsync<VerifyReq, VerifyRes>("/v1/iap/verify", req, cancellationToken: ct);
 ```
+
+## 凭据与重试
+
+调用时固定 URL、默认头和请求头，重试不会读取另一账号的新默认 token。Authorization/Cookie/X-API-Key 及配置的 sensitiveHeaders 只能发送到 baseUrl 的同一 origin，并禁止自动重定向。凭据要求 HTTPS；仅本机参考测试允许 loopback HTTP。公开 CDN 请求仍可使用其他 origin。POST 默认不自动重试；远端幂等重试必须复用已持久化的操作 ID 和请求。账号/epoch 回调检查仍由拥有操作的协调器负责。

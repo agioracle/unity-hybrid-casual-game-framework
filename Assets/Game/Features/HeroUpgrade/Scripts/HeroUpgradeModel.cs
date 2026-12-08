@@ -1,7 +1,11 @@
 using System;
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using HCGF.Core;
 using Game.Core;
 using HCGF.Save;
 using HCGF.Template.Economy;
+using HCGF.Template.LiveOps;
 using R3;
 using UnityEngine;
 
@@ -19,37 +23,27 @@ namespace Game.Features.HeroUpgrade
         private readonly ReactiveProperty<int> _powerLevel = new ReactiveProperty<int>(1);
 
         public override string SaveKey => "game.hero_upgrades";
+        public override SaveResetPolicy ResetPolicy => SaveResetPolicy.ResetProgress;
         public ReadOnlyReactiveProperty<int> PowerLevel => _powerLevel;
-        public int AttackDamage => 8 + _powerLevel.CurrentValue * 4;
-        public long UpgradeCost => 40L * _powerLevel.CurrentValue;
-        public long BreakthroughCoinCost => 60L * _powerLevel.CurrentValue;
+        public int AttackDamage => 8 + Data.powerLevel * 4;
+        public long UpgradeCost => 40L * Data.powerLevel;
+        public long BreakthroughCoinCost => 60L * Data.powerLevel;
         public long BreakthroughGemCost => 3L;
 
-        /// <summary>Direct domain method: F12 jumps straight here with zero generic CommandBus overhead.</summary>
-        public bool TryUpgrade(IEconomyService economy)
+        internal bool PrepareUpgrade(SaveBatch batch, IEconomyService economy, bool breakthrough)
         {
-            if (!economy.TrySpend(ItemIds.Coin, UpgradeCost, "hero_power")) return false;
-            _powerLevel.Value++;
-            MarkDirty();
-            return true;
+            var data = batch.Edit(this);
+            var next = checked(data.powerLevel + (breakthrough ? 2 : 1));
+            var costs = breakthrough ? new[] { new ItemStack(ItemIds.Coin, 60L * data.powerLevel), new ItemStack(ItemIds.Gem, 3) }
+                : new[] { new ItemStack(ItemIds.Coin, 40L * data.powerLevel) };
+            if (!economy.PrepareSpend(batch, costs, breakthrough ? "hero_breakthrough" : "hero_power")) return false;
+            data.powerLevel = next; return true;
         }
-
-        /// <summary>Atomic multi-currency breakthrough demonstrating <see cref="IEconomyService.TrySpendBundle"/>.</summary>
-        public bool TryBreakthrough(IEconomyService economy)
+        protected override void Validate(HeroUpgradeDto data)
         {
-            var costs = new[]
-            {
-                new ItemStack(ItemIds.Coin, BreakthroughCoinCost),
-                new ItemStack(ItemIds.Gem, BreakthroughGemCost),
-            };
-            if (!economy.TrySpendBundle(costs, "hero_breakthrough")) return false;
-            _powerLevel.Value += 2;
-            MarkDirty();
-            return true;
+            if (data.powerLevel < 1 || data.powerLevel > (int.MaxValue - 8) / 4) throw new InvalidOperationException("Invalid hero power level.");
         }
-
-        protected override void OnLoaded() => _powerLevel.Value = Mathf.Max(1, Data.powerLevel);
-        protected override void OnBeforeSave() => Data.powerLevel = _powerLevel.CurrentValue;
+        protected override void OnLoaded() => _powerLevel.Value = Data.powerLevel;
         public void Dispose() => _powerLevel.Dispose();
     }
 
@@ -58,12 +52,14 @@ namespace Game.Features.HeroUpgrade
     {
         private readonly HeroUpgradeModel _model;
         private readonly IEconomyService _economy;
+        private readonly ISaveService _save;
+        private readonly IQuestService _quests;
 
         [UnityEngine.Scripting.Preserve]
-        public HeroUpgradeService(HeroUpgradeModel model, IEconomyService economy)
+        public HeroUpgradeService(HeroUpgradeModel model, IEconomyService economy, ISaveService save, IQuestService quests = null)
         {
             _model = model;
-            _economy = economy;
+            _economy = economy; _save = save; _quests = quests;
         }
 
         public ReadOnlyReactiveProperty<int> PowerLevel => _model.PowerLevel;
@@ -71,7 +67,24 @@ namespace Game.Features.HeroUpgrade
         public long UpgradeCost => _model.UpgradeCost;
         public long BreakthroughCoinCost => _model.BreakthroughCoinCost;
         public long BreakthroughGemCost => _model.BreakthroughGemCost;
-        public bool TryUpgrade() => _model.TryUpgrade(_economy);
-        public bool TryBreakthrough() => _model.TryBreakthrough(_economy);
+        private OperationResult Execute(bool breakthrough, CancellationToken ct)
+        {
+            if (ct.IsCancellationRequested) return new OperationResult(OperationStatus.Cancelled);
+            if (!_save.IsLoaded || _save.RecoveryRequired) return new OperationResult(OperationStatus.Unavailable, "save_not_ready");
+            var batch = _save.BeginBatch();
+            if (!_model.PrepareUpgrade(batch, _economy, breakthrough)) return new OperationResult(OperationStatus.Rejected, "insufficient_balance");
+            var spent = breakthrough ? _model.BreakthroughCoinCost : _model.UpgradeCost;
+            _quests?.PrepareAdvance(batch, "spend_coins", (int)Math.Min(int.MaxValue, spent));
+            return _save.Commit(batch).ToOperationResult();
+        }
+        public UniTask<OperationResult> UpgradeAsync(CancellationToken ct = default) => UniTask.FromResult(Execute(false, ct));
+        public UniTask<OperationResult> BreakthroughAsync(CancellationToken ct = default) => UniTask.FromResult(Execute(true, ct));
+        public bool TryUpgrade() => LocalResult(Execute(false, default));
+        public bool TryBreakthrough() => LocalResult(Execute(true, default));
+        private static bool LocalResult(OperationResult result)
+        {
+            if (result.Status == OperationStatus.PendingRecovery) throw new InvalidOperationException("Upgrade pending recovery: " + result.Receipt);
+            return result.Succeeded;
+        }
     }
 }

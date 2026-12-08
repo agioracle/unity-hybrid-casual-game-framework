@@ -8,7 +8,8 @@
     "HCGF.Platform",
     "UniTask",
     "VContainer",
-    "R3.Unity"
+    "R3.Unity",
+    "HCGF.Template.Entitlements"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],

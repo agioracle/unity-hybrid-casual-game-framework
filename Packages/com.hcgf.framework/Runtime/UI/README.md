@@ -16,3 +16,9 @@ High-performance **Passive View MVP** UI framework built on uGUI, R3, UniTask, a
 - **`IRedDotService` & `RedDotViewBase` (`RedDotBadgeView`)**: O(depth) Trie-based reactive notification badge service and extensible UI binder base class.
 - **`LocalizedTextViewBase` (`LocalizedTextView`)**: Extensible localization text binder refreshing automatically on `LanguageChangedEvent`.
 - **`IPopupQueue` / `PopupQueue`**: Priority-ordered sequential popup scheduler with lazy `canShow` predicates and `Pause / Resume / Clear`.
+
+## Lifecycle boundaries (pre-release revision)
+
+`IPresenter.BeginClose()` cancels the open scope before the hide transition; `OnCloseAsync` remains after hiding. `OpenToken` is canceled before opening and after closing. Capture it before starting async work. Failed factory/binding initialization disposes the presenter and instance. Disposed UI services reject new loading. Custom `IPresenter` implementations must implement `BeginClose` before adopting this pre-release revision.
+
+`UIRegistry` rejects duplicate registrations. Explicit `Replace` is allowed before first resolution/`Freeze`; later mutation fails. Registered configuration is copied. Windows implementing `IPresenter<TArgs>` require the typed `OpenAsync<TPresenter,TArgs>` overload: missing arguments fail before asset loading; semantic rule HCGF007 diagnoses known call sites.

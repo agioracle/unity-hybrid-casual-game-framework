@@ -1,0 +1,347 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using HCGF.Core;
+using HCGF.Core.Identity;
+using HCGF.Core.Storage;
+using HCGF.Save;
+using UnityEngine;
+
+namespace HCGF.Purchases
+{
+    [Serializable]
+    internal sealed class PurchaseRecord
+    {
+        public int version = 1;
+        public string state;
+        public PurchaseIntent intent;
+        public PurchaseObservation observation;
+        public VerifiedPurchase verified;
+        public PurchaseAuthorityReceipt authority;
+    }
+    [Serializable]
+    internal sealed class OwnerBinding { public string transactionKey; public string ownerScope; }
+    [Serializable]
+    internal sealed class AuthorityWatermark { public long revision; }
+
+    /// <summary>Single-owner purchase processor. Durable dispatch intent precedes the channel; reward and dedup share one save batch.</summary>
+    public sealed class PurchaseService : IPurchaseService, IPurchaseReadiness
+    {
+        private const string IntentKind = "hcgf.purchase.intent";
+        private const string TransactionKind = "hcgf.purchase.transaction";
+        private readonly ISaveService _save;
+        private readonly IPlayerSession _session;
+        private readonly ISaveSnapshotStore _store;
+        private readonly IPurchaseCatalog _catalog;
+        private readonly IPurchaseChannel _channel;
+        private readonly IPurchaseVerifier _verifier;
+        private readonly IPurchaseFulfillmentPlanner _planner;
+        private readonly IPurchaseAuthority _authority;
+        private readonly string _integrityKey;
+        private readonly IPurchaseHistoryGuard[] _historyGuards;
+        private readonly Dictionary<string, SnapshotJournal> _reservations = new Dictionary<string, SnapshotJournal>();
+        private bool _busy;
+        private bool _stopping;
+        private UniTask<OperationResult> _owned;
+        private PlayerSessionSnapshot _ownedOwner;
+        private string _ownedAttempt;
+        public bool AcceptNewPurchases { get; set; } = true;
+        [UnityEngine.Scripting.Preserve]
+        public PurchaseService(ISaveService save, IPlayerSession session, ISaveSnapshotStore store, IPurchaseCatalog catalog,
+            IPurchaseChannel channel, IPurchaseVerifier verifier, IPurchaseFulfillmentPlanner planner, SaveSettings settings, IPurchaseAuthority authority = null)
+            : this(save, session, store, catalog, channel, verifier, planner, settings, authority, null) { }
+        [UnityEngine.Scripting.Preserve]
+        internal PurchaseService(ISaveService save, IPlayerSession session, ISaveSnapshotStore store, IPurchaseCatalog catalog,
+            IPurchaseChannel channel, IPurchaseVerifier verifier, IPurchaseFulfillmentPlanner planner, SaveSettings settings, IPurchaseAuthority authority, IEnumerable<IPurchaseHistoryGuard> historyGuards)
+        {
+            _historyGuards = (historyGuards ?? Array.Empty<IPurchaseHistoryGuard>()).ToArray();
+            _save = save ?? throw new ArgumentNullException(nameof(save)); _session = session ?? throw new ArgumentNullException(nameof(session));
+            _store = store ?? throw new ArgumentNullException(nameof(store)); _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
+            _channel = channel ?? throw new ArgumentNullException(nameof(channel)); _verifier = verifier ?? throw new ArgumentNullException(nameof(verifier));
+            _planner = planner ?? throw new ArgumentNullException(nameof(planner)); _authority = authority;
+            _integrityKey = settings?.integritySalt ?? throw new ArgumentNullException(nameof(settings));
+        }
+        public UniTask<OperationResult> PurchaseAsync(string productId, CancellationToken cancellationToken = default)
+        {
+            if (cancellationToken.IsCancellationRequested) return UniTask.FromResult(new OperationResult(OperationStatus.Cancelled));
+            if (_busy || !Ready() || !AcceptNewPurchases) return UniTask.FromResult(new OperationResult(OperationStatus.Unavailable));
+            var unresolved = _save.CommittedSnapshot.recovery.Find(r => r.kind == IntentKind && r.blocksReset);
+            if (unresolved != null) return UniTask.FromResult(Pending(unresolved.id, "recover_existing_purchase"));
+            var product = _catalog.FindCurrent(productId);
+            if (product == null) return UniTask.FromResult(new OperationResult(OperationStatus.Rejected, "unknown_product"));
+            if (!_planner.CanFulfill(product) || (product.Mode == PurchaseFulfillmentMode.Authoritative && _authority == null))
+                return UniTask.FromResult(new OperationResult(OperationStatus.Unavailable, "authority_required"));
+            var owner = _session.Current;
+            var intent = new PurchaseIntent { attemptId = Guid.NewGuid().ToString("N"), ownerScope = owner.Scope.StorageId,
+                gameId = owner.Scope.GameId, platformId = owner.Scope.PlatformId, storeId = _channel.StoreId, environment = _channel.Environment,
+                productId = product.ProductId, storeSku = product.StoreSku, catalogVersion = product.CatalogVersion };
+            var record = new PurchaseRecord { state = "Dispatching", intent = intent };
+            var batch = _save.BeginBatch(); PutIntent(batch, record);
+            var commit = _save.Commit(batch);
+            if (commit.Status != SaveCommitStatus.Committed) return UniTask.FromResult(commit.ToOperationResult());
+            _busy = true; _ownedOwner = owner; _ownedAttempt = intent.attemptId;
+            var completion = new UniTaskCompletionSource<OperationResult>(); _owned = completion.Task.Preserve();
+            CompleteOwnedAsync(completion, DispatchOwnedAsync(owner, record)).Forget();
+            return WaitOwnedAsync(intent.attemptId, cancellationToken);
+        }
+        public UniTask<OperationResult> RecoverAsync(CancellationToken cancellationToken = default)
+        {
+            if (cancellationToken.IsCancellationRequested) return UniTask.FromResult(new OperationResult(OperationStatus.Cancelled));
+            if (_busy) return _session.IsCurrent(_ownedOwner) ? WaitOwnedAsync(_ownedAttempt, cancellationToken)
+                : UniTask.FromResult(new OperationResult(OperationStatus.Unavailable, "owner_changed"));
+            if (!Ready()) return UniTask.FromResult(new OperationResult(OperationStatus.Unavailable));
+            _busy = true; _ownedOwner = _session.Current; _ownedAttempt = null;
+            var completion = new UniTaskCompletionSource<OperationResult>(); _owned = completion.Task.Preserve();
+            CompleteOwnedAsync(completion, RecoverOwnedAsync(_ownedOwner)).Forget();
+            return WaitOwnedAsync(null, cancellationToken);
+        }
+        private static async UniTask CompleteOwnedAsync(UniTaskCompletionSource<OperationResult> completion, UniTask<OperationResult> operation)
+        {
+            try { completion.TrySetResult(await operation); }
+            catch (Exception error) { completion.TrySetException(error); }
+        }
+        private async UniTask<OperationResult> WaitOwnedAsync(string id, CancellationToken cancellationToken)
+        {
+            try { return await _owned.AttachExternalCancellation(cancellationToken); }
+            catch (OperationCanceledException) { return Pending(id, "ui_wait_cancelled"); }
+        }
+        private async UniTask<OperationResult> DispatchOwnedAsync(PlayerSessionSnapshot owner, PurchaseRecord record)
+        {
+            try
+            {
+                var response = await _channel.DispatchAsync(Clone(record.intent), CancellationToken.None);
+                return await ProcessDispatchResultAsync(owner, record, response);
+            }
+            catch (Exception) { return Pending(record.intent.attemptId); }
+            finally { _busy = false; }
+        }
+        private async UniTask<OperationResult> ProcessDispatchResultAsync(PlayerSessionSnapshot owner, PurchaseRecord record, PurchaseDispatchResult response)
+        {
+                if (!Current(owner)) return Pending(record.intent.attemptId, "owner_changed");
+                if (response.Status == PurchaseDispatchStatus.Cancelled || response.Status == PurchaseDispatchStatus.Rejected)
+                {
+                    record.state = "Rejected"; var batch = _save.BeginBatch(); PutIntent(batch, record);
+                    var stored = _save.Commit(batch);
+                    return stored.Status == SaveCommitStatus.Committed ? new OperationResult(OperationStatus.Rejected, "store_rejected", record.intent.attemptId) : stored.ToOperationResult();
+                }
+                if (response.Status != PurchaseDispatchStatus.Observed || response.Observation == null) return Pending(record.intent.attemptId);
+                if (response.Observation.attemptId != record.intent.attemptId) return Pending(record.intent.attemptId, "ownership_unresolved");
+                return await ProcessAsync(owner, Clone(response.Observation), record);
+        }
+        private async UniTask<OperationResult> RecoverOwnedAsync(PlayerSessionSnapshot owner)
+        {
+            try
+            {
+                // Local fulfilled records remain actionable even when the store no longer lists a confirmed transaction.
+                foreach (var saved in _save.CommittedSnapshot.recovery)
+                {
+                    if (!Current(owner)) return Pending(null, "owner_changed");
+                    if (saved.kind == TransactionKind)
+                    {
+                        var record = Read(saved);
+                        if (record.state == "Fulfilled")
+                        {
+                            var result = await ConfirmAsync(owner, record, saved.id);
+                            if (!result.Succeeded) return result;
+                        }
+                    }
+                    else if (saved.kind == IntentKind)
+                    {
+                        var record = Read(saved);
+                        if (record.state == "Dispatching")
+                        {
+                            var result = await ProcessDispatchResultAsync(owner, record,
+                                await _channel.QueryAttemptAsync(Clone(record.intent), CancellationToken.None));
+                            if (!result.Succeeded) return result;
+                        }
+                        else if (record.state == "Observed" && record.observation != null)
+                        {
+                            var result = await ProcessAsync(owner, record.observation, record);
+                            if (!result.Succeeded) return result;
+                        }
+                    }
+                }
+                var pending = await _channel.QueryPendingAsync(owner.Scope, CancellationToken.None);
+                if (!Current(owner) || pending == null) return Pending(null);
+                foreach (var observation in pending)
+                {
+                    if (!Current(owner)) return Pending(null, "owner_changed");
+                    var saved = _save.CommittedSnapshot.recovery.Find(r => r.kind == IntentKind && r.id == observation?.attemptId);
+                    var result = await ProcessAsync(owner, Clone(observation), saved == null ? null : Read(saved));
+                    if (!result.Succeeded) return result;
+                }
+                return _save.CommittedSnapshot.recovery.Exists(r => r.kind == IntentKind && r.blocksReset)
+                    ? Pending(null, "dispatch_unresolved") : new OperationResult(OperationStatus.Completed);
+            }
+            catch (Exception) { return Pending(null); }
+            finally { _busy = false; }
+        }
+        private async UniTask<OperationResult> ProcessAsync(PlayerSessionSnapshot owner, PurchaseObservation observation, PurchaseRecord record)
+        {
+            if (observation == null || string.IsNullOrWhiteSpace(observation.transactionId) || string.IsNullOrWhiteSpace(observation.attemptId))
+                return Pending(record?.intent?.attemptId, "ownership_unresolved");
+            if (record?.verified != null && (record.state == "Fulfilled" || record.state == "Confirmed"))
+            {
+                if (record.verified.transactionId != observation.transactionId || record.intent.attemptId != observation.attemptId)
+                    return Pending(observation.attemptId, "transaction_mapping_changed");
+                return await ConfirmAsync(owner, record, TransactionKey(record.verified));
+            }
+            if (record != null)
+            {
+                if (record.intent.ownerScope != owner.Scope.StorageId || record.intent.attemptId != observation.attemptId) return Pending(observation.attemptId, "ownership_unresolved");
+                record.state = "Observed"; record.observation = observation;
+                var observed = _save.BeginBatch(); PutIntent(observed, record);
+                var stored = _save.Commit(observed); if (stored.Status != SaveCommitStatus.Committed) return Pending(observation.attemptId, "observation_not_persisted");
+            }
+            var verified = Clone(await _verifier.VerifyAsync(Clone(observation), owner.Scope, CancellationToken.None));
+            if (!Current(owner)) return Pending(observation.attemptId, "owner_changed");
+            if (!Valid(verified, observation, owner.Scope, record?.intent)) return Pending(observation.attemptId, "ownership_unresolved");
+            var product = _catalog.FindHistorical(verified.intent.productId, verified.intent.catalogVersion);
+            if (product == null || product.StoreSku != verified.intent.storeSku) return Pending(observation.attemptId, "unknown_historical_product");
+            var key = TransactionKey(verified);
+            var existing = _save.CommittedSnapshot.recovery.Find(r => r.kind == TransactionKind && r.id == key);
+            if (existing != null)
+            {
+                var fulfilled = Read(existing);
+                if (JsonUtility.ToJson(fulfilled.verified.intent) != JsonUtility.ToJson(verified.intent)) return Pending(observation.attemptId, "transaction_mapping_changed");
+                return await ConfirmAsync(owner, fulfilled, key);
+            }
+            record ??= new PurchaseRecord { intent = Clone(verified.intent), observation = observation };
+            record.verified = verified;
+            if (product.Mode == PurchaseFulfillmentMode.Local)
+            {
+                if (!ReserveOwner(owner.Scope, key)) return Pending(observation.attemptId, "ownership_unresolved");
+            }
+            else
+            {
+                if (_authority == null) return Pending(observation.attemptId, "authority_required");
+                record.authority = Clone(await _authority.FulfillAsync(Clone(verified), CancellationToken.None));
+                if (!Current(owner)) return Pending(observation.attemptId, "owner_changed");
+                if (record.authority == null || record.authority.ownerScope != owner.Scope.StorageId || record.authority.transactionKey != key ||
+                    record.authority.revision < 1 || string.IsNullOrWhiteSpace(record.authority.receiptId) || record.authority.snapshot == null)
+                    return Pending(observation.attemptId, "authority_unresolved");
+            }
+            var batch = _save.BeginBatch();
+            if (product.Mode == PurchaseFulfillmentMode.Local)
+            {
+                if (!_planner.PrepareLocal(batch, product, Clone(verified))) return Pending(observation.attemptId, "fulfillment_unavailable");
+            }
+            else
+            {
+                if (!AuthorityMirror.Prepare(_save, batch, record.authority, _planner)) return Pending(observation.attemptId, "mirror_unavailable");
+            }
+            record.state = "Fulfilled"; PutIntent(batch, record); PutTransaction(batch, key, record);
+            var committed = _save.Commit(batch);
+            if (committed.Status != SaveCommitStatus.Committed) return Pending(observation.attemptId, "fulfillment_not_persisted");
+            return await ConfirmAsync(owner, record, key);
+        }
+        private async UniTask<OperationResult> ConfirmAsync(PlayerSessionSnapshot owner, PurchaseRecord record, string key)
+        {
+            if (record.state != "Fulfilled" && record.state != "Confirmed") return Pending(record.intent.attemptId);
+            if (record.intent.ownerScope != owner.Scope.StorageId || record.intent.storeId != _channel.StoreId || record.intent.environment != _channel.Environment)
+                return Pending(record.intent.attemptId, "ownership_unresolved");
+            await _channel.ConfirmAsync(record.verified.transactionId, CancellationToken.None);
+            if (!Current(owner)) return Pending(record.intent.attemptId, "owner_changed");
+            if (record.state == "Confirmed") return new OperationResult(OperationStatus.Completed, receipt: key);
+            record.state = "Confirmed"; var batch = _save.BeginBatch(); PutIntent(batch, record); PutTransaction(batch, key, record);
+            var committed = _save.Commit(batch);
+            return committed.Status == SaveCommitStatus.Committed ? new OperationResult(OperationStatus.Completed, receipt: key) : Pending(key);
+        }
+        private bool ReserveOwner(SaveScope owner, string key)
+        {
+            if (!_reservations.TryGetValue(key, out var journal))
+            {
+                journal = new SnapshotJournal(_store, new SaveScope(owner.GameId, owner.PlatformId, "purchase-owner:" + key), _integrityKey);
+                journal.Load(); _reservations.Add(key, journal);
+            }
+            if (journal.RecoveryRequired)
+            {
+                if (journal.PendingCommitId == null || journal.RecoverPending().Status != SaveCommitStatus.Committed) return false;
+            }
+            var existing = journal.Committed?.recovery.Find(r => r.kind == TransactionKind && r.id == key);
+            if (existing != null)
+            {
+                var binding = JsonUtility.FromJson<OwnerBinding>(existing.payload);
+                _reservations.Remove(key);
+                return binding.transactionKey == key && binding.ownerScope == owner.StorageId;
+            }
+            var candidate = journal.CreateCandidate();
+            candidate.recovery.Add(new ProtectedSaveRecord { kind = TransactionKind, id = key,
+                payload = JsonUtility.ToJson(new OwnerBinding { transactionKey = key, ownerScope = owner.StorageId }) });
+            var stored = journal.Commit(candidate).Status;
+            if (stored != SaveCommitStatus.Indeterminate) _reservations.Remove(key);
+            return stored == SaveCommitStatus.Committed;
+        }
+        public static string TransactionKey(VerifiedPurchase purchase)
+        {
+            if (purchase?.intent == null || string.IsNullOrWhiteSpace(purchase.transactionId)) throw new ArgumentException("A verified transaction is required.");
+            var i = purchase.intent;
+            return new SaveScope(i.gameId, i.platformId, new SaveScope(i.storeId, i.environment, purchase.transactionId).StorageId).StorageId;
+        }
+        private bool Valid(VerifiedPurchase p, PurchaseObservation observation, SaveScope scope, PurchaseIntent expected)
+        {
+            var i = p?.intent;
+            return i != null && !string.IsNullOrWhiteSpace(p.verificationId) && p.transactionId == observation.transactionId && i.attemptId == observation.attemptId &&
+                i.ownerScope == scope.StorageId && i.gameId == scope.GameId && i.platformId == scope.PlatformId && i.storeId == _channel.StoreId && i.environment == _channel.Environment &&
+                !string.IsNullOrWhiteSpace(i.storeId) && !string.IsNullOrWhiteSpace(i.environment) && !string.IsNullOrWhiteSpace(i.productId) && !string.IsNullOrWhiteSpace(i.storeSku) && i.catalogVersion > 0 &&
+                (expected == null || JsonUtility.ToJson(expected) == JsonUtility.ToJson(i));
+        }
+        public CapabilityReadiness RecoveryReadiness
+        {
+            get
+            {
+                if (_stopping) return new CapabilityReadiness(CapabilityState.Disabled, "shutdown");
+                if (_busy) return new CapabilityReadiness(CapabilityState.Busy, "purchase_in_progress");
+                if (!_session.Current.IsReady || !_session.Current.IsAuthenticated) return new CapabilityReadiness(CapabilityState.Unavailable, "authentication_required");
+                if (!_save.IsLoaded) return new CapabilityReadiness(CapabilityState.Initializing, "save_not_loaded");
+                if (_save.RecoveryRequired) return new CapabilityReadiness(CapabilityState.RecoveryRequired, "save_recovery_required");
+                var snapshot = _save.CommittedSnapshot;
+                if (snapshot.scopeId != _session.Current.Scope.StorageId) return new CapabilityReadiness(CapabilityState.Unavailable, "owner_mismatch");
+                if (snapshot.recovery.Exists(r => r.blocksWrites)) return new CapabilityReadiness(CapabilityState.RecoveryRequired, "owner_frozen");
+                foreach (var guard in _historyGuards)
+                {
+                    var history = guard.HistoryReadiness;
+                    if (!history.IsReady) return history;
+                }
+                if (!_channel.HasRecoverableOwnerBinding || string.IsNullOrWhiteSpace(_channel.StoreId) || string.IsNullOrWhiteSpace(_channel.Environment))
+                    return new CapabilityReadiness(CapabilityState.Unavailable, "channel_owner_binding_required");
+                return new CapabilityReadiness(_channel.IsReady ? CapabilityState.Ready : CapabilityState.Unavailable, _channel.IsReady ? null : "channel_unavailable");
+            }
+        }
+        public CapabilityReadiness NewPurchaseReadiness
+        {
+            get
+            {
+                var readiness = RecoveryReadiness;
+                if (!readiness.IsReady) return readiness;
+                if (!AcceptNewPurchases) return new CapabilityReadiness(CapabilityState.Disabled, "new_purchases_disabled");
+                if (_save.CommittedSnapshot.recovery.Exists(r => r.kind == IntentKind && r.blocksReset))
+                    return new CapabilityReadiness(CapabilityState.RecoveryRequired, "recover_existing_purchase");
+                return readiness;
+            }
+        }
+        private bool Ready() => RecoveryReadiness.IsReady;
+        private bool Current(PlayerSessionSnapshot owner) => !_stopping && _session.IsCurrent(owner) && !_save.RecoveryRequired;
+        public void StopAccepting() { _stopping = true; AcceptNewPurchases = false; }
+        public async UniTask DrainAsync()
+        {
+            if (!_busy) return;
+            var result = await _owned;
+            if (result.Status == OperationStatus.PendingRecovery) Log.Warning("Purchases", "Shutdown retained a durable pending operation for the original owner.");
+        }
+        private static OperationResult Pending(string id, string reason = "purchase_pending") => new OperationResult(OperationStatus.PendingRecovery, reason, id);
+        private static void PutIntent(SaveBatch batch, PurchaseRecord record) => batch.RecoveryRecords.Add(new ProtectedSaveRecord {
+            kind = IntentKind, id = record.intent.attemptId, payload = JsonUtility.ToJson(record), blocksReset = record.state != "Fulfilled" && record.state != "Confirmed" && record.state != "Rejected" });
+        private static void PutTransaction(SaveBatch batch, string key, PurchaseRecord record) => batch.RecoveryRecords.Add(new ProtectedSaveRecord {
+            kind = TransactionKind, id = key, payload = JsonUtility.ToJson(record) });
+        private static PurchaseRecord Read(ProtectedSaveRecord value)
+        {
+            var record = JsonUtility.FromJson<PurchaseRecord>(value.payload);
+            if (record?.version != 1 || record.intent == null) throw new InvalidOperationException("Invalid protected purchase record.");
+            return record;
+        }
+        private static T Clone<T>(T value) where T : class => value == null ? null : JsonUtility.FromJson<T>(JsonUtility.ToJson(value));
+    }
+}

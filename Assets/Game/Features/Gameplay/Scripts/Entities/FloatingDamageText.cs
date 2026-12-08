@@ -1,4 +1,4 @@
-using System;
+using HCGF.Assets;
 using HCGF.Core.Pooling;
 using UnityEngine;
 using UnityEngine.UI;
@@ -13,33 +13,36 @@ namespace Game.Gameplay
     {
         public Text Label;
         private RectTransform _rect;
-        private Action<GameObject> _onComplete;
+        private GameObjectRental _rental;
+        private bool _playing;
         private float _elapsed;
         private const float Duration = 0.55f;
 
-        public void Play(int damage, Vector2 startPos, Action<GameObject> onComplete)
+        public void Play(int damage, Vector2 startPos, GameObjectRental rental)
         {
             _rect ??= GetComponent<RectTransform>();
             if (Label != null) Label.text = $"-{damage}";
             if (_rect != null) _rect.anchoredPosition = startPos;
-            _onComplete = onComplete;
+            _rental = rental;
+            _playing = true;
             _elapsed = 0f;
         }
 
         public void OnSpawned() => _elapsed = 0f;
 
-        public void OnDespawned() => _onComplete = null;
+        public void OnDespawned() { _playing = false; _rental = default; }
 
         private void Update()
         {
-            if (_onComplete == null) return;
+            if (!_playing) return;
             _elapsed += Time.deltaTime;
             if (_rect != null) _rect.anchoredPosition += new Vector2(0f, 160f * Time.deltaTime);
             if (_elapsed >= Duration)
             {
-                var cb = _onComplete;
-                _onComplete = null;
-                cb(gameObject);
+                var rental = _rental;
+                _playing = false;
+                _rental = default;
+                rental.TryReturn();
             }
         }
     }

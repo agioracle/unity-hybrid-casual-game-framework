@@ -48,7 +48,12 @@ namespace HCGF.Editor
         };
 
         [MenuItem("HCGF/Validate Mini-Game Assets", priority = 40)]
-        public static void ValidateProjectAssets()
+        public static void ValidateProjectAssets() => ValidateProjectAssets(false);
+
+        /// <summary>CLI entry point: compliance errors must fail the Unity process.</summary>
+        public static void ValidateProjectAssetsBatch() => ValidateProjectAssets(true);
+
+        private static void ValidateProjectAssets(bool failOnError)
         {
             var warnings = new List<string>();
             var errors = new List<string>();
@@ -68,6 +73,7 @@ namespace HCGF.Editor
 
             if (errors.Count > 0) Debug.LogError(report.ToString());
             else Debug.LogWarning(report.ToString());
+            if (failOnError && errors.Count > 0) throw new BuildFailedException(report.ToString());
         }
 
         /// <summary>
@@ -225,6 +231,11 @@ namespace HCGF.Editor
         public static bool AuditFrameworkSettings(FrameworkSettings settings, bool isReleaseBuild, out string warning, string assetPath = null)
         {
             warning = null;
+            if (settings != null && (string.IsNullOrWhiteSpace(settings.gameId) || settings.gameId.Length > 256))
+            {
+                warning = "[Session GameId] Set FrameworkSettings.gameId to a stable, nonblank game namespace (1..256 characters).";
+                return false;
+            }
             if (!isReleaseBuild || settings == null || settings.save == null || !settings.save.enableIntegrityInRelease)
                 return true;
 
@@ -243,20 +254,62 @@ namespace HCGF.Editor
 
         internal static void AuditAllProjectFrameworkSettings(bool isReleaseBuild, List<string> errors, List<string> warnings)
         {
-            var hasRealAdProvider = HasProductionImplementation<IAdProvider>(typeof(MockAdProvider));
-            var hasRealIapService = HasProductionImplementation<IIapService>(typeof(MockIapService), typeof(NullIapService));
+            var selected = CompositionAudit.InspectBoot(errors, out var installedSettings);
+            if (selected.ContainsKey(typeof(ISaveService)) && !installedSettings.Exists(x => x is SaveSettings))
+                errors.Add("[Composition] Installed Save requires inspectable SaveSettings registered as an instance.");
+            if ((selected.ContainsKey(typeof(IAdsService)) || selected.ContainsKey(typeof(HCGF.Core.IPurchaseService))) &&
+                !installedSettings.Exists(x => x is PlatformSettings))
+                errors.Add("[Composition] Installed monetization requires inspectable PlatformSettings for release policy.");
+            if (isReleaseBuild) AuditOnlineAdapters(selected, errors);
+            var hasRealAdProvider = CompositionAudit.Production(selected, typeof(IAdProvider));
+            // Only the explicitly selected recoverable channel counts; legacy IIapService cannot satisfy this gate.
+            var purchaseChannel = Type.GetType("HCGF.Purchases.IPurchaseChannel, HCGF.Purchases");
+            var verifier = Type.GetType("HCGF.Purchases.IPurchaseVerifier, HCGF.Purchases");
+            var authority = Type.GetType("HCGF.Purchases.IPurchaseAuthority, HCGF.Purchases");
+            var hasRealIapService = purchaseChannel != null && verifier != null && CompositionAudit.Production(selected, purchaseChannel) &&
+                CompositionAudit.Production(selected, verifier) && selected.ContainsKey(typeof(HCGF.Core.IPurchaseService)) &&
+                (authority == null || !selected.ContainsKey(authority) || CompositionAudit.Production(selected, authority));
 
-            foreach (var guid in AssetDatabase.FindAssets("t:FrameworkSettings"))
+            foreach (var value in installedSettings)
             {
-                var path = AssetDatabase.GUIDToAssetPath(guid);
-                var asset = AssetDatabase.LoadAssetAtPath<FrameworkSettings>(path);
-                if (!AuditFrameworkSettings(asset, isReleaseBuild: true, out var saltMessage, path))
+                if (value is SaveSettings save && selected.ContainsKey(typeof(ISaveService)) &&
+                    (string.IsNullOrWhiteSpace(save.integritySalt) || save.integritySalt == SaveSettings.DefaultIntegritySalt))
                 {
-                    if (isReleaseBuild) errors.Add(saltMessage);
-                    else warnings.Add(saltMessage);
+                    const string message = "[Save IntegritySalt] Installed SaveSettings uses the default/empty salt. Set a project-specific value before release.";
+                    if (isReleaseBuild) errors.Add(message); else warnings.Add(message);
                 }
+                if (value is PlatformSettings platform)
+                {
+                    if (selected.ContainsKey(typeof(IAdsService)))
+                        AuditSingleMonetizationChannel("Ads", platform.releaseAdsPolicy, hasRealAdProvider, isReleaseBuild, "Boot composition", errors, warnings);
+                    if (selected.ContainsKey(typeof(HCGF.Core.IPurchaseService)))
+                    {
+                        AuditSingleMonetizationChannel("IAP", platform.releaseIapPolicy, hasRealIapService, isReleaseBuild, "Boot composition", errors, warnings);
+                        if (isReleaseBuild && !hasRealIapService && platform.releaseIapPolicy != ReleaseMockPolicy.AllowMockInRelease)
+                            errors.Add("[Purchases] Selected channel/verifier/authority must declare ProductionAdapter for this target. Internal test mocks require an explicit AllowMockInRelease policy.");
+                    }
+                    if (isReleaseBuild && selected.ContainsKey(typeof(IAdsService)) && platform.releaseAdsPolicy == ReleaseMockPolicy.RequireProductionAdapter &&
+                        !HasAdConfiguration(platform))
+                        errors.Add("[Ads] Production ad placement configuration is empty.");
+                }
+            }
+        }
 
-                AuditReleaseMonetizationPolicy(asset, isReleaseBuild, hasRealAdProvider, hasRealIapService, errors, warnings, path);
+        internal static bool HasAdConfiguration(PlatformSettings platform)
+        {
+            if (!string.IsNullOrWhiteSpace(platform.rewardedAdUnitId) || !string.IsNullOrWhiteSpace(platform.interstitialAdUnitId) || !string.IsNullOrWhiteSpace(platform.bannerAdUnitId)) return true;
+            foreach (var mappings in new[] { platform.rewardedPlacements, platform.interstitialPlacements })
+                if (mappings != null) foreach (var entry in mappings)
+                    if (!string.IsNullOrWhiteSpace(entry.placement) && !string.IsNullOrWhiteSpace(entry.adUnitId)) return true;
+            return false;
+        }
+        internal static void AuditOnlineAdapters(Dictionary<Type, Type> selected, List<string> errors)
+        {
+            foreach (var name in new[] { "HCGF.Cloud.IAccountAuthenticator, HCGF.Cloud", "HCGF.Cloud.ICloudSaveTransport, HCGF.Cloud", "HCGF.Cloud.IAccountMigrationTransport, HCGF.Cloud" })
+            {
+                var contract = Type.GetType(name);
+                if (contract != null && selected.ContainsKey(contract) && !CompositionAudit.Production(selected, contract))
+                    errors.Add("[Online Adapter] Selected " + contract.Name + " must declare ProductionAdapter support for this target before release.");
             }
         }
 
@@ -306,7 +359,7 @@ namespace HCGF.Editor
             {
                 var msg =
                     $"[Release {channel} Gate] '{label}' sets release{channel}Policy = RequireProductionAdapter, " +
-                    $"but no production {channel} adapter was found in runtime assemblies (only Mock/Null exists).";
+                    $"but the Boot scope has no selected concrete {channel} adapter (Mock/Null or unresolved factories do not qualify).";
                 if (isReleaseBuild) errors?.Add(msg);
                 else warnings?.Add(msg);
             }
@@ -316,27 +369,6 @@ namespace HCGF.Editor
                     $"[Release {channel} Mock] '{label}' explicitly allows Mock {channel} in Release builds. " +
                     "Do NOT submit this build to app stores or mini-game platforms.");
             }
-        }
-
-        private static bool HasProductionImplementation<TInterface>(params Type[] excludedTypes)
-        {
-            foreach (var type in EnumerateProjectRuntimeTypes())
-            {
-                if (!type.IsClass || type.IsAbstract || !typeof(TInterface).IsAssignableFrom(type))
-                    continue;
-
-                var excluded = false;
-                for (var i = 0; i < excludedTypes.Length; i++)
-                {
-                    if (type == excludedTypes[i])
-                    {
-                        excluded = true;
-                        break;
-                    }
-                }
-                if (!excluded) return true;
-            }
-            return false;
         }
 
         public static void AuditProjectResourcesAssets(List<string> errors, List<string> warnings)

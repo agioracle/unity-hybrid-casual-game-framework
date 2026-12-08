@@ -5,8 +5,8 @@ using Game.Core;
 using HCGF.Audio;
 using HCGF.Config;
 using HCGF.Core.Commands;
+using HCGF.Core;
 using HCGF.Platform;
-using HCGF.Template.Economy;
 using HCGF.Template.Monetization;
 using HCGF.Template.UI;
 using HCGF.UI;
@@ -18,13 +18,10 @@ namespace Game.Features.Result
 {
     public sealed class ResultPopupPresenter : Presenter<ResultPopupView, LevelOutcomeArgs>
     {
-        private const long ShareVideoRewardCoins = 30L;
-
-        private readonly IEconomyService _economy;
+        private readonly IResultRewardService _rewards;
         private readonly IMonetizationService _monetization;
         private readonly IPlayerProgression _progression;
         private readonly ILocalizationService _loc;
-        private readonly IRemoteConfigService _remoteConfig;
         private readonly IAudioService _audio;
         private readonly IHapticsService _haptics;
         private readonly IGameRecorderService _recorder;
@@ -34,15 +31,13 @@ namespace Game.Features.Result
         private readonly AsyncCommandQueue _presentationQueue = new AsyncCommandQueue();
 
         private LevelOutcomeArgs _args;
-        private bool _videoShared;
 
         [UnityEngine.Scripting.Preserve]
         public ResultPopupPresenter(
-            IEconomyService economy,
+            IResultRewardService rewards,
             IMonetizationService monetization,
             IPlayerProgression progression,
             ILocalizationService loc,
-            IRemoteConfigService remoteConfig,
             IAudioService audio,
             IHapticsService haptics,
             IGameRecorderService recorder,
@@ -50,11 +45,10 @@ namespace Game.Features.Result
             IToastService toast,
             IGameFlowNavigator navigator)
         {
-            _economy = economy;
+            _rewards = rewards;
             _monetization = monetization;
             _progression = progression;
             _loc = loc;
-            _remoteConfig = remoteConfig;
             _audio = audio;
             _haptics = haptics;
             _recorder = recorder;
@@ -63,7 +57,7 @@ namespace Game.Features.Result
             _navigator = navigator;
         }
 
-        private int AdBonusMultiplier => Mathf.Max(2, _remoteConfig.GetInt(GameRemoteKeys.ResultAdMultiplier, 3));
+        private int AdBonusMultiplier => _rewards.AdMultiplier;
 
         protected override void OnBind()
         {
@@ -78,7 +72,6 @@ namespace Game.Features.Result
         protected override UniTask OnOpenAsync(LevelOutcomeArgs args, CancellationToken cancellationToken)
         {
             _args = args;
-            _videoShared = false;
             var mult = AdBonusMultiplier;
 
             View.OutcomeText.text = args.Won ? _loc.Get("result.victory") : _loc.Get("result.defeat");
@@ -86,14 +79,14 @@ namespace Game.Features.Result
             SetButtonText(View.ClaimX3AdButton, _loc.Format("result.watch_ad_mult", mult));
             SetButtonText(View.ContinueButton, _loc.Get("result.continue"));
             View.ClaimX3AdButton.gameObject.SetActive(args.Won && _monetization.IsRewardedReady("result_x3"));
-            View.ClaimX3AdButton.interactable = true;
+            View.ClaimX3AdButton.interactable = !_rewards.HasAdReward(args.OutcomeId);
 
             if (View.ShareVideoButton != null)
             {
                 var showShare = args.Won && (_recorder.HasRecordedClip || _recorder.IsSupported);
                 View.ShareVideoButton.gameObject.SetActive(showShare);
-                View.ShareVideoButton.interactable = showShare;
-                SetButtonText(View.ShareVideoButton, _loc.Format("result.share_video", ShareVideoRewardCoins));
+                View.ShareVideoButton.interactable = showShare && !_rewards.HasShareReward(args.OutcomeId);
+                SetButtonText(View.ShareVideoButton, _loc.Format("result.share_video", _rewards.ShareCoins));
             }
 
             if (args.Won)
@@ -146,47 +139,51 @@ namespace Game.Features.Result
         {
             View.ClaimX3AdButton.interactable = false;
             var mult = AdBonusMultiplier;
-            var extraCoins = _args.BaseCoins * (mult - 1);
-            var claimed = await _monetization.ShowRewardedAsync(
-                "result_x3",
-                () => _economy.Grant(ItemIds.Coin, extraCoins, "ad_result_x3"),
-                OpenToken);
-            if (claimed)
+            var token = OpenToken;
+            var claimed = await _rewards.ClaimAdAsync(_args.OutcomeId, token);
+            if (token.IsCancellationRequested) return;
+            if (claimed.Succeeded)
             {
                 _haptics.Play(HapticStyle.Success);
                 _audio.PlaySfx("Audio/Sfx/reward", 0.8f);
                 View.RewardText.text = _loc.Format("result.reward_mult", _args.BaseCoins * mult, mult);
+            }
+            else if (claimed.Status != OperationStatus.Cancelled)
+            {
+                _toast.Show(_loc.Get(claimed.Status == OperationStatus.PendingRecovery ? "operation.pending" : "operation.unavailable"));
+                View.ClaimX3AdButton.interactable = claimed.Status != OperationStatus.PendingRecovery;
+                return;
             }
             await ContinueToHomeAsync();
         }
 
         private async UniTaskVoid ShareVideoAsync()
         {
-            if (_videoShared || View.ShareVideoButton == null) return;
+            if (_rewards.HasShareReward(_args.OutcomeId) || View.ShareVideoButton == null) return;
             View.ShareVideoButton.interactable = false;
-            var shared = await _recorder.ShareRecordingAsync(
-                _loc.Get("result.share_title"),
-                new[] { "HCGF", "MiniGame" },
-                OpenToken);
-            if (shared)
+            var token = OpenToken;
+            var result = await _rewards.ShareAsync(_args.OutcomeId, _loc.Get("result.share_title"), token);
+            if (token.IsCancellationRequested) return;
+            if (result.Succeeded)
             {
-                _videoShared = true;
-                _economy.Grant(ItemIds.Coin, ShareVideoRewardCoins, "share_video");
                 _haptics.Play(HapticStyle.Success);
                 _audio.PlaySfx("Audio/Sfx/reward", 0.7f);
-                _toast.Show(_loc.Format("result.toast_shared", ShareVideoRewardCoins));
+                _toast.Show(_loc.Format("result.toast_shared", _rewards.ShareCoins));
                 SetButtonText(View.ShareVideoButton, _loc.Get("result.shared"));
             }
             else
             {
-                View.ShareVideoButton.interactable = true;
+                View.ShareVideoButton.interactable = result.Status != OperationStatus.PendingRecovery;
+                if (result.Status != OperationStatus.Cancelled)
+                    _toast.Show(_loc.Get(result.Status == OperationStatus.PendingRecovery ? "operation.pending" : "operation.unavailable"));
             }
         }
 
         private async UniTask ContinueToHomeAsync()
         {
-            await _monetization.TryShowInterstitialAsync("post_level", OpenToken);
-            await _navigator.GoHomeAsync();
+            var token = OpenToken;
+            await _monetization.TryShowInterstitialAsync("post_level", token);
+            if (!token.IsCancellationRequested) await _navigator.GoHomeAsync();
         }
 
         private static void SetButtonText(Button button, string text)

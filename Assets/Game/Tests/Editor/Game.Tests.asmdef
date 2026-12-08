@@ -19,7 +19,9 @@
     "VContainer",
     "R3.Unity",
     "UnityEngine.TestRunner",
-    "UnityEditor.TestRunner"
+    "UnityEditor.TestRunner",
+    "HCGF.Template.Entitlements",
+    "HCGF.Audio"
   ],
   "includePlatforms": [
     "Editor"

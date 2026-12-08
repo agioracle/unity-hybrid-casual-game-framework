@@ -1,9 +1,13 @@
 using System;
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using HCGF.Core;
 using System.Collections.Generic;
 using Game.Core;
 using HCGF.Core.Events;
 using HCGF.Platform;
 using HCGF.Save;
+using HCGF.UI;
 using HCGF.Template.Economy;
 using HCGF.Template.LiveOps;
 using HCGF.Template.Monetization;
@@ -15,11 +19,16 @@ namespace Game.Features.Progression
     [Serializable]
     public sealed class ProgressionSaveDto
     {
-        public int version = 2;
+        public int version = 3;
         public int currentLevel = 1;
         public int highestUnlockedLevel = 1;
         public int winStreak;
         public int bestWinStreak;
+        public string lastOutcomeId;
+        public bool lastOutcomeWon;
+        public long lastOutcomeCoins;
+        public bool adRewardClaimed;
+        public bool shareRewardClaimed;
     }
 
     /// <summary>
@@ -36,50 +45,48 @@ namespace Game.Features.Progression
         public ProgressionModel() { }
 
         public override string SaveKey => "game.progression";
+        public override SaveResetPolicy ResetPolicy => SaveResetPolicy.ResetProgress;
 
         public ReadOnlyReactiveProperty<int> CurrentLevel => _currentLevel;
         public ReadOnlyReactiveProperty<int> WinStreak => _winStreak;
         public int HighestUnlockedLevel => Data.highestUnlockedLevel;
         public int BestWinStreak => Data.bestWinStreak;
 
-        internal void RecordLevelResult(bool won)
+        internal string LastOutcomeId => Data.lastOutcomeId;
+        internal bool LastOutcomeWon => Data.lastOutcomeWon;
+        internal long LastOutcomeCoins => Data.lastOutcomeCoins;
+        internal bool AdRewardClaimed => Data.adRewardClaimed;
+        internal bool ShareRewardClaimed => Data.shareRewardClaimed;
+        internal void PrepareLevelResult(SaveBatch batch, LevelOutcomeArgs outcome)
         {
-            if (won)
+            var data = batch.Edit(this);
+            data.lastOutcomeId = outcome.OutcomeId; data.lastOutcomeWon = outcome.Won; data.lastOutcomeCoins = outcome.BaseCoins;
+            data.adRewardClaimed = false; data.shareRewardClaimed = false;
+            if (outcome.Won)
             {
-                _currentLevel.Value++;
-                if (_currentLevel.Value > Data.highestUnlockedLevel) Data.highestUnlockedLevel = _currentLevel.Value;
-                _winStreak.Value++;
-                if (_winStreak.Value > Data.bestWinStreak) Data.bestWinStreak = _winStreak.Value;
+                data.currentLevel = checked(data.currentLevel + 1);
+                data.highestUnlockedLevel = Math.Max(data.highestUnlockedLevel, data.currentLevel);
+                data.winStreak = checked(data.winStreak + 1);
+                data.bestWinStreak = Math.Max(data.bestWinStreak, data.winStreak);
             }
-            else
-            {
-                _winStreak.Value = 0;
-            }
-            MarkDirty();
+            else data.winStreak = 0;
         }
-
+        public override int SchemaVersion => 3;
         protected override void Migrate(ProgressionSaveDto loaded)
         {
-            if (loaded.version < 2)
-            {
-                loaded.bestWinStreak = Mathf.Max(loaded.bestWinStreak, loaded.winStreak);
-                loaded.version = 2;
-            }
+            if (loaded.version > SchemaVersion) throw new NotSupportedException("Future progression schema.");
+            if (loaded.version < 2) { loaded.bestWinStreak = Math.Max(loaded.bestWinStreak, loaded.winStreak); loaded.version = 2; }
+            loaded.version = 3;
         }
-
+        protected override void Validate(ProgressionSaveDto data)
+        {
+            if (data.currentLevel < 1 || data.highestUnlockedLevel < data.currentLevel || data.winStreak < 0 || data.bestWinStreak < data.winStreak || data.lastOutcomeCoins < 0)
+                throw new InvalidOperationException("Invalid progression state.");
+        }
         protected override void OnLoaded()
         {
-            _currentLevel.Value = Mathf.Max(1, Data.currentLevel);
-            Data.highestUnlockedLevel = Mathf.Max(_currentLevel.Value, Data.highestUnlockedLevel);
-            _winStreak.Value = Mathf.Max(0, Data.winStreak);
-            Data.bestWinStreak = Mathf.Max(Data.bestWinStreak, _winStreak.Value);
-        }
-
-        protected override void OnBeforeSave()
-        {
-            Data.currentLevel = _currentLevel.CurrentValue;
-            Data.winStreak = _winStreak.CurrentValue;
-            Data.bestWinStreak = Mathf.Max(Data.bestWinStreak, Data.winStreak);
+            _currentLevel.Value = Data.currentLevel;
+            _winStreak.Value = Data.winStreak;
         }
 
         public void Dispose()
@@ -97,6 +104,7 @@ namespace Game.Features.Progression
         private readonly IEventBus _bus;
         private readonly IAnalyticsService _analytics;
         private readonly ISaveService _save;
+        private readonly IQuestService _levelQuests;
 
         [UnityEngine.Scripting.Preserve]
         public ProgressionService(
@@ -104,31 +112,57 @@ namespace Game.Features.Progression
             IEconomyService economy,
             IEventBus bus,
             IAnalyticsService analytics,
-            ISaveService save)
+            ISaveService save, IQuestService quests = null)
         {
             _progression = progression;
             _economy = economy;
             _bus = bus;
             _analytics = analytics;
-            _save = save;
+            _save = save; _levelQuests = quests;
         }
 
         public void CompleteLevel(bool won, long rewardCoins)
         {
+            var result = CompleteLevel(new LevelOutcomeArgs(won, rewardCoins), default);
+            if (!result.Succeeded) throw new InvalidOperationException("Level completion unresolved: " + result.Receipt);
+        }
+        public UniTask<OperationResult> CompleteLevelAsync(LevelOutcomeArgs outcome, CancellationToken ct = default)
+            => UniTask.FromResult(CompleteLevel(outcome, ct));
+        private OperationResult CompleteLevel(LevelOutcomeArgs outcome, CancellationToken ct)
+        {
+            if (ct.IsCancellationRequested) return new OperationResult(OperationStatus.Cancelled);
+            if (string.IsNullOrWhiteSpace(outcome.OutcomeId) || outcome.BaseCoins < 0 || (!outcome.Won && outcome.BaseCoins != 0))
+                return new OperationResult(OperationStatus.Rejected, "invalid_outcome");
+            if (!_save.IsLoaded || _save.RecoveryRequired) return new OperationResult(OperationStatus.Unavailable, "save_not_ready");
+            if (_progression.LastOutcomeId == outcome.OutcomeId)
+                return new OperationResult(_progression.LastOutcomeWon == outcome.Won && _progression.LastOutcomeCoins == outcome.BaseCoins
+                    ? OperationStatus.Completed : OperationStatus.Rejected, "outcome_replay");
             var finishedLevel = _progression.CurrentLevel.CurrentValue;
-            _progression.RecordLevelResult(won);
-            if (won && rewardCoins > 0)
+            var batch = _save.BeginBatch();
+            _progression.PrepareLevelResult(batch, outcome);
+            if (outcome.Won && outcome.BaseCoins > 0)
+                _economy.PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, outcome.BaseCoins) }, $"level_{finishedLevel}");
+            batch.NotifyAfterCommit(() => _bus.Publish(new LevelFinishedEvent(finishedLevel, outcome.Won, outcome.BaseCoins)));
+            if (outcome.Won) _levelQuests?.PrepareAdvance(batch, "win_levels", 1);
+            batch.NotifyAfterCommit(() => _analytics.Track("level_complete", new Dictionary<string, object>
             {
-                _economy.Grant(ItemIds.Coin, rewardCoins, $"level_{finishedLevel}");
-            }
-            _save.SaveDirty();
-            _bus.Publish(new LevelFinishedEvent(finishedLevel, won, rewardCoins));
-            _analytics.Track("level_complete", new Dictionary<string, object>
-            {
-                ["level"] = finishedLevel,
-                ["won"] = won,
-                ["streak"] = _progression.WinStreak.CurrentValue,
-            });
+                ["level"] = finishedLevel, ["won"] = outcome.Won, ["streak"] = _progression.WinStreak.CurrentValue,
+            }));
+            return _save.Commit(batch).ToOperationResult();
+        }
+    }
+
+    [Serializable] public sealed class SidebarRewardDto { public bool claimed; }
+    [UnityEngine.Scripting.Preserve]
+    public sealed class SidebarRewardModel : SaveableModel<SidebarRewardDto>
+    {
+        public override string SaveKey => "game.sidebar_reward";
+        public bool Claimed => Data.claimed;
+        internal bool PrepareClaim(SaveBatch batch)
+        {
+            var data = batch.Edit(this);
+            if (data.claimed) return false;
+            data.claimed = true; return true;
         }
     }
 
@@ -145,9 +179,13 @@ namespace Game.Features.Progression
         private readonly IEconomyService _economy;
         private readonly IAnalyticsService _analytics;
         private readonly ISidebarService _sidebar;
+        private readonly DailyCheckInModel _checkInModel;
+        private readonly QuestTrackerModel _questModel;
+        private readonly IRedDotService _redDots;
         private readonly List<IDisposable> _subs = new List<IDisposable>(3);
         private bool _started;
-        private bool _sidebarClaimed;
+        private readonly SidebarRewardModel _sidebarReward;
+        private readonly ISaveService _save;
 
         [UnityEngine.Scripting.Preserve]
         public GameLiveOpsCoordinator(
@@ -156,7 +194,10 @@ namespace Game.Features.Progression
             IQuestService quests,
             IEconomyService economy,
             IAnalyticsService analytics,
-            ISidebarService sidebar)
+            ISidebarService sidebar,
+            DailyCheckInModel checkInModel,
+            QuestTrackerModel questModel,
+            IRedDotService redDots, ISaveService save, SidebarRewardModel sidebarReward)
         {
             _bus = bus;
             _checkIn = checkIn;
@@ -164,31 +205,22 @@ namespace Game.Features.Progression
             _economy = economy;
             _analytics = analytics;
             _sidebar = sidebar;
+            _checkInModel = checkInModel;
+            _questModel = questModel;
+            _redDots = redDots; _save = save; _sidebarReward = sidebarReward;
         }
 
-        public bool IsSidebarRewardClaimed => _sidebarClaimed;
+        public bool IsSidebarRewardClaimed => _sidebarReward.Claimed;
 
         public void Start()
         {
             if (_started) return;
             _started = true;
-            _subs.Add(_bus.Subscribe<LevelFinishedEvent>(e =>
-            {
-                if (e.Won) _quests.Advance("win_levels", 1);
-            }));
-
-            _subs.Add(_bus.Subscribe<RewardedAdCompletedEvent>(_ =>
-            {
-                _quests.Advance("watch_ad", 1);
-            }));
+            _subs.Add(_checkInModel.CanClaim.Subscribe(can => _redDots.SetLeafCount(GameRedDots.DailyCheckIn, can ? 1 : 0)));
+            _subs.Add(_questModel.ClaimableCount.Subscribe(count => _redDots.SetLeafCount(GameRedDots.Quests, count)));
 
             _subs.Add(_bus.Subscribe<ItemChangedEvent>(e =>
             {
-                if (e.ItemId == ItemIds.Coin && e.Delta < 0)
-                {
-                    _quests.Advance("spend_coins", (int)Math.Min(int.MaxValue, -e.Delta));
-                }
-
                 _analytics.Track(e.Delta >= 0 ? "economy_earn" : "economy_spend", new Dictionary<string, object>
                 {
                     ["item"] = e.ItemId,
@@ -199,38 +231,45 @@ namespace Game.Features.Progression
             }));
         }
 
-        public bool TryClaimDailyCheckIn()
+        private OperationResult ClaimDaily(CancellationToken ct)
         {
-            if (!_checkIn.TryClaim(out var dayNumber)) return false;
-
+            if (ct.IsCancellationRequested) return new OperationResult(OperationStatus.Cancelled);
+            if (!_save.IsLoaded || _save.RecoveryRequired) return new OperationResult(OperationStatus.Unavailable, "save_not_ready");
+            var batch = _save.BeginBatch();
+            if (!_checkIn.PrepareClaim(batch, out var dayNumber)) return new OperationResult(OperationStatus.Rejected, "already_claimed");
             var coins = 80L + dayNumber * 20L;
             var gems = dayNumber == 7 ? 25L : 5L;
-            _economy.GrantBundle(
-                new[] { new ItemStack(ItemIds.Coin, coins), new ItemStack(ItemIds.Gem, gems) },
-                $"daily_day_{dayNumber}");
-            return true;
+            _economy.PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, coins), new ItemStack(ItemIds.Gem, gems) }, $"daily_day_{dayNumber}");
+            return _save.Commit(batch).ToOperationResult();
         }
-
-        public bool TryClaimQuest(string questId)
+        private OperationResult ClaimQuest(string questId, CancellationToken ct)
         {
-            if (!_quests.TryClaim(questId)) return false;
-
+            if (ct.IsCancellationRequested) return new OperationResult(OperationStatus.Cancelled);
+            if (!_save.IsLoaded || _save.RecoveryRequired) return new OperationResult(OperationStatus.Unavailable, "save_not_ready");
+            var batch = _save.BeginBatch();
+            if (!_quests.PrepareClaim(batch, questId)) return new OperationResult(OperationStatus.Rejected, "quest_not_claimable");
             var rewardCoins = questId == "win_levels" ? 120L : questId == "watch_ad" ? 100L : 80L;
-            _economy.Grant(ItemIds.Coin, rewardCoins, $"quest_{questId}");
-            return true;
+            _economy.PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, rewardCoins) }, $"quest_{questId}");
+            return _save.Commit(batch).ToOperationResult();
+        }
+        public UniTask<OperationResult> ClaimDailyCheckInAsync(CancellationToken ct = default) => UniTask.FromResult(ClaimDaily(ct));
+        public UniTask<OperationResult> ClaimQuestAsync(string questId, CancellationToken ct = default) => UniTask.FromResult(ClaimQuest(questId, ct));
+        public bool TryClaimDailyCheckIn() => LocalResult(ClaimDaily(default));
+        public bool TryClaimQuest(string questId) => LocalResult(ClaimQuest(questId, default));
+        private static bool LocalResult(OperationResult result)
+        {
+            if (result.Status == OperationStatus.PendingRecovery) throw new InvalidOperationException("Claim pending recovery: " + result.Receipt);
+            return result.Succeeded;
         }
 
         public bool TryClaimSidebarReward()
         {
-            if (_sidebarClaimed) return false;
-            if (_sidebar == null || !_sidebar.IsSupported || !_sidebar.LaunchedFromSidebar) return false;
-
-            _sidebarClaimed = true;
-            _economy.GrantBundle(
-                new[] { new ItemStack(ItemIds.Coin, 50L), new ItemStack(ItemIds.Energy, 5L) },
-                "sidebar_revisit");
-            _analytics.Track("sidebar_reward_claimed");
-            return true;
+            if (_sidebarReward.Claimed || _sidebar == null || !_sidebar.IsSupported || !_sidebar.LaunchedFromSidebar) return false;
+            var batch = _save.BeginBatch();
+            if (!_sidebarReward.PrepareClaim(batch)) return false;
+            _economy.PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, 50L), new ItemStack(ItemIds.Energy, 5L) }, "sidebar_revisit");
+            batch.NotifyAfterCommit(() => _analytics.Track("sidebar_reward_claimed"));
+            return LocalResult(_save.Commit(batch).ToOperationResult());
         }
 
         public void Dispose()

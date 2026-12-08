@@ -1,3 +1,4 @@
+using HCGF.Core.Modules;
 using UnityEngine;
 using VContainer;
 using VContainer.Unity;
@@ -12,14 +13,19 @@ namespace HCGF.UI
 
         public void Install(IContainerBuilder builder)
         {
+            builder.RegisterModule("hcgf.ui", new[] { typeof(IUIService), typeof(IPopupQueue) }, new[] { typeof(HCGF.Assets.IAssetService), typeof(HCGF.Core.Events.IEventBus) });
             builder.RegisterInstance(_settings);
             builder.Register<UIRegistry>(Lifetime.Singleton);
             builder.Register(r => UIRoot.Create(_settings, r.Resolve<HCGF.Core.Events.IEventBus>()), Lifetime.Singleton)
                 .AsSelf()
                 .As<System.IDisposable>();
-            builder.Register<UIService>(Lifetime.Singleton).As<IUIService>();
+            builder.Register<UIService>(Lifetime.Singleton).AsSelf().As<IUIService>();
+            builder.Register(r => new HCGF.Core.Lifecycle.ShutdownStep("hcgf.ui", 900,
+                r.Resolve<UIService>().StopAccepting, r.Resolve<UIService>().DrainAsync), Lifetime.Transient);
             builder.Register<RedDotService>(Lifetime.Singleton).As<IRedDotService>();
-            builder.Register<PopupQueue>(Lifetime.Singleton).As<IPopupQueue>();
+            builder.Register<PopupQueue>(Lifetime.Singleton).AsSelf().As<IPopupQueue>();
+            builder.Register(r => new HCGF.Core.Lifecycle.ShutdownStep("hcgf.popups", 950,
+                r.Resolve<PopupQueue>().StopAccepting, r.Resolve<PopupQueue>().ShutdownAsync), Lifetime.Transient);
 
 #if (UNITY_ANDROID || UNITY_EDITOR) && ENABLE_LEGACY_INPUT_MANAGER
             builder.RegisterEntryPoint<UIBackButtonHandler>();

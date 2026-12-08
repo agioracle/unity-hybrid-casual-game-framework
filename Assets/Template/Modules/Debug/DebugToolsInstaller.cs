@@ -1,3 +1,4 @@
+using HCGF.Core.Modules;
 using VContainer;
 using VContainer.Unity;
 
@@ -11,6 +12,7 @@ namespace HCGF.Template.DebugTools
     {
         public void Install(IContainerBuilder builder)
         {
+            builder.RegisterModule("hcgf.template.debug", new[] { typeof(IDebugCommandRegistry) });
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             builder.Register<DebugCommandRegistry>(Lifetime.Singleton).As<IDebugCommandRegistry>().AsSelf();
             builder.RegisterEntryPoint<GMDebugOverlay>();

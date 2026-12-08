@@ -36,17 +36,105 @@ namespace HCGF.Save
     /// tracks dirtiness, and exposes hooks to sync reactive properties with the data.
     /// Only dirty models are written, which matters on mini games where storage writes are synchronous bridge calls.
     /// </summary>
-    public abstract class SaveableModel<TData> : ISaveable where TData : class, new()
+    public abstract class SaveableModel<TData> : ISaveable, ISnapshotSaveable where TData : class, new()
     {
         protected TData Data { get; private set; } = new TData();
 
         public abstract string SaveKey { get; }
         public bool IsDirty { get; private set; }
+        public long Revision { get; private set; }
+        public virtual string ModuleId => "game";
+        public virtual int SchemaVersion => 1;
+        public virtual SaveResetPolicy ResetPolicy => SaveResetPolicy.Preserve;
+        public virtual bool SyncEligible => true;
+        protected bool HasSnapshot { get; private set; }
 
-        protected void MarkDirty() => IsDirty = true;
+        private object _owner;
+        private Action _requireMutation;
+        private ISerializer _mutationSerializer;
+        private bool _mutating;
+        void ISnapshotSaveable.Bind(object owner, Action requireMutation, ISerializer serializer)
+        {
+            if (_owner != null && !ReferenceEquals(_owner, owner)) throw new InvalidOperationException("Model already belongs to another save service: " + SaveKey);
+            if (serializer is JsonUtilitySerializer) JsonModelSchema.Validate(typeof(TData));
+            _owner = owner ?? throw new ArgumentNullException(nameof(owner));
+            _requireMutation = requireMutation ?? throw new ArgumentNullException(nameof(requireMutation));
+            _mutationSerializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
+        }
 
+        /// <summary>Local non-transactional mutation. Mutate only the detached DTO; publish after installation.</summary>
+        protected void Mutate(Action<TData> mutation)
+        {
+            if (_requireMutation == null) throw new InvalidOperationException("Register and load the model before mutation: " + SaveKey);
+            _requireMutation();
+            if (_mutating) throw new InvalidOperationException("Reentrant model mutation: " + SaveKey);
+            _mutating = true;
+            try
+            {
+                var draft = _mutationSerializer.Deserialize<TData>(_mutationSerializer.Serialize(Data));
+                mutation(draft);
+                // A caller retaining its draft cannot mutate installed data later.
+                draft = _mutationSerializer.Deserialize<TData>(_mutationSerializer.Serialize(draft));
+                Validate(draft);
+                var revision = checked(Revision + 1);
+                Data = draft; Revision = revision; IsDirty = true;
+                try { OnLoaded(); } catch (Exception ex) { Log.Warning("Save", "Model projection failed: " + ex.Message); }
+            }
+            finally { _mutating = false; }
+        }
+
+        protected void MarkDirty() { Revision = checked(Revision + 1); IsDirty = true; }
+
+        ModelCapture ISnapshotSaveable.Capture(ISerializer serializer)
+        {
+            var revision = Revision;
+            var live = Data;
+            // Legacy projection hooks operate on a detached DTO. They must not publish events or mutate services.
+            Data = serializer.Deserialize<TData>(serializer.Serialize(live)) ?? throw new InvalidOperationException("Cannot clone model data.");
+            try
+            {
+                OnBeforeSave();
+                var payload = serializer.Serialize(Data);
+                if (Revision != revision) throw new InvalidOperationException("Model mutated during capture: " + SaveKey);
+                return new ModelCapture(this, revision, payload);
+            }
+            finally { Data = live; }
+        }
+        object ISnapshotSaveable.PrepareInstall(string payload, int schema, ISerializer serializer)
+        {
+            if (schema > SchemaVersion || schema < 1) throw new NotSupportedException("Unsupported model schema: " + SaveKey);
+            var data = serializer.Deserialize<TData>(payload) ?? throw new InvalidOperationException("Empty model payload: " + SaveKey);
+            Migrate(data);
+            Validate(data);
+            return data;
+        }
+        string ISnapshotSaveable.UpgradePayload(string payload, int schema, ISerializer serializer)
+            => serializer.Serialize((TData)((ISnapshotSaveable)this).PrepareInstall(payload, schema, serializer));
+        void ISnapshotSaveable.Install(object data)
+        {
+            Data = (TData)data;
+            HasSnapshot = true;
+            Revision = checked(Revision + 1);
+            IsDirty = false;
+        }
+        void ISnapshotSaveable.Publish() => OnLoaded();
+        void ISnapshotSaveable.Acknowledge(long revision) { if (Revision == revision) IsDirty = false; }
+        string ISnapshotSaveable.DefaultPayload(ISerializer serializer)
+        {
+            var data = CreateDefaultData(); Validate(data); return serializer.Serialize(data);
+        }
+        string ISnapshotSaveable.NormalizeLegacy(string payload, ISerializer legacySerializer, ISerializer targetSerializer)
+        {
+            var data = legacySerializer.Deserialize<TData>(payload) ?? throw new InvalidOperationException("Empty legacy model: " + SaveKey);
+            Migrate(data);
+            Validate(data);
+            return targetSerializer.Serialize(data);
+        }
+
+        [Obsolete("Legacy fixture/import only. Registered models load through ISaveService.")]
         public void Load(IKeyValueStorage storage, ISerializer serializer)
         {
+            RejectLegacyMutation();
             var raw = storage.GetString(SaveKey);
             if (!string.IsNullOrEmpty(raw))
             {
@@ -78,16 +166,20 @@ namespace HCGF.Save
             OnLoaded();
         }
 
+        [Obsolete("Use ISaveService.ResetProgress; registered models cannot reset independently.")]
         public void Reset()
         {
+            RejectLegacyMutation();
             Data = CreateDefaultData();
             IsDirty = false;
             OnLoaded();
             IsDirty = false; // Guard against reactive bindings in OnLoaded() inadvertently re-marking dirty.
         }
 
+        [Obsolete("Legacy fixture/import only. Registered models save through ISaveService.")]
         public void Save(IKeyValueStorage storage, ISerializer serializer)
         {
+            RejectLegacyMutation();
             OnBeforeSave();
             var previousRaw = storage.GetString(SaveKey);
             var nextRaw = serializer.Serialize(Data);
@@ -98,6 +190,10 @@ namespace HCGF.Save
         }
 
         private string BackupKey => $"{SaveKey}.bak";
+        private void RejectLegacyMutation()
+        {
+            if (_owner != null) throw new InvalidOperationException("Registered model cannot bypass snapshot persistence: " + SaveKey);
+        }
 
         private bool TryDeserializeAndMigrate(string raw, ISerializer serializer, out TData result)
         {
@@ -120,6 +216,8 @@ namespace HCGF.Save
 
         /// <summary>Upgrade older DTO schemas in-place after deserialization (check your DTO's version field).</summary>
         protected virtual void Migrate(TData data) { }
+        /// <summary>Reject unsupported schemas and invalid data before installing or writing it.</summary>
+        protected virtual void Validate(TData data) { }
 
         /// <summary>Called after <see cref="Data"/> was (re)loaded and migrated: push values into reactive properties.</summary>
         protected virtual void OnLoaded() { }

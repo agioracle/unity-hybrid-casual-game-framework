@@ -1,0 +1,146 @@
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from subprocess import CompletedProcess
+
+SPEC = importlib.util.spec_from_file_location('verify_minigames', Path(__file__).parents[1] / 'verify_minigames.py')
+v = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(v)
+
+class VerificationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.project = self.root / 'IsolatedProjects/WeChatMiniGame'
+        (self.project / 'ProjectSettings').mkdir(parents=True)
+        (self.project / 'ProjectSettings/ProjectVersion.txt').write_text('m_EditorVersion: '+v.VERSION+'\n')
+        (self.project / 'Assets/WX-WASM-SDK-V2').mkdir(parents=True)
+
+    def test_missing_required_project_is_blocked(self):
+        with self.assertRaises(v.Blocked): v.preflight(self.root, 'douyin', False)
+
+    def test_editor_lock_is_preserved(self):
+        lock = self.project / 'Temp/UnityLockfile';lock.parent.mkdir();lock.write_text('owned')
+        with self.assertRaises(v.Blocked): v.preflight(self.root, 'wechat', False)
+        self.assertEqual('owned',lock.read_text())
+
+    def test_stale_lock_requires_both_process_and_open_file_checks(self):
+        lock = self.project / 'Temp/UnityLockfile'; lock.parent.mkdir(); lock.write_text('stale')
+        with patch.object(v.subprocess, 'run', side_effect=[CompletedProcess([], 0, '', ''), CompletedProcess([], 1, '', '')]):
+            self.assertEqual(self.project, v.preflight(self.root, 'wechat'))
+        self.assertEqual('stale', lock.read_text())
+        with patch.object(v.subprocess, 'run', side_effect=[CompletedProcess([], 0, '', ''), CompletedProcess([], 0, '123', '')]):
+            with self.assertRaises(v.Blocked): v.preflight(self.root, 'wechat')
+
+    def test_live_editor_without_lock_file_is_blocked(self):
+        command = f'/Applications/Unity.app/Contents/MacOS/Unity -projectPath {self.project}'
+        with patch.object(v.subprocess, 'run', return_value=CompletedProcess([], 0, command, '')):
+            with self.assertRaises(v.Blocked): v.preflight(self.root, 'wechat')
+
+    def test_validator_requires_completed_report_and_success_exit(self):
+        p = self.root / 'validator.log'
+        self.assertEqual('NotRun', v.asset_result(p, 0)['status'])
+        p.write_text('[HCGF Validator] Scan Report (1 error(s), 0 warning(s)):')
+        self.assertEqual('Failed', v.asset_result(p, 0)['status'])
+        p.write_text('[HCGF Validator] Scan Report (0 error(s), 2 warning(s)):')
+        self.assertEqual('Passed', v.asset_result(p, 0)['status'])
+        self.assertEqual('Failed', v.asset_result(p, 1)['status'])
+
+    def test_export_rejects_stale_or_missing_artifacts_despite_success_log(self):
+        import os
+        log = self.root / 'export.log'
+        log.write_text('[HCGF.Export] WeChat DoExport finished with result: SUCCEED')
+        output = self.root / 'output'
+        output.mkdir()
+        self.assertEqual('Failed', v.export_result(output, log, 'wechat', 0, 100)['status'])
+        for relative in ['game.js', 'game.json', 'wasmcode/a.wasm', 'data-package/a.bin']:
+            p = output / relative; p.parent.mkdir(exist_ok=True); p.write_text('artifact'); os.utime(p, (200, 200))
+        result = v.export_result(output, log, 'wechat', 0, 100)
+        self.assertEqual('Passed', result['status'])
+        self.assertEqual(4, len(result['artifacts']))
+        self.assertEqual('Failed', v.export_result(output, log, 'wechat', 0, 300)['status'])
+        self.assertEqual('Failed', v.export_result(output, log, 'wechat', 1, 100)['status'])
+
+    def test_export_preflight_failure_is_recorded_and_never_passes(self):
+        import json
+        unity = self.root / 'Unity'; unity.touch()
+        with patch.object(v, 'preflight', side_effect=v.Blocked('Editor owns project')):
+            self.assertEqual(1, v.run_exports(self.root, ['wechat'], unity))
+        report = json.loads(next((self.root / 'IsolatedProjects/VerificationLogs').glob('exports-*/report.json')).read_text())
+        self.assertEqual('Failed', report['status'])
+        self.assertEqual('Blocked', report['checks'][0]['status'])
+
+    def test_timeout_terminates_only_owned_process_and_never_accepts_old_xml(self):
+        import sys
+        import subprocess
+        import json
+        with (self.root / 'process.log').open('w') as output:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                v.run_process([sys.executable, '-c', 'import time; time.sleep(30)'], output, 0.05)
+        unity = self.root / 'Unity'; unity.touch()
+        with patch.object(v, 'preflight', return_value=self.project), patch.object(v, 'run_process', side_effect=subprocess.TimeoutExpired('Unity', 1)):
+            self.assertEqual(1, v.run_tests(self.root, ['wechat'], ['EditMode'], unity, timeout_seconds=1))
+        report = json.loads(next((self.root / 'IsolatedProjects/VerificationLogs').glob('run-*/report.json')).read_text())
+        self.assertEqual('Failed', report['status'])
+        self.assertEqual('Unity process timed out', report['checks'][0]['reason'])
+
+    def test_mid_run_preflight_failure_finishes_report(self):
+        import json
+        unity = self.root / 'Unity'; unity.touch()
+        with patch.object(v, 'preflight', side_effect=[self.project, v.Blocked('Editor acquired project')]), patch.object(v, 'run_process', return_value=0):
+            self.assertEqual(1, v.run_tests(self.root, ['wechat'], ['EditMode', 'PlayMode'], unity))
+        report = json.loads(next((self.root / 'IsolatedProjects/VerificationLogs').glob('run-*/report.json')).read_text())
+        self.assertEqual('Failed', report['status'])
+        self.assertEqual('Blocked', report['checks'][1]['status'])
+
+    def test_interrupt_stops_remaining_checks_and_finishes_report(self):
+        import json
+        unity = self.root / 'Unity'; unity.touch()
+        with patch.object(v, 'preflight', return_value=self.project), patch.object(v, 'run_process', side_effect=KeyboardInterrupt):
+            self.assertEqual(1, v.run_tests(self.root, ['wechat', 'douyin'], ['EditMode', 'PlayMode'], unity))
+        report = json.loads(next((self.root / 'IsolatedProjects/VerificationLogs').glob('run-*/report.json')).read_text())
+        self.assertEqual('Failed', report['status'])
+        self.assertEqual(['Interrupted'], [c['status'] for c in report['checks']])
+
+    def test_wrong_unity_and_mixed_sdk_are_blocked(self):
+        version=self.project/'ProjectSettings/ProjectVersion.txt';version.write_text('m_EditorVersion: wrong')
+        with self.assertRaises(v.Blocked): v.preflight(self.root,'wechat',False)
+        version.write_text('m_EditorVersion: '+v.VERSION)
+        (self.project/'Packages/com.bytedance.starksdk').mkdir(parents=True)
+        with self.assertRaises(v.Blocked):v.preflight(self.root,'wechat',False)
+
+    def test_symlink_escape_is_blocked(self):
+        (self.project/'Assets/Game').symlink_to(self.root,target_is_directory=True)
+        with self.assertRaises(v.Blocked):v.preflight(self.root,'wechat',False)
+
+    def test_missing_zero_skipped_failed_results_never_pass(self):
+        p=self.root/'results.xml'
+        self.assertEqual('NotRun',v.test_result(p,0)['status'])
+        for total,passed,failed,skipped,code in [(0,0,0,0,0),(2,1,0,1,0),(2,1,1,0,0),(1,1,0,0,1)]:
+            p.write_text(f'<test-run result="Passed" total="{total}" passed="{passed}" failed="{failed}" skipped="{skipped}"/>')
+            self.assertEqual('Failed',v.test_result(p,code)['status'])
+        p.write_text('<test-run result="Passed" total="2" passed="2" failed="0" skipped="0"/>')
+        self.assertEqual('Passed',v.test_result(p,0)['status'])
+
+    def test_changed_target_rejects_reviewed_plan_before_any_write(self):
+        src=self.root/'Assets/Game/a.cs';src.parent.mkdir(parents=True);src.write_text('new')
+        dest=self.project/'Assets/Game/a.cs';dest.parent.mkdir();dest.write_text('old')
+        with patch.object(v,'SYNC_PATHS',['Assets/Game']), patch.object(v,'preflight',return_value=self.project):
+            plan=v.make_plan(self.root,['wechat'])
+            dest.write_text('independent change')
+            with self.assertRaises(v.Blocked):v.apply_plan(self.root,plan)
+            self.assertEqual('independent change',dest.read_text())
+
+    def test_sync_backs_up_replacements_and_does_not_touch_sdk(self):
+        src=self.root/'Assets/Game/a.cs';src.parent.mkdir(parents=True);src.write_text('new')
+        dest=self.project/'Assets/Game/a.cs';dest.parent.mkdir();dest.write_text('old')
+        sdk=self.project/'Assets/WX-WASM-SDK-V2/keep';sdk.write_text('sdk')
+        with patch.object(v,'SYNC_PATHS',['Assets/Game']), patch.object(v,'preflight',return_value=self.project):
+            v.apply_plan(self.root,v.make_plan(self.root,['wechat']))
+        self.assertEqual('new',dest.read_text());self.assertEqual('sdk',sdk.read_text())
+        self.assertEqual(['old'],[p.read_text() for p in (self.root/'IsolatedProjects/VerificationLogs').rglob('a.cs')])
+
+if __name__=='__main__':unittest.main()

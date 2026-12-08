@@ -1,3 +1,4 @@
+using HCGF.Core.Modules;
 using VContainer;
 using VContainer.Unity;
 
@@ -11,6 +12,7 @@ namespace HCGF.Network
 
         public void Install(IContainerBuilder builder)
         {
+            builder.RegisterModule("hcgf.network", new[] { typeof(IHttpService) });
             builder.RegisterInstance(_settings);
             builder.Register<UnityWebRequestHttpService>(Lifetime.Singleton).As<IHttpService>();
         }

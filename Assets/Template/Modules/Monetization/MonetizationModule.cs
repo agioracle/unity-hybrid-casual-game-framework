@@ -5,6 +5,7 @@ using Cysharp.Threading.Tasks;
 using HCGF.Config;
 using HCGF.Core;
 using HCGF.Core.Events;
+using HCGF.Core.Identity;
 using HCGF.Platform;
 using HCGF.Save;
 using R3;
@@ -27,172 +28,6 @@ namespace HCGF.Template.Monetization
         public Func<string, bool> interstitialGate;
     }
 
-    [Serializable]
-    public sealed class MonetizationSaveDto
-    {
-        public int version = 3;
-        public List<string> ownedEntitlements = new List<string>();
-        public List<string> processedTransactionIds = new List<string>();
-        public int totalRewardedAdsWatched;
-        public int totalPurchases;
-    }
-
-    [UnityEngine.Scripting.Preserve]
-    public sealed class MonetizationModel : SaveableModel<MonetizationSaveDto>, IDisposable
-    {
-        public const int MaxProcessedTransactionHistory = 100;
-
-        private readonly MonetizationSettings _settings;
-        private readonly Dictionary<string, ReactiveProperty<bool>> _entitlements =
-            new Dictionary<string, ReactiveProperty<bool>>(4, StringComparer.Ordinal);
-        private readonly HashSet<string> _processedTxSet = new HashSet<string>(StringComparer.Ordinal);
-        private readonly List<string> _processedTxOrder = new List<string>(16);
-        private readonly ReactiveProperty<int> _rewardedAdsWatched = new ReactiveProperty<int>(0);
-
-        [UnityEngine.Scripting.Preserve]
-        public MonetizationModel(MonetizationSettings settings)
-        {
-            _settings = settings ?? new MonetizationSettings();
-        }
-
-        public override string SaveKey => "tpl.monetization";
-
-        public ReadOnlyReactiveProperty<bool> HasNoAds => ObserveEntitlement(_settings.noAdsEntitlementId);
-        public ReadOnlyReactiveProperty<int> RewardedAdsWatched => _rewardedAdsWatched;
-        public int TotalPurchases => Data.totalPurchases;
-
-        public ReadOnlyReactiveProperty<bool> ObserveEntitlement(string entitlementId) => GetOrCreateEntitlement(entitlementId);
-        public bool HasEntitlement(string entitlementId) => GetOrCreateEntitlement(entitlementId).CurrentValue;
-        public bool HasProcessedTransaction(string transactionId)
-            => !string.IsNullOrEmpty(transactionId) && _processedTxSet.Contains(transactionId);
-
-        // Bounded FIFO idempotency log preventing duplicate IAP grants across crash recovery without unbounded save growth.
-        internal bool TryMarkTransactionProcessed(string transactionId, int maxHistory = MaxProcessedTransactionHistory)
-        {
-            if (string.IsNullOrEmpty(transactionId)) return true;
-            if (!_processedTxSet.Add(transactionId)) return false;
-
-            _processedTxOrder.Add(transactionId);
-            if (maxHistory > 0)
-            {
-                while (_processedTxOrder.Count > maxHistory)
-                {
-                    var oldest = _processedTxOrder[0];
-                    _processedTxOrder.RemoveAt(0);
-                    _processedTxSet.Remove(oldest);
-                }
-            }
-            MarkDirty();
-            return true;
-        }
-
-        internal void GrantEntitlement(string entitlementId)
-        {
-            if (string.IsNullOrEmpty(entitlementId)) return;
-            var prop = GetOrCreateEntitlement(entitlementId);
-            if (prop.CurrentValue) return;
-            prop.Value = true;
-            MarkDirty();
-        }
-
-        internal void RestoreEntitlements(IEnumerable<string> entitlementIds)
-        {
-            if (entitlementIds == null) return;
-            var changed = false;
-            foreach (var id in entitlementIds)
-            {
-                if (string.IsNullOrEmpty(id)) continue;
-                var prop = GetOrCreateEntitlement(id);
-                if (!prop.CurrentValue)
-                {
-                    prop.Value = true;
-                    changed = true;
-                }
-            }
-            if (changed) MarkDirty();
-        }
-
-        internal void RecordRewardedAd()
-        {
-            _rewardedAdsWatched.Value++;
-            MarkDirty();
-        }
-
-        internal void RecordPurchase()
-        {
-            Data.totalPurchases++;
-            MarkDirty();
-        }
-
-        protected override void OnLoaded()
-        {
-            foreach (var prop in _entitlements.Values) prop.Value = false;
-            if (Data.ownedEntitlements != null)
-            {
-                for (var i = 0; i < Data.ownedEntitlements.Count; i++)
-                {
-                    var id = Data.ownedEntitlements[i];
-                    if (!string.IsNullOrEmpty(id)) GetOrCreateEntitlement(id).Value = true;
-                }
-            }
-
-            _processedTxSet.Clear();
-            _processedTxOrder.Clear();
-            if (Data.processedTransactionIds != null)
-            {
-                for (var i = 0; i < Data.processedTransactionIds.Count; i++)
-                {
-                    var txId = Data.processedTransactionIds[i];
-                    if (!string.IsNullOrEmpty(txId) && _processedTxSet.Add(txId))
-                    {
-                        _processedTxOrder.Add(txId);
-                    }
-                }
-            }
-
-            _rewardedAdsWatched.Value = Data.totalRewardedAdsWatched;
-        }
-
-        protected override void OnBeforeSave()
-        {
-            Data.ownedEntitlements.Clear();
-            foreach (var kv in _entitlements)
-            {
-                if (kv.Value.CurrentValue) Data.ownedEntitlements.Add(kv.Key);
-            }
-
-            if (Data.processedTransactionIds == null)
-                Data.processedTransactionIds = new List<string>(_processedTxOrder.Count);
-            else
-                Data.processedTransactionIds.Clear();
-
-            for (var i = 0; i < _processedTxOrder.Count; i++)
-            {
-                Data.processedTransactionIds.Add(_processedTxOrder[i]);
-            }
-
-            Data.totalRewardedAdsWatched = _rewardedAdsWatched.CurrentValue;
-        }
-
-        public void Dispose()
-        {
-            foreach (var prop in _entitlements.Values) prop.Dispose();
-            _entitlements.Clear();
-            _rewardedAdsWatched.Dispose();
-        }
-
-        private ReactiveProperty<bool> GetOrCreateEntitlement(string entitlementId)
-        {
-            var key = string.IsNullOrEmpty(entitlementId) ? _settings.noAdsEntitlementId : entitlementId;
-            if (!_entitlements.TryGetValue(key, out var prop))
-            {
-                prop = new ReactiveProperty<bool>(false);
-                _entitlements.Add(key, prop);
-            }
-            return prop;
-        }
-    }
-
     public readonly struct RewardedAdCompletedEvent
     {
         public readonly string Placement;
@@ -209,29 +44,11 @@ namespace HCGF.Template.Monetization
     {
         bool IsRewardedReady(string placement = "default");
 
-        /// <summary>
-        /// Unified rewarded-ad entry point for any reward type (currency grant, revive, skill reroll, speed-up, x2 claim).
-        /// Records counters, publishes <see cref="RewardedAdCompletedEvent"/>, tracks analytics, and optionally resets interstitial cooldown.
-        /// </summary>
-        UniTask<bool> ShowRewardedAsync(string placement = "default", Action onRewarded = null, CancellationToken ct = default);
-
-        /// <summary>
-        /// Generic IAP purchase flow supporting consumables and non-consumable entitlements.
-        /// </summary>
-        UniTask<PurchaseResult> PurchaseProductAsync(
-            string productId,
-            bool isEntitlement = false,
-            Action onGranted = null,
-            CancellationToken ct = default);
-
-        UniTask<bool> PurchaseNoAdsAsync(string productId = null, CancellationToken ct = default);
-        void RestoreEntitlements(IEnumerable<string> entitlementIds);
-
-        /// <summary>
-        /// Queries unfinished transactions from <see cref="IIapService"/> and fulfills them idempotently
-        /// (deduplicate -> grant -> persist -> confirm with store). Returns the number of confirmed transactions.
-        /// </summary>
-        UniTask<int> RecoverPendingPurchasesAsync(Func<PendingPurchase, UniTask<bool>> grantHandler = null, CancellationToken ct = default);
+        /// <summary>Stable operation ID and synchronous detached reward preparation. Without a replayable adapter receipt, uncommitted ad rewards are session-scoped.</summary>
+        UniTask<OperationResult> ShowRewardedAsync(string placement, string operationId, Func<SaveBatch, bool> prepareReward, CancellationToken ct = default);
+        UniTask<OperationResult> PurchaseProductAsync(string productId, CancellationToken ct = default);
+        UniTask<OperationResult> PurchaseNoAdsAsync(string productId = null, CancellationToken ct = default);
+        UniTask<OperationResult> RecoverPendingPurchasesAsync(CancellationToken ct = default);
 
         UniTask<AdResult> TryShowInterstitialAsync(string placement = "post_level", CancellationToken ct = default);
         void ResetInterstitialCooldown();
@@ -242,10 +59,19 @@ namespace HCGF.Template.Monetization
     /// Policy-free IAA + IAP domain service decoupled from concrete Economy models.
     /// </summary>
     [UnityEngine.Scripting.Preserve]
-    public sealed class MonetizationService : IMonetizationService
+    public sealed class MonetizationService : IMonetizationService, IDisposable
     {
         private readonly IAdsService _ads;
-        private readonly IIapService _iap;
+        private readonly IPurchaseService _purchases;
+        private readonly IPlayerSession _session;
+        private bool _rewardBusy;
+        private bool _stopping;
+        private UniTaskCompletionSource _rewardIdle;
+        private string _observedReward;
+        private PlayerSessionSnapshot _rewardOwner;
+        private long _rewardEpoch;
+        private Func<SaveBatch, bool> _rewardPlan;
+        private readonly IDisposable _entitlementSubscription;
         private readonly MonetizationModel _model;
         private readonly MonetizationSettings _settings;
         private readonly IRemoteConfigService _remoteConfig;
@@ -259,7 +85,8 @@ namespace HCGF.Template.Monetization
         [UnityEngine.Scripting.Preserve]
         public MonetizationService(
             IAdsService ads,
-            IIapService iap,
+            IPurchaseService purchases,
+            IPlayerSession session,
             MonetizationModel model,
             MonetizationSettings settings,
             IRemoteConfigService remoteConfig,
@@ -269,7 +96,7 @@ namespace HCGF.Template.Monetization
             ITimeService time)
         {
             _ads = ads;
-            _iap = iap;
+            _purchases = purchases; _session = session;
             _model = model;
             _settings = settings ?? new MonetizationSettings();
             _remoteConfig = remoteConfig;
@@ -277,151 +104,61 @@ namespace HCGF.Template.Monetization
             _analytics = analytics;
             _save = save;
             _time = time;
+            _entitlementSubscription = _model.HasNoAds.Subscribe(owned => { if (owned) _ads.HideBanner(); });
         }
 
-        public bool IsRewardedReady(string placement = "default") => _ads.IsRewardedReady(placement);
+        public bool IsRewardedReady(string placement = "default") => !_stopping && _ads.IsRewardedReady(placement);
 
-        public async UniTask<bool> ShowRewardedAsync(string placement = "default", Action onRewarded = null, CancellationToken ct = default)
+        public async UniTask<OperationResult> ShowRewardedAsync(string placement, string operationId, Func<SaveBatch, bool> prepareReward, CancellationToken ct = default)
         {
-            var result = await _ads.ShowRewardedAsync(placement, ct);
-            if (result != AdResult.Rewarded) return false;
-
-            _model.RecordRewardedAd();
-            if (_settings.resetInterstitialCooldownOnRewarded)
+            if (string.IsNullOrWhiteSpace(operationId) || operationId.Length > 256 || prepareReward == null)
+                return new OperationResult(OperationStatus.Rejected, "reward_plan_required");
+            if (ct.IsCancellationRequested) return new OperationResult(OperationStatus.Cancelled);
+            if (_stopping || _rewardBusy || !_save.IsLoaded || !_session.Current.IsReady) return new OperationResult(OperationStatus.Unavailable);
+            if (_observedReward != null && _model.HasRewardedOperation(_observedReward)) { _observedReward = null; _rewardPlan = null; }
+            if (_model.HasRewardedOperation(operationId)) return new OperationResult(OperationStatus.Completed, receipt: operationId);
+            if (_save.RecoveryRequired) return new OperationResult(OperationStatus.PendingRecovery, receipt: operationId);
+            if (_observedReward != null && (!_session.IsCurrent(_rewardOwner) || _save.CommittedSnapshot.epoch != _rewardEpoch)) _observedReward = null;
+            if (_observedReward != null && _observedReward != operationId) return new OperationResult(OperationStatus.PendingRecovery, "retry_observed_reward", _observedReward);
+            _rewardBusy = true; _rewardIdle = new UniTaskCompletionSource();
+            try
             {
-                _lastInterstitialAnchorUtc = _time.UtcNowSeconds;
-            }
-
-            onRewarded?.Invoke();
-            _save.SaveDirty();
-            _bus.Publish(new RewardedAdCompletedEvent(placement));
-            _analytics.Track("ad_reward_claimed", new Dictionary<string, object>
-            {
-                ["placement"] = placement ?? string.Empty,
-                ["total_watched"] = _model.RewardedAdsWatched.CurrentValue,
-            });
-            return true;
-        }
-
-        public async UniTask<PurchaseResult> PurchaseProductAsync(
-            string productId,
-            bool isEntitlement = false,
-            Action onGranted = null,
-            CancellationToken ct = default)
-        {
-            if (string.IsNullOrEmpty(productId)) return new PurchaseResult(false, productId, error: "empty_product_id");
-
-            var res = await _iap.PurchaseAsync(productId, ct);
-            if (!res.Success) return res;
-
-            await FulfillAndConfirmTransactionAsync(
-                productId,
-                res.TransactionId,
-                isEntitlement,
-                () =>
+                if (_observedReward == null)
                 {
-                    onGranted?.Invoke();
-                    return UniTask.FromResult(true);
-                },
-                ct);
-
-            return res;
+                    _rewardOwner = _session.Current; _rewardEpoch = _save.CommittedSnapshot.epoch; _rewardPlan = prepareReward;
+                    var result = await _ads.ShowRewardedAsync(placement, ct);
+                    if (_stopping || !_session.IsCurrent(_rewardOwner) || _save.CommittedSnapshot.epoch != _rewardEpoch)
+                        return new OperationResult(OperationStatus.Cancelled, "owner_changed");
+                    if (result != AdResult.Rewarded) return new OperationResult(OperationStatus.Rejected, "ad_not_rewarded");
+                    _observedReward = operationId;
+                }
+                // UI cancellation after the SDK reward never cancels this synchronous durable commit.
+                var batch = _save.BeginBatch();
+                if (!_rewardPlan(batch)) return new OperationResult(OperationStatus.Rejected, "reward_plan_rejected");
+                _model.PrepareRewarded(batch, operationId);
+                batch.NotifyAfterCommit(() =>
+                {
+                    if (_settings.resetInterstitialCooldownOnRewarded) _lastInterstitialAnchorUtc = _time.UtcNowSeconds;
+                    _bus.Publish(new RewardedAdCompletedEvent(placement));
+                    _analytics.Track("ad_reward_claimed", new Dictionary<string, object> { ["placement"] = placement ?? string.Empty, ["total_watched"] = _model.RewardedAdsWatched.CurrentValue });
+                });
+                var committed = _save.Commit(batch).ToOperationResult();
+                if (committed.Succeeded) _observedReward = null;
+                return committed;
+            }
+            catch (OperationCanceledException) { return new OperationResult(OperationStatus.Cancelled); }
+            finally { _rewardBusy = false; _rewardIdle.TrySetResult(); }
         }
-
-        public async UniTask<int> RecoverPendingPurchasesAsync(Func<PendingPurchase, UniTask<bool>> grantHandler = null, CancellationToken ct = default)
-        {
-            var pending = await _iap.QueryPendingPurchasesAsync(ct);
-            if (pending == null || pending.Count == 0) return 0;
-
-            var confirmedCount = 0;
-            for (var i = 0; i < pending.Count; i++)
-            {
-                var item = pending[i];
-                if (string.IsNullOrEmpty(item.ProductId) || string.IsNullOrEmpty(item.TransactionId))
-                    continue;
-
-                var confirmed = await FulfillAndConfirmTransactionAsync(
-                    item.ProductId,
-                    item.TransactionId,
-                    item.IsEntitlement,
-                    grantHandler != null ? () => grantHandler(item) : null,
-                    ct);
-
-                if (confirmed) confirmedCount++;
-            }
-
-            return confirmedCount;
-        }
-
-        private async UniTask<bool> FulfillAndConfirmTransactionAsync(
-            string productId,
-            string transactionId,
-            bool isEntitlement,
-            Func<UniTask<bool>> grantAsync,
-            CancellationToken ct)
-        {
-            var hasTxId = !string.IsNullOrEmpty(transactionId);
-            if (hasTxId && _model.HasProcessedTransaction(transactionId))
-            {
-                // Already fulfilled & persisted previously (e.g. previous confirmation failed): confirm idempotently without re-granting.
-                await _iap.ConfirmPurchaseAsync(transactionId, ct);
-                return true;
-            }
-
-            if (grantAsync != null && !await grantAsync())
-            {
-                // Caller could not fulfill (e.g. unknown SKU); leave transaction unconfirmed so it can be recovered later.
-                return false;
-            }
-
-            if (hasTxId) _model.TryMarkTransactionProcessed(transactionId);
-            _model.RecordPurchase();
-            if (isEntitlement)
-            {
-                _model.GrantEntitlement(productId);
-                if (productId == _settings.noAdsEntitlementId) _ads.HideBanner();
-                _bus.Publish(new EntitlementGrantedEvent(productId));
-            }
-
-            // Persist BEFORE confirming with the store so a crash prior to flush keeps the transaction recoverable.
-            _save.SaveDirty();
-
-            if (hasTxId)
-            {
-                await _iap.ConfirmPurchaseAsync(transactionId, ct);
-            }
-
-            _analytics.Track("iap_purchase", new Dictionary<string, object>
-            {
-                ["product_id"] = productId,
-                ["tx_id"] = transactionId ?? string.Empty,
-            });
-            return true;
-        }
-
-        public async UniTask<bool> PurchaseNoAdsAsync(string productId = null, CancellationToken ct = default)
-        {
-            var targetId = string.IsNullOrEmpty(productId) ? _settings.noAdsEntitlementId : productId;
-            var res = await PurchaseProductAsync(targetId, isEntitlement: true, onGranted: null, ct: ct);
-            if (res.Success && targetId != _settings.noAdsEntitlementId)
-            {
-                _model.GrantEntitlement(_settings.noAdsEntitlementId);
-                _ads.HideBanner();
-                _save.SaveDirty();
-            }
-            return res.Success;
-        }
-
-        public void RestoreEntitlements(IEnumerable<string> entitlementIds)
-        {
-            _model.RestoreEntitlements(entitlementIds);
-            if (_model.HasNoAds.CurrentValue) _ads.HideBanner();
-            _save.SaveDirty();
-        }
+        public UniTask<OperationResult> PurchaseProductAsync(string productId, CancellationToken ct = default)
+            => _purchases?.PurchaseAsync(productId, ct) ?? UniTask.FromResult(new OperationResult(OperationStatus.Unavailable, "purchases_not_installed"));
+        public UniTask<OperationResult> RecoverPendingPurchasesAsync(CancellationToken ct = default)
+            => _purchases?.RecoverAsync(ct) ?? UniTask.FromResult(new OperationResult(OperationStatus.Unavailable, "purchases_not_installed"));
+        public UniTask<OperationResult> PurchaseNoAdsAsync(string productId = null, CancellationToken ct = default)
+            => PurchaseProductAsync(productId ?? _settings.noAdsEntitlementId, ct);
 
         public async UniTask<AdResult> TryShowInterstitialAsync(string placement = "post_level", CancellationToken ct = default)
         {
-            if (_model.HasNoAds.CurrentValue) return AdResult.Dismissed;
+            if (_stopping || _model.HasNoAds.CurrentValue) return AdResult.Dismissed;
             if (!string.IsNullOrEmpty(_settings.interstitialRemoteConfigKey) &&
                 !_remoteConfig.GetBool(_settings.interstitialRemoteConfigKey, true))
             {
@@ -455,11 +192,15 @@ namespace HCGF.Template.Monetization
             return result;
         }
 
+        public void StopAccepting() => _stopping = true;
+        public UniTask DrainAsync() => _rewardBusy ? _rewardIdle.Task : UniTask.CompletedTask;
+        public void Dispose() { StopAccepting(); _entitlementSubscription.Dispose(); }
+
         public void ResetInterstitialCooldown() => _lastInterstitialAnchorUtc = _time.UtcNowSeconds;
 
         public void TryShowBanner(string placement = "default")
         {
-            if (_model.HasNoAds.CurrentValue) return;
+            if (_stopping || _model.HasNoAds.CurrentValue) return;
             _ads.ShowBanner(placement);
         }
     }

@@ -1,5 +1,7 @@
 {
   "entries": [
+    {"key": "operation.pending", "value": "结果正在确认，请稍后恢复；不要重复操作。"},
+    {"key": "operation.unavailable", "value": "此功能暂不可用，请稍后再试。"},
     { "key": "home.stage", "value": "第 {0} 关  (连胜 {1})" },
     { "key": "home.play", "value": "开始闯关 (5 体力)" },
     { "key": "home.play_cost", "value": "开始闯关 ({0} 体力)" },

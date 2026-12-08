@@ -27,21 +27,23 @@ Follow this procedure whenever adding or modifying a vertical feature slice unde
 1. **Model (`SaveableModel<TDto>`)**:
    - Declare `[Serializable]` DTO with `public int version = 1;`.
    - Set a globally unique, non-empty `SaveKey` (e.g., `"game.<snake_name>"`).
-   - Expose `ReadOnlyReactiveProperty<T>` publicly; keep mutators `internal` and always call `MarkDirty()`.
+   - Expose `ReadOnlyReactiveProperty<T>` publicly; mutate ordinary data through `Mutate(data => ...)` (automatic revision/dirty). Prepare related claims/rewards/debits through one detached `SaveBatch` owned by the domain service.
    - Implement `IDisposable` to dispose owned `ReactiveProperty<T>` fields.
 2. **Domain Service**:
-   - Write direct interface methods (e.g., `bool TryClaim()`, `UniTask<bool> TryPurchaseAsync(CancellationToken ct)`).
+   - Write direct domain methods returning `UniTask<OperationResult>` where persistence or external outcomes can be unknown. Callers must inspect Completed/Rejected/Unavailable/Cancelled/PendingRecovery; never discard a critical result with Forget.
    - **Do NOT** create `XxxCommand` + `XxxCommandHandler` boilerplate unless Undo/Redo (`IUndoableCommand`) or serialized async queuing (`AsyncCommandQueue`) is required.
    - **MANDATORY**: Annotate every parameterized constructor with `[UnityEngine.Scripting.Preserve]` so WebGL `ManagedStrippingLevel.High` never strips it.
    - **NEVER** inject `IObjectResolver` or `IContainerBuilder`.
+   - Keep stable claim IDs in the business operation, not Presenter open/click callbacks. Capture owner/epoch before external awaits; required quest progress and reward belong in the same batch.
+   - Commercial authority mirrors opt out of ordinary cloud replication (`SyncEligible = false`). Do not clear old transaction IDs to bypass historical reconciliation.
 3. **View (`ViewBase`) & Presenter (`Presenter<TView>` / `Presenter<TView, TArgs>`)**:
    - `ViewBase` holds serialized UI widget fields only (zero service/model references); place HUD/interactive elements inside `UIRoot.CreateSafeAreaContainer` / `SafeAreaFitter`.
    - Annotate `Presenter` constructor with `[UnityEngine.Scripting.Preserve]`.
-   - Wire button clicks in `OnBind()` with `.AddTo(Bindings)`; wire model/event subscriptions in `OnOpenAsync` with `.AddTo(OpenBindings)`; pass `OpenToken` to all async calls.
+   - Wire button clicks in `OnBind()` with `.AddTo(Bindings)`; wire model/event subscriptions in `OnOpenAsync` with `.AddTo(OpenBindings)`; capture and pass `OpenToken` to window-owned waits. Already accepted purchases and observed rewards remain service-owned even after the UI closes.
 4. **Composition Root (`Assets/Game/Bootstrap/GameLifetimeScope.cs`)**:
    - Register via `builder.RegisterSaveable<TModel>()`, `builder.Register<TService>(Lifetime.Singleton).As<ITService>()`, and `builder.RegisterWindow<TPresenter>(new UIWindowConfig(...))`.
 
 ## 4. Mandatory Verification
 
 1. Add an EditMode unit test in `Assets/Game/Tests/Editor/GameEditModeTests.cs` testing model persistence across reload + service edge cases.
-2. Run isolated verification using the `hcgf-minigame-verify` skill (`./Tools/sync_isolated_projects.sh` + EditMode tests + `MiniGameAssetValidator`) to confirm `0` test failures, `0` peer-reference violations, and `0` IL2CPP DI stripping errors.
+2. Run isolated verification using the `hcgf-minigame-verify` skill (reviewed plan-sync/apply-sync + EditMode/affected PlayMode + MiniGameAssetValidator) to confirm `0` test failures, `0` peer-reference violations, and `0` IL2CPP DI stripping errors. Run Tools/verify_contracts.py and Tools/verify_dependencies.py; do not refresh fixed baselines to hide a breaking change.

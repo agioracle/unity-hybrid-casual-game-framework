@@ -1,3 +1,4 @@
+using HCGF.Core.Modules;
 using System;
 using System.Threading;
 using Cysharp.Threading.Tasks;
@@ -43,16 +44,23 @@ namespace HCGF.Assets
 
         public void Install(IContainerBuilder builder)
         {
+            builder.RegisterModule("hcgf.assets", new[] { typeof(IAssetService), typeof(IGameObjectPool), typeof(IPreloadService) }, new[] { typeof(HCGF.Core.Events.IEventBus) });
             builder.RegisterInstance(_settings);
             if (_registerDefaultBackend)
             {
                 builder.RegisterInstance<IYooInitParametersFactory>(_parametersFactory);
                 builder.Register<YooAssetService>(Lifetime.Singleton).AsSelf().As<IAssetService>();
-                builder.Register<YooSceneService>(Lifetime.Singleton).As<ISceneService>();
+                builder.Register<YooSceneService>(Lifetime.Singleton).AsSelf().As<ISceneService>();
+                builder.Register(r => new ShutdownStep("hcgf.scenes", 700,
+                    r.Resolve<YooSceneService>().StopAccepting, r.Resolve<YooSceneService>().ShutdownAsync), Lifetime.Transient);
             }
-            builder.Register<GameObjectPool>(Lifetime.Singleton).As<IGameObjectPool>();
+            builder.Register<GameObjectPool>(Lifetime.Singleton).AsSelf().As<IGameObjectPool>();
+            builder.Register(r => new ShutdownStep("hcgf.pool", 800,
+                r.Resolve<GameObjectPool>().StopAccepting, r.Resolve<GameObjectPool>().DrainAsync), Lifetime.Transient);
             builder.RegisterEntryPoint<MemoryPressureService>();
-            builder.Register<PreloadService>(Lifetime.Singleton).As<IPreloadService>();
+            builder.Register<PreloadService>(Lifetime.Singleton).AsSelf().As<IPreloadService>();
+            builder.Register(r => new ShutdownStep("hcgf.preload", 850,
+                r.Resolve<PreloadService>().StopAccepting, r.Resolve<PreloadService>().DrainAsync), Lifetime.Transient);
             builder.Register<AssetsBootStep>(Lifetime.Singleton).As<IBootStep>();
         }
     }

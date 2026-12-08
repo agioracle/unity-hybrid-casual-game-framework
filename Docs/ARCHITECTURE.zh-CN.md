@@ -117,3 +117,9 @@ sequenceDiagram
 - **分帧预热对象池**：关卡进入阶段调用 `pool.PrewarmAsync(loc, count, ct)`，按 `2.5 ms/帧` 自动分帧防止 WebGL 掉帧。
 - **音频与资源质检**：出包前运行 `HCGF -> Validate Mini-Game Assets` 排查 Read/Write 纹理、超大贴图、PCM 长音频与 `Resources/` 残留。
 - **启用 VContainer Source Generator**：上线版本推荐挂载 `VContainer.SourceGenerator.dll` 将构造注入转为静态工厂委托，进一步缩减 IL2CPP 包体与启动耗时。
+
+启动程序集分为 `HCGF.Bootstrap`（Core/UniTask/VContainer）和 `HCGF.Bootstrap.Preset`（完整模块及配置）。仅需基础启动时继承 `MinimalFrameworkLifetimeScope`；默认示例仍继承完整预设的 `FrameworkLifetimeScope`。裁剪未选模块时也需排除完整预设及相关 Editor/测试/示例依赖。
+
+## 快照存档迁移
+
+存档服务现需已就绪玩家会话与确认持久化的快照存储。关联领取/奖励须使用脱离实时模型的 SaveBatch 并检查提交三态；旧的原始 KV 云适配器会被拒绝。进度重置保留商业及恢复记录。恢复、导入水位和测试存储隔离见 [Save 模块](../Packages/com.hcgf.framework/Runtime/Save/README.zh-CN.md)。领域 API 迁移仍在实施。

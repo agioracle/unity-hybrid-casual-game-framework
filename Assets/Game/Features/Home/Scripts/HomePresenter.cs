@@ -75,45 +75,37 @@ namespace Game.Features.Home
 
         private int LevelEnergyCost => Mathf.Max(1, _remoteConfig.GetInt(GameRemoteKeys.LevelEnergyCost, DefaultLevelEnergyCost));
 
+        private bool _upgradeBusy;
+        private async UniTaskVoid UpgradeAsync(bool breakthrough)
+        {
+            if (_upgradeBusy) return;
+            _upgradeBusy = true;
+            var token = OpenToken;
+            try
+            {
+                var result = breakthrough ? await _hero.BreakthroughAsync(token) : await _hero.UpgradeAsync(token);
+                if (token.IsCancellationRequested) return;
+                if (!result.Succeeded)
+                {
+                    if (result.Status == HCGF.Core.OperationStatus.Rejected)
+                        _toast.Show(_loc.Get(breakthrough ? "home.toast_no_bundle" : "home.toast_no_coins"));
+                    else if (result.Status != HCGF.Core.OperationStatus.Cancelled)
+                        _toast.Show(_loc.Get(result.Status == HCGF.Core.OperationStatus.PendingRecovery ? "operation.pending" : "operation.unavailable"));
+                    return;
+                }
+                _haptics.Play(breakthrough ? HapticStyle.Success : HapticStyle.Light);
+                _audio.PlaySfx("Audio/Sfx/reward", 0.6f);
+                _toast.Show(_loc.Format(breakthrough ? "home.toast_breakthrough" : "home.toast_upgraded", _hero.PowerLevel.CurrentValue));
+            }
+            finally { _upgradeBusy = false; }
+        }
+
         protected override void OnBind()
         {
             View.PlayButton.OnClickAsObservable().Subscribe(_ => OnPlayClicked()).AddTo(Bindings);
-            View.UpgradeButton.OnClickAsObservable().Subscribe(_ =>
-            {
-                if (_hero.TryUpgrade())
-                {
-                    _haptics.Play(HapticStyle.Light);
-                    _audio.PlaySfx("Audio/Sfx/reward", 0.6f);
-                    _toast.Show(_loc.Format("home.toast_upgraded", _hero.PowerLevel.CurrentValue));
-                }
-                else
-                {
-                    _toast.Show(_loc.Get("home.toast_no_coins"));
-                }
-            }).AddTo(Bindings);
-
+            View.UpgradeButton.OnClickAsObservable().Subscribe(_ => UpgradeAsync(false).Forget()).AddTo(Bindings);
             if (View.BreakthroughButton != null)
-            {
-                View.BreakthroughButton.OnClickAsObservable().Subscribe(_ =>
-                {
-                    if (_hero.TryBreakthrough())
-                    {
-                        _haptics.Play(HapticStyle.Success);
-                        _audio.PlaySfx("Audio/Sfx/reward", 0.75f);
-                        _flying.PlayBurst(new FlyingRewardRequest(
-                            new Vector2(0, -80),
-                            new Vector2(0, 310),
-                            new Color(0.45f, 0.85f, 1f),
-                            10,
-                            onAllArrived: () => _toast.Show(_loc.Format("home.toast_breakthrough", _hero.PowerLevel.CurrentValue))));
-                    }
-                    else
-                    {
-                        _haptics.Play(HapticStyle.Warning);
-                        _toast.Show(_loc.Get("home.toast_no_bundle"));
-                    }
-                }).AddTo(Bindings);
-            }
+                View.BreakthroughButton.OnClickAsObservable().Subscribe(_ => UpgradeAsync(true).Forget()).AddTo(Bindings);
 
             View.DailyBonusButton.OnClickAsObservable().Subscribe(_ =>
             {

@@ -1,0 +1,54 @@
+name: Unity candidate verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'codex/**']
+permissions:
+  contents: read
+concurrency:
+  group: hcgf-unity-candidate
+  cancel-in-progress: false
+jobs:
+  candidate:
+    runs-on: [self-hosted, macOS, hcgf-unity-2022]
+    timeout-minutes: 90
+    # The runner owns a disposable, SDK-provisioned checkout, never a developer's open project.
+    # Provision/sync the requested SHA before dispatch; this job refuses dirty or mismatched inputs.
+    steps:
+      - name: Verify provisioned checkout and isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${HCGF_VERIFICATION_ROOT:-}"
+          echo "HCGF_VERIFICATION_ROOT=$HCGF_VERIFICATION_ROOT" >> "$GITHUB_ENV"
+          cd "$HCGF_VERIFICATION_ROOT"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code
+          git diff --cached --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
+          python3 Tools/verify_minigames.py check
+          python3 Tools/verify_minigames.py plan-sync --plan /tmp/hcgf-ci-sync-${GITHUB_RUN_ID}.json
+          python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); assert not p["changes"], "Blocked: provision and review isolated sync before dispatch"' /tmp/hcgf-ci-sync-${GITHUB_RUN_ID}.json
+      - name: Validate candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$HCGF_VERIFICATION_ROOT"
+          python3 Sources/ConfigSource/export_configs.py --check
+          python3 Tools/verify_dependencies.py
+          python3 Tools/verify_minigames.py test
+          python3 Tools/verify_minigames.py validate
+          python3 Tools/verify_contracts.py --project IsolatedProjects/WeChatMiniGame
+          python3 Tools/verify_contracts.py --project IsolatedProjects/DouyinMiniGame
+          python3 Tools/verify_cloud_protocol.py
+          python3 Tools/verify_combinations.py
+          python3 Tools/verify_minigames.py export
+      - name: Preserve structured evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unity-candidate-evidence
+          path: |
+            ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/**/report.json
+            ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/**/*.xml
+          if-no-files-found: error

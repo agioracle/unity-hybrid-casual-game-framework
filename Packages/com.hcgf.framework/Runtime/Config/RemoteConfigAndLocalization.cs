@@ -33,7 +33,7 @@ namespace HCGF.Config
     [UnityEngine.Scripting.Preserve]
     public sealed class RemoteConfigService : IRemoteConfigService
     {
-        private readonly Dictionary<string, string> _values = new Dictionary<string, string>(32, StringComparer.Ordinal);
+        private Dictionary<string, string> _values = new Dictionary<string, string>(32, StringComparer.Ordinal);
 
         public bool IsFetched { get; private set; }
 
@@ -46,11 +46,13 @@ namespace HCGF.Config
         public void ApplyOverrides(IReadOnlyDictionary<string, string> overrides)
         {
             if (overrides == null) return;
+            var staged = new Dictionary<string, string>(_values, StringComparer.Ordinal);
             foreach (var kv in overrides)
             {
-                if (!string.IsNullOrEmpty(kv.Key)) _values[kv.Key] = kv.Value ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(kv.Key)) throw new ArgumentException("Remote config key required.");
+                staged[kv.Key] = kv.Value ?? string.Empty;
             }
-            IsFetched = true;
+            _values = staged; IsFetched = true;
         }
 
         public string GetString(string key, string defaultValue = "")
@@ -64,7 +66,7 @@ namespace HCGF.Config
 
         public float GetFloat(string key, float defaultValue = 0f)
             => !string.IsNullOrEmpty(key) && _values.TryGetValue(key, out var v) &&
-               float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+               float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && !float.IsNaN(parsed) && !float.IsInfinity(parsed)
                 ? parsed
                 : defaultValue;
 

@@ -53,23 +53,35 @@ namespace Game.Features.LiveOps
             _ui = ui;
         }
 
+        private bool _claimBusy;
+        private async UniTaskVoid ClaimAsync()
+        {
+            if (_claimBusy) return;
+            _claimBusy = true;
+            var token = OpenToken;
+            try
+            {
+                var result = await _liveOps.ClaimDailyCheckInAsync(token);
+                if (token.IsCancellationRequested) return;
+            if (!result.Succeeded)
+            {
+                if (result.Status != HCGF.Core.OperationStatus.Cancelled)
+                    _toast.Show(_loc.Get(result.Status == HCGF.Core.OperationStatus.PendingRecovery ? "operation.pending" : "operation.unavailable"));
+                return;
+            }
+                _haptics.Play(HapticStyle.Success);
+                _audio.PlaySfx("Audio/Sfx/reward", 0.75f);
+                _flying.PlayBurst(new FlyingRewardRequest(new Vector2(0, -180), new Vector2(0, 420),
+                    new Color(1f, 0.84f, 0.2f), 10,
+                    onAllArrived: () => { if (!token.IsCancellationRequested) _toast.Show(_loc.Get("home.toast_checkin")); }));
+                RefreshView();
+            }
+            finally { _claimBusy = false; }
+        }
+
         protected override void OnBind()
         {
-            View.ClaimButton.OnClickAsObservable().Subscribe(_ =>
-            {
-                if (_liveOps.TryClaimDailyCheckIn())
-                {
-                    _haptics.Play(HapticStyle.Success);
-                    _audio.PlaySfx("Audio/Sfx/reward", 0.75f);
-                    _flying.PlayBurst(new FlyingRewardRequest(
-                        new Vector2(0, -180),
-                        new Vector2(0, 420),
-                        new Color(1f, 0.84f, 0.2f),
-                        10,
-                        onAllArrived: () => _toast.Show(_loc.Get("home.toast_checkin"))));
-                    RefreshView();
-                }
-            }).AddTo(Bindings);
+            View.ClaimButton.OnClickAsObservable().Subscribe(_ => ClaimAsync().Forget()).AddTo(Bindings);
 
             View.CloseButton.OnClickAsObservable().Subscribe(_ =>
             {

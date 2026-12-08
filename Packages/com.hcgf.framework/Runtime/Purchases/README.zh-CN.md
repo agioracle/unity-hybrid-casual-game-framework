@@ -1,0 +1,22 @@
+# HCGF.Purchases
+
+[English](README.md)
+
+购买处理模块独立于广告、UI 和模板 kit。游戏使用 `HCGF.Core.IPurchaseService`。先安装 Session、Save，再显式安装 `PurchaseInstaller(catalog, channel, verifier, authority)`，并注册游戏的 `IPurchaseFulfillmentPlanner`。IAA 默认不安装或初始化支付。
+
+调用商店前必须具备：已认证且就绪的主体、可恢复的渠道订单归属、历史商品/SKU 映射、发货计划器和可靠快照存储。先持久化 attempt 与 Dispatching，再调用渠道。`QueryAttemptAsync` 只查询原意图，不发起新购；查无订单不证明迟到扣款不会发生。参考渠道对此原子写入拒绝墓碑。
+
+验单必须从可信证据确定原 game/platform/store/environment/owner/attempt/product/version，不能只相信商品 ID 或当前登录账号。本地发货先持久化不可转让的交易归属预留，再把奖励、逻辑权益映射和订单账本放入同一 SaveBatch；提交确认后才能完单。写入、核验或确认不明都返回 PendingRecovery。关闭 `AcceptNewPurchases` 后仍可恢复历史订单。UI 取消只取消等待，不撤销已受理购买。
+
+权威模式必须提供 `IPurchaseAuthority`，在服务端同一事务中完成归属、去重和发货。客户端只应用完整、带版本的镜像，不叠加本地奖励；旧回执不能覆盖较新镜像。要求严格一致的消耗品消费也必须将扣款与业务结果放在服务端同一事务。参考后端和通用客户端 AuthoritativeOperations 已实现此事务协议；真实渠道验收仍待完成。
+
+账本与归属预留跨进度重置保留，不做 FIFO 淘汰；容量不足时拒绝继续提交。停售仍需保留历史目录和恢复路径，不能在存在未决订单时直接移除模块。本地归属预留只能保证本设备唯一性，跨设备唯一性依赖服务端。
+
+尚未提供或宣称验收生产商店适配器、订阅续期。参考商店仅存在于 Editor 测试程序集。不得将旧 `IIapService` 成功回调包装成可信验单。旧交易 ID 无法证明原归属，也无法恢复旧版本已淘汰的 ID；开放历史用户购买前必须与选定后端对账。公共接口仍处于冻结前阶段。
+
+
+## 权威业务与就绪状态
+
+`AuthoritativeOperationsInstaller` 使用 `IAuthoritativeTransport` 和现有发货规划器安装 `AuthoritativeOperations`。`ExecuteAsync` 在请求前持久化不可变操作 ID/载荷；`RecoverAsync` 重放原请求，`GetResult` 读取持久结果。后端必须将扣款、业务效果和结果放在同一事务。`RefreshAsync` 应用包含撤销结果的完整新版权威镜像。购买与业务操作共享权威版本水位；规划器在同批次完整替换权益投影（可选 kit 的 `MonetizationModel.PrepareReplaceEntitlements`），不得重复累加回执奖励。
+
+`IPurchaseReadiness` 分别返回新购与恢复的状态/原因；停售不关闭恢复。所有已安装的 `IPurchaseHistoryGuard` 都在渠道调用前检查。权益 kit 对旧交易 ID 提供防呆闸门。旧 ID 不能证明原归属，也不能补回已被 FIFO 淘汰的历史；项目须经认证后端核对并重建支持的账本/镜像，再于同批次退役旧标记，不能清空标记绕过检查。渠道尚未选定时，无法提供真实历史凭据映射。

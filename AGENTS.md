@@ -86,15 +86,16 @@ Follow [Docs/PROJECT_STRUCTURE.md](Docs/PROJECT_STRUCTURE.md) strictly when crea
   - **Never inject or store `IObjectResolver` or `IContainerBuilder` in framework core services or game business logic** (enforced by `MiniGameAssetValidator`). Use explicit `Func<...>` / registry factories (`UIRegistry`, `GameStateRegistry`) bound inside `*Installer.cs` instead.
   - Keep `*Installer` classes in dedicated `*Installer.cs` files separated from domain services, and prefer `[UnityEngine.Scripting.Preserve]` over `[VContainer.Inject]` on single-constructor services.
 - **Root Composition**: Override `ConfigureGame(IContainerBuilder)` in your `FrameworkLifetimeScope` subclass (`Configure` is `sealed`). Always register an `IGameEntry` (`builder.Register<MyGameEntry>(Lifetime.Singleton).As<IGameEntry>()`), otherwise container build fails fast with an actionable error.
+- **Minimal Composition**: Use `MinimalFrameworkLifetimeScope` (`HCGF.Bootstrap`) when explicitly selecting optional modules. The convenient `FrameworkLifetimeScope` and `FrameworkSettings` live in `HCGF.Bootstrap.Preset`; consumer asmdefs must reference that assembly. Physical trimming must also exclude preset-dependent Editor/tests/sample code. BootPipeline only takes `BootSettings`, registered steps, the event bus and game entry; safe-area binding belongs to the explicitly installed UI `SafeAreaBootStep`.
 
 ### 4.2 Command Pattern — Avoid Unnecessary Complexity
-- **Prefer direct domain service methods** for standard business actions (e.g., `IEconomyService.Grant/TrySpend/TrySpendBundle`, `ICheckInService.TryClaim`, `IQuestService.Advance/TryClaim`, `IMonetizationService.ShowRewardedAsync/PurchaseProductAsync`, or `IHeroUpgradeService.TryUpgrade`). Do NOT create a boilerplate `XxxCommand` + `XxxCommandHandler` pair for every button click.
+- **Prefer direct domain service methods** for standard business actions (e.g., `IEconomyService.Grant/TrySpend/TrySpendBundle`, `ICheckInService.PrepareClaim`, `IQuestService.Advance/PrepareClaim`, `IMonetizationService.ShowRewardedAsync/PurchaseProductAsync`, or `IHeroUpgradeService.UpgradeAsync`). Do NOT create a boilerplate `XxxCommand` + `XxxCommandHandler` pair for every button click.
 - **Use `IUndoableCommand` + `CommandHistory`** where Undo/Redo is genuinely required (puzzle/merge/sort/combat undo boosters).
 - **Use `AsyncCommandQueue`** for serialized async presentation sequences (e.g., sequential reward reveals).
-- **Use `ICommandBus`** only when cross-cutting `ICommandInterceptor` pipelines (auditing/throttling/telemetry) are explicitly needed.
+- **Use `ICommandBus`** (explicitly install `CommandBusInstaller`) only when cross-cutting `ICommandInterceptor` pipelines (auditing/throttling/telemetry) are explicitly needed.
 
 ### 4.3 MVP UI & R3 Reactive Binding
-- **Model (`SaveableModel<TData>`)**: Pure C# class. Expose `ReadOnlyReactiveProperty<T>` publicly; keep mutation methods `internal` or routed through the owning domain service so `MarkDirty()`, analytics, and events are never skipped.
+- **Model (`SaveableModel<TData>`)**: Pure C# class. Expose `ReadOnlyReactiveProperty<T>` publicly; keep mutation methods `internal` or routed through the owning domain service through `Mutate` or a detached `SaveBatch`; DTO state is authoritative and R3 is a read-only projection.
 - **View (`ViewBase`)**: Passive `MonoBehaviour` on a nested `Canvas` + `GraphicRaycaster` + `CanvasGroup`. Holds serialized UI widget references and optional `IViewTransition` (`FadeScaleTransition`). Zero business logic, zero service references.
 - **Presenter (`Presenter<TView>` / `Presenter<TView, TArgs>`)**:
   - Wire permanent view button clicks in `OnBind()` using `.AddTo(Bindings)`.
@@ -105,13 +106,13 @@ Follow [Docs/PROJECT_STRUCTURE.md](Docs/PROJECT_STRUCTURE.md) strictly when crea
 ### 4.4 Persistence (`HCGF.Save`)
 - Register every persistent model via `builder.RegisterSaveable<TModel>()`.
 - Every `SaveableModel<TData>` MUST declare a **non-empty, globally unique `SaveKey`** (duplicate or empty keys throw immediately in `SaveService.Register`).
-- Always call `MarkDirty()` after mutating state; `SaveService` flushes dirty models periodically and synchronously on `AppPauseEvent` (`OnApplicationPause` / `WX.OnHide` / `TT.OnHide`) and `AppQuitEvent`.
+- Use `Mutate(data => ...)` for ordinary local changes (automatic revision/dirty), and one `SaveBatch` for related claims, rewards and debits. Never mutate a registered model through legacy `Load/Save/Reset`; never publish required rewards from EventBus callbacks. `SaveService` flushes ordinary dirty models periodically and synchronously on `AppPauseEvent` (`OnApplicationPause` / `WX.OnHide` / `TT.OnHide`) and `AppQuitEvent`.
 - **Before any Release / Mini-Game build**: Override `SaveSettings.integritySalt` in `FrameworkSettings` from the default `"hcgf-change-me-per-game"` to a unique project-specific secret.
 
 ### 4.5 Template Feature Kits (`Assets/Template/Modules/`)
 - All 5 kits are policy-free and mutually decoupled (no cross-kit `.asmdef` dependencies). Install only the kits your game needs inside `ConfigureGame(builder)`:
   - `new EconomyInstaller(settings).Install(builder);` — string-ID inventory (`ItemIds`), atomic `TrySpendBundle`, and multi-resource configurable regeneration (`RegenRule` + dynamic `maxCapacityProvider`).
-  - `new MonetizationInstaller(settings).Install(builder);` — generic `ShowRewardedAsync(placement, onRewarded)`, interstitial cooldown/gate policy, and generic non-consumable entitlements (`ownedEntitlements` + `HasNoAds`).
+  - `new MonetizationInstaller(settings).Install(builder);` — generic `ShowRewardedAsync(placement, operationId, prepareReward)`, interstitial cooldown/gate policy, and generic non-consumable entitlements (`ownedEntitlements` + `HasNoAds`).
   - `new CheckInInstaller(settings).Install(builder);` / `new QuestInstaller(settings).Install(builder);` — independent timezone-aware Daily Check-In and Quest state-machine kernels (concrete reward tables, event bridging, and stage progression live in `Assets/Game/`).
   - `new TemplateUIInstaller(settings).Install(builder);` — customizable prefab-backed `IToastService` and `IFlyingRewardService` with arrival callbacks (domain-agnostic `RedDotViewBase` / `LocalizedTextViewBase` live in Tier 1 `HCGF.UI`).
   - `new DebugToolsInstaller().Install(builder);` — extensible `IDebugCommandRegistry` + dev-only GM / FPS / Memory overlay (zero-overhead no-op in Release).
@@ -119,6 +120,7 @@ Follow [Docs/PROJECT_STRUCTURE.md](Docs/PROJECT_STRUCTURE.md) strictly when crea
 
 ### 4.6 Config & Network
 - Always access read-only design configs via `IConfigService.Get<T>()` (never hardcode file paths or `Resources.Load` in features).
+- Config schemas and manifest bindings are authored in `Sources/ConfigSource/schema.json`. Run `python3 Sources/ConfigSource/export_configs.py`, then `--check`; never edit generated C# or manifest YAML by hand. Query/game policies belong in partial classes outside `Generated/`. Existing Unity GUIDs must be preserved.
 - Always use `IHttpService` (`UnityWebRequest` + `UniTask`) — never `System.Net.Http.HttpClient`. Keep `allowRetry = false` (default) on non-idempotent `PostJsonAsync` calls (IAP verification, reward claims).
 
 ---
@@ -150,3 +152,13 @@ Before considering any feature, refactor, or release complete:
    - `0` stray `Resources/` assets, unintended Texture Read/Write, oversized textures, or long PCM audio clips;
    - No unchanged `SaveSettings.DefaultIntegritySalt` on Release builds.
 3. **Documentation Sync**: When adding or changing public framework/template APIs, modules, or directory conventions, keep both English (`*.md`) and Simplified Chinese (`*.zh-CN.md`) docs synchronized.
+
+
+## Reliability candidate addendum
+
+- Read [Docs/RELEASE_SUPPORT_MATRIX.md](Docs/RELEASE_SUPPORT_MATRIX.md) and the implementation status before claiming stable release readiness. Reference/IDE checks do not establish real-channel/device acceptance.
+- Await and inspect `OperationResult` / `SaveCommitResult`, especially `PendingRecovery`. Capture `OpenToken` before an await; UI cancellation must not discard an owned purchase or already observed reward.
+- Keep reward plans in domain services, with a stable business claim ID; do not generate a new ID every time a result window opens. Required quest progress, claim flags and rewards belong in the same `SaveBatch`.
+- Commercial authority mirrors use `SyncEligible = false`; ordinary progress-cloud payloads cannot replace paid entitlements. Changing sync/reset policy requires an explicit schema migration. Never bypass `IPurchaseHistoryGuard` by clearing legacy transaction IDs.
+- `IAdsReadiness` / `IPurchaseReadiness` are optional inspection contracts, separate from installed-module metadata. Stop new sales without removing recovery implementations or permanent evidence.
+- Run `Tools/verify_contracts.py` after isolated compilation and `Tools/verify_dependencies.py`; normal checks must not rewrite the candidate baseline. Preserve fixed consumers/adapters/serialized fixtures when modifying implementation.

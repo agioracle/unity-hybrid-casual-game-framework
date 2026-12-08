@@ -13,6 +13,7 @@
     "HCGF.UI",
     "HCGF.Platform",
     "HCGF.Bootstrap",
+    "HCGF.Bootstrap.Preset",
     "HCGF.Template.Economy",
     "HCGF.Template.Monetization",
     "HCGF.Template.LiveOps",
@@ -21,7 +22,8 @@
     "UniTask",
     "VContainer",
     "R3.Unity",
-    "UnityEngine.UI"
+    "UnityEngine.UI",
+    "HCGF.Template.Entitlements"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],

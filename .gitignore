@@ -30,3 +30,6 @@
 .idea/
 .vscode/
 .DS_Store
+
+# Local verification tooling
+__pycache__/

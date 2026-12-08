@@ -14,6 +14,9 @@
 ```csharp
 // Assets/Game/Core/Contracts/ISpinWheelService.cs
 using R3;
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using HCGF.Core;
 
 namespace Game.Core
 {
@@ -21,6 +24,7 @@ namespace Game.Core
     {
         ReadOnlyReactiveProperty<int> FreeSpinsRemaining { get; }
         bool TrySpin(out long wonCoins);
+        UniTask<OperationResult> ClaimAdBonusAsync(CancellationToken ct = default);
     }
 }
 ```
@@ -29,6 +33,10 @@ namespace Game.Core
 ### 第 2 步：编写持久化 Model 与直观 Domain Service（`Features/SpinWheel/Scripts/SpinWheelFeature.cs`）
 ```csharp
 using System;
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using HCGF.Core;
+using HCGF.Template.Monetization;
 using Game.Core;
 using HCGF.Save;
 using HCGF.Template.Economy;
@@ -55,16 +63,15 @@ namespace Game.Features.SpinWheel
         public override string SaveKey => "game.spin_wheel"; // 必须全局唯一！
         public ReadOnlyReactiveProperty<int> FreeSpins => _freeSpins;
 
-        internal bool ConsumeSpinInternal()
+        internal bool PrepareSpin(SaveBatch batch)
         {
-            if (_freeSpins.CurrentValue <= 0) return false;
-            _freeSpins.Value--;
-            MarkDirty();
+            var data = batch.Edit(this);
+            if (data.freeSpins <= 0) return false;
+            data.freeSpins--;
             return true;
         }
 
         protected override void OnLoaded() => _freeSpins.Value = Math.Max(0, Data.freeSpins);
-        protected override void OnBeforeSave() => Data.freeSpins = _freeSpins.CurrentValue;
         public void Dispose() => _freeSpins.Dispose();
     }
 
@@ -75,24 +82,38 @@ namespace Game.Features.SpinWheel
         private readonly SpinWheelModel _model;
         private readonly IEconomyService _economy;
         private readonly IRedDotService _redDots;
+        private readonly ISaveService _save;
+        private readonly IMonetizationService _monetization;
 
         // 必加：防止小游戏 WebGL High Stripping 裁掉有参构造函数！
         [UnityEngine.Scripting.Preserve]
-        public SpinWheelService(SpinWheelModel model, IEconomyService economy, IRedDotService redDots)
+        public SpinWheelService(SpinWheelModel model, IEconomyService economy, IRedDotService redDots, ISaveService save, IMonetizationService monetization)
         {
             _model = model;
             _economy = economy;
-            _redDots = redDots;
+            _redDots = redDots; _save = save; _monetization = monetization;
         }
 
         public ReadOnlyReactiveProperty<int> FreeSpinsRemaining => _model.FreeSpins;
 
+        // One introductory ad bonus per saved owner. Reopening the window cannot create another claim.
+        public UniTask<OperationResult> ClaimAdBonusAsync(CancellationToken ct = default)
+            => _monetization.ShowRewardedAsync("spin_extra", "game.spin_wheel:intro:v1", batch =>
+            {
+                _economy.PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, 200) }, "spin_ad");
+                return true;
+            }, ct);
+
         public bool TrySpin(out long wonCoins)
         {
             wonCoins = 0;
-            if (!_model.ConsumeSpinInternal()) return false;
+            var batch = _save.BeginBatch();
+            if (!_model.PrepareSpin(batch)) return false;
             wonCoins = 150;
-            _economy.Grant(ItemIds.Coin, wonCoins, "spin_wheel");
+            _economy.PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, wonCoins) }, "spin_wheel");
+            var commit = _save.Commit(batch);
+            if (commit.Status != HCGF.Core.Storage.SaveCommitStatus.Committed)
+                throw new InvalidOperationException("Spin requires recovery: " + commit.CommitId);
             _redDots.SetLeafCount(RedDotPath, _model.FreeSpins.CurrentValue);
             return true;
         }
@@ -128,20 +149,14 @@ namespace Game.Features.SpinWheel
     public sealed class SpinWheelPopupPresenter : Presenter<SpinWheelPopupView>
     {
         private readonly ISpinWheelService _spin;
-        private readonly IMonetizationService _monetization;
-        private readonly IEconomyService _economy;
         private readonly IFlyingRewardService _flying;
 
         [UnityEngine.Scripting.Preserve]
         public SpinWheelPopupPresenter(
             ISpinWheelService spin,
-            IMonetizationService monetization,
-            IEconomyService economy,
             IFlyingRewardService flying)
         {
             _spin = spin;
-            _monetization = monetization;
-            _economy = economy;
             _flying = flying;
         }
 
@@ -149,18 +164,24 @@ namespace Game.Features.SpinWheel
         {
             View.SpinButton.OnClickAsObservable().Subscribe(_ =>
             {
-                if (_spin.TrySpin(out _))
+                if (_spin.TrySpin(out var coins))
                     _flying.PlayBurst(Vector2.zero, new Vector2(0, 420), Color.yellow, 8);
             }).AddTo(Bindings);
 
-            View.AdSpinButton.OnClickAsObservable().Subscribe(_ =>
-                _monetization.ShowRewardedAsync(
-                    "spin_extra",
-                    () => _economy.Grant(ItemIds.Coin, 200, "spin_ad"),
-                    OpenToken).Forget()
-            ).AddTo(Bindings);
+            View.AdSpinButton.OnClickAsObservable().Subscribe(_ => ClaimAdAsync(OpenToken).Forget()).AddTo(Bindings);
 
             View.CloseButton.OnClickAsObservable().Subscribe(_ => CloseSelfAsync().Forget()).AddTo(Bindings);
+        }
+
+        private async UniTask ClaimAdAsync(CancellationToken token)
+        {
+            View.AdSpinButton.interactable = false;
+            var result = await _spin.ClaimAdBonusAsync(token);
+            if (token.IsCancellationRequested) return;
+            if (result.Succeeded) _flying.PlayBurst(Vector2.zero, new Vector2(0, 420), Color.yellow, 8);
+            else if (result.Status == HCGF.Core.OperationStatus.PendingRecovery)
+                View.SpinsText.text = "Reward needs recovery"; // Localize in the game; resume the original claim after save recovery.
+            View.AdSpinButton.interactable = !result.Succeeded && result.Status != HCGF.Core.OperationStatus.PendingRecovery;
         }
 
         protected override UniTask OnOpenAsync(CancellationToken cancellationToken)
@@ -232,9 +253,10 @@ _popupQueue.Clear();
 await _pool.PrewarmAsync("Gameplay/EnemySlime", count: 24, cancellationToken);
 
 // 2. 战斗热循环中零异步开销同步取出并显式初始化：
-if (_pool.TrySpawn("Gameplay/EnemySlime", spawnPos, Quaternion.identity, arenaRoot, out var go))
+if (_pool.TryRent("Gameplay/EnemySlime", spawnPos, Quaternion.identity, arenaRoot, out var rental))
 {
-    go.GetComponent<EnemySlime>().Init(hp: 50, onDead: _pool.Despawn);
+    rental.Instance.GetComponent<EnemySlime>().Init(hp: 50, rental: rental);
+    // EnemySlime 为每次操作捕获固定 rental，结束时调用 rental.TryReturn()。
 }
 
 // 3. 技能冷却与 Buff 计时使用 ITimerService（零 UniTask 状态机分配，自动跟随 Time.timeScale 暂停）：
@@ -249,8 +271,8 @@ _pool.TrimInactive();
 ## 配方 4：策划配置表导表管线 + 云控（A/B 实验）动态覆盖
 
 1. 策划在 `Sources/ConfigSource/` 维护 Excel / Luban / JSON 源表（严禁把 `.xlsx` 放进 `Assets/`）。
-2. 运行导表脚本生成强类型 C# Schema 至 `Assets/Game/Core/Configs/Generated/`，导出数据至 `Assets/Game/Data/Configs/Tables/`。
-3. 执行 **`Game -> Refresh Config Manifest`** 绑定引用，在 `GameConfigBootStep`（`Order = BootOrder.Config - 1`）注册解析器。
+2. 在 `Sources/ConfigSource/schema.json` 定义 DTO 字段、默认值、表地址与 manifest 绑定，运行 `python3 Sources/ConfigSource/export_configs.py`，生成 DTO、表数据及 `ConfigManifest.asset`；既有 Unity GUID 保留。禁止手改生成结果；查询/玩法策略放在 `Core/Configs/GameConfigQueries.cs` 的 partial 类中。
+3. 运行 `python3 Sources/ConfigSource/export_configs.py --check` 做无写入漂移检查；CI 和隔离 runner 会执行同一检查。**`Game -> Refresh Config Manifest`** 只重新导入并检查已生成绑定。新增表仍需在 `GameConfigBootStep`（`Order = BootOrder.Config - 1`）显式注册解析器。
 4. 关键调优参数叠加 `IRemoteConfigService`，无需发版即可线上做 A/B 测试：
 
 ```csharp
@@ -281,7 +303,10 @@ protected override void Migrate(HeroSaveDto data)
         // 老玩家按旧攻击等级折算初始暴击等级：
         data.critRateLevel = Math.Max(1, data.powerLevel / 2);
         data.version = 2;
-        MarkDirty();
     }
 }
 ```
+
+## 快照存档迁移
+
+存档服务现需已就绪玩家会话与确认持久化的快照存储。关联领取/奖励须使用脱离实时模型的 SaveBatch 并检查提交三态；旧的原始 KV 云适配器会被拒绝。进度重置保留商业及恢复记录。恢复、导入水位和测试存储隔离见 [Save 模块](../Packages/com.hcgf.framework/Runtime/Save/README.zh-CN.md)。领域 API 迁移仍在实施。

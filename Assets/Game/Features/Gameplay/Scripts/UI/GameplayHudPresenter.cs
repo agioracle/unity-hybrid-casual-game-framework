@@ -162,12 +162,13 @@ namespace Game.Gameplay
         private void SpawnFloatingDamage(int damage)
         {
             var parent = View.FloatingTextRoot != null ? View.FloatingTextRoot : View.transform;
-            if (!_pool.TrySpawn(FloatingDamageLocation, Vector3.zero, Quaternion.identity, parent, out var go)) return;
-            var fx = go.GetComponent<FloatingDamageText>();
+            if (!_pool.TryRent(FloatingDamageLocation, Vector3.zero, Quaternion.identity, parent, out var rental)) return;
+            var fx = rental.Instance.GetComponent<FloatingDamageText>();
             if (fx != null)
             {
-                fx.Play(damage, new Vector2(Random.Range(-140f, 140f), 260f), _pool.Despawn);
+                fx.Play(damage, new Vector2(Random.Range(-140f, 140f), 260f), rental);
             }
+            else rental.TryReturn();
         }
 
         private static void SetButtonText(Button button, string text)

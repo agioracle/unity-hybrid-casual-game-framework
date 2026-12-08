@@ -44,18 +44,19 @@ namespace HCGF.Assets
 
         public AssetLease(T asset, IDisposable owner)
         {
-            Asset = asset;
-            _owner = owner;
+            _asset = asset;
+            _owner = owner ?? throw new ArgumentNullException(nameof(owner));
         }
 
-        public T Asset { get; private set; }
+        private T _asset;
+        public T Asset => _owner != null ? _asset : throw new ObjectDisposedException(nameof(AssetLease<T>));
         public bool IsValid => _owner != null;
 
         public void Dispose()
         {
             _owner?.Dispose();
             _owner = null;
-            Asset = null;
+            _asset = null;
         }
     }
 

@@ -16,13 +16,23 @@ namespace HCGF.Platform.Douyin
     [UnityEngine.Scripting.Preserve]
     public sealed class DouyinStorage : IKeyValueStorage
     {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        public bool HasKey(string key) => MiniGameSyncStorage.HasKey(key);
+        public string GetString(string key, string defaultValue = null) => MiniGameSyncStorage.GetString(key, defaultValue);
+        public void SetString(string key, string value) => MiniGameSyncStorage.SetString(key, value);
+        public int GetInt(string key, int defaultValue = 0) => MiniGameSyncStorage.GetInt(key, defaultValue);
+        public void SetInt(string key, int value) => MiniGameSyncStorage.SetInt(key, value);
+        public void Delete(string key) => MiniGameSyncStorage.Delete(key);
+        public void Flush() { }
+#else
         public bool HasKey(string key) => TTStorage.HasKeySync(key);
         public string GetString(string key, string defaultValue = null) => TTStorage.GetStringSync(key, defaultValue ?? string.Empty);
         public void SetString(string key, string value) => TTStorage.SetStringSync(key, value ?? string.Empty);
         public int GetInt(string key, int defaultValue = 0) => TTStorage.GetIntSync(key, defaultValue);
         public void SetInt(string key, int value) => TTStorage.SetIntSync(key, value);
         public void Delete(string key) => TTStorage.DeleteKeySync(key);
-        public void Flush() { }
+        public void Flush() => PlayerPrefs.Save();
+#endif
     }
 
     /// <summary>
@@ -149,6 +159,9 @@ namespace HCGF.Platform.Douyin
     }
 
     [UnityEngine.Scripting.Preserve]
+#if HCGF_DOUYIN_SDK_INSTALLED
+    [HCGF.Core.Modules.ProductionAdapter("DouyinMiniGame")]
+#endif
     public sealed class DouyinAdProvider : IAdProvider
     {
         private readonly PlatformSettings _settings;

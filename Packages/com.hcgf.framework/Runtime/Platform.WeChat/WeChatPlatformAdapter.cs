@@ -12,57 +12,84 @@ namespace HCGF.Platform.WeChat
 {
     /// <summary>
     /// WeChat Mini Game storage backed by <c>WX.StorageSetStringSync</c> / <c>WX.StorageGetStringSync</c>.
-    /// Avoids WebGL IndexedDB async flush loss when users swipe-kill WeChat.
+    /// WebGL uses direct host synchronous storage; Editor uses the SDK test adapter.
     /// </summary>
     [UnityEngine.Scripting.Preserve]
     public sealed class WeChatStorage : IKeyValueStorage
     {
         public bool HasKey(string key)
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            return MiniGameSyncStorage.HasKey(key);
+#else
 #if UNITY_EDITOR
             if (!Application.isPlaying) return PlayerPrefs.HasKey(key);
 #endif
             return WX.StorageHasKeySync(key);
+#endif
         }
 
         public string GetString(string key, string defaultValue = null)
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            return MiniGameSyncStorage.GetString(key, defaultValue);
+#else
 #if UNITY_EDITOR
             if (!Application.isPlaying) return PlayerPrefs.GetString(key, defaultValue ?? string.Empty);
 #endif
             return WX.StorageGetStringSync(key, defaultValue ?? string.Empty);
+#endif
         }
 
         public void SetString(string key, string value)
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            MiniGameSyncStorage.SetString(key, value);
+            return;
+#else
 #if UNITY_EDITOR
             if (!Application.isPlaying) { PlayerPrefs.SetString(key, value ?? string.Empty); return; }
 #endif
             WX.StorageSetStringSync(key, value ?? string.Empty);
+#endif
         }
 
         public int GetInt(string key, int defaultValue = 0)
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            return MiniGameSyncStorage.GetInt(key, defaultValue);
+#else
 #if UNITY_EDITOR
             if (!Application.isPlaying) return PlayerPrefs.GetInt(key, defaultValue);
 #endif
             return WX.StorageGetIntSync(key, defaultValue);
+#endif
         }
 
         public void SetInt(string key, int value)
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            MiniGameSyncStorage.SetInt(key, value);
+            return;
+#else
 #if UNITY_EDITOR
             if (!Application.isPlaying) { PlayerPrefs.SetInt(key, value); return; }
 #endif
             WX.StorageSetIntSync(key, value);
+#endif
         }
 
         public void Delete(string key)
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            MiniGameSyncStorage.Delete(key);
+            return;
+#else
 #if UNITY_EDITOR
             if (!Application.isPlaying) { PlayerPrefs.DeleteKey(key); return; }
 #endif
             WX.StorageDeleteKeySync(key);
+#endif
         }
 
         public void Flush()
@@ -251,6 +278,9 @@ namespace HCGF.Platform.WeChat
     }
 
     [UnityEngine.Scripting.Preserve]
+#if HCGF_WECHAT_SDK_INSTALLED
+    [HCGF.Core.Modules.ProductionAdapter("WeChatMiniGame")]
+#endif
     public sealed class WeChatAdProvider : IAdProvider
     {
         private readonly PlatformSettings _settings;

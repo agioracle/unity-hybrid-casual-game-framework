@@ -1,3 +1,4 @@
+using HCGF.Core.Modules;
 using System;
 using System.Threading;
 using Cysharp.Threading.Tasks;
@@ -17,17 +18,17 @@ namespace HCGF.Platform
     public sealed class PlatformInstaller : IInstaller
     {
         private readonly PlatformSettings _settings;
+        private readonly bool _installAds;
 
-        public PlatformInstaller(PlatformSettings settings) => _settings = settings ?? new PlatformSettings();
+        public PlatformInstaller(PlatformSettings settings, bool installAds = true) { _settings = settings ?? new PlatformSettings(); _installAds = installAds; }
 
         public void Install(IContainerBuilder builder)
         {
+            builder.RegisterModule("hcgf.platform", new[] { typeof(IPlatformService), typeof(HCGF.Core.Storage.IKeyValueStorage) }, new[] { typeof(HCGF.Core.Events.IEventBus) });
             builder.RegisterInstance(_settings);
             builder.Register<PlayerPrefsStorage>(Lifetime.Singleton).As<IKeyValueStorage>();
             builder.Register<AppPlatformService>(Lifetime.Singleton).As<IPlatformService>();
-            builder.Register<MockAdProvider>(Lifetime.Singleton).As<IAdProvider>();
-            builder.Register<AdsService>(Lifetime.Singleton).As<IAdsService>();
-            builder.Register<MockIapService>(Lifetime.Singleton).As<IIapService>();
+            if (_installAds) new AdsInstaller().Install(builder);
             builder.Register<DefaultHapticsService>(Lifetime.Singleton).As<IHapticsService>();
             builder.Register<DebugAnalyticsService>(Lifetime.Singleton).As<IAnalyticsService>();
             builder.Register<NullGameRecorderService>(Lifetime.Singleton).As<IGameRecorderService>();
@@ -40,15 +41,11 @@ namespace HCGF.Platform
     internal sealed class PlatformBootStep : IBootStep
     {
         private readonly IPlatformService _platform;
-        private readonly IAdProvider _ads;
-        private readonly IIapService _iap;
 
         [UnityEngine.Scripting.Preserve]
-        public PlatformBootStep(IPlatformService platform, IAdProvider ads, IIapService iap)
+        public PlatformBootStep(IPlatformService platform)
         {
             _platform = platform;
-            _ads = ads;
-            _iap = iap;
         }
 
         public int Order => BootOrder.Platform;
@@ -59,8 +56,6 @@ namespace HCGF.Platform
         public async UniTask ExecuteAsync(IProgress<float> progress, CancellationToken cancellationToken)
         {
             await _platform.InitializeAsync(cancellationToken);
-            progress?.Report(0.5f);
-            await UniTask.WhenAll(_ads.InitializeAsync(cancellationToken), _iap.InitializeAsync(cancellationToken));
             progress?.Report(1f);
         }
     }

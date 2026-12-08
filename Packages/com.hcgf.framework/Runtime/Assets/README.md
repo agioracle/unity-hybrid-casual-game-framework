@@ -24,3 +24,15 @@ await _pool.PrewarmAsync("VFX/HitSpark", 24, ct);
 // Pause background downloads during combat, resume in lobby
 _preload.Pause();
 ```
+
+## Lifecycle boundaries (pre-release revision)
+
+Pool disposal cancels pending waiters, rejects new work, destroys owned active/inactive instances and releases late prefab leases. `Clear` rejects active rentals; foreign returns throw. Prefab leases remain retained until owned instances are destroyed. Use `RentAsync` / `TryRent` and capture the returned `GameObjectRental` for delayed returns. `TryReturn()` rejects copied/already-returned or stale generations without returning a newer rental. Raw-object `Despawn` remains a synchronous local convenience and cannot detect stale callbacks.
+
+Scene topology changes are serialized. Duplicate owned locations are rejected. A canceled Additive load is drained and unloaded before reporting cancellation; failed unload retains its handle for retry. Single loads check cancellation before starting and report actual completion once started. Await `ISceneService.ShutdownAsync()` before releasing its asset backend during normal scope replacement. It stops new loads and drains owned scenes; failed unloads can be retried. Unity cannot unload the last active scene: establish a replacement scene when needed. The default AssetsInstaller participates in root shutdown; custom backends must register their own steps; synchronous `Dispose` alone is not a drainage guarantee.
+
+These are pre-release API/SPI additions: custom `IGameObjectPool` and `ISceneService` implementations must adapt. The API compatibility baseline has not yet been frozen.
+
+## Custom pool ownership
+
+Custom pools issue `GameObjectRental` through `IGameObjectRentalOwner`. The owner must validate pool, instance, active state and generation atomically; only the first return succeeds. Never reuse a generation for the same instance. Delayed callbacks retain the original rental. `AssetLease.Asset` throws after disposal; disposal remains idempotent.

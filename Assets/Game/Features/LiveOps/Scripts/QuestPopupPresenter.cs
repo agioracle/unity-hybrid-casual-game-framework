@@ -62,7 +62,7 @@ namespace Game.Features.LiveOps
                     var index = i;
                     var btn = View.QuestRowButtons[i];
                     if (btn == null) continue;
-                    btn.OnClickAsObservable().Subscribe(_ => ClaimQuestAt(index)).AddTo(Bindings);
+                    btn.OnClickAsObservable().Subscribe(_ => ClaimQuestAtAsync(index).Forget()).AddTo(Bindings);
                 }
             }
 
@@ -86,12 +86,20 @@ namespace Game.Features.LiveOps
             return UniTask.CompletedTask;
         }
 
-        private void ClaimQuestAt(int index)
+        private async UniTaskVoid ClaimQuestAtAsync(int index)
         {
             var list = _quests.Quests;
             if (index < 0 || index >= list.Count) return;
             var q = list[index];
-            if (!_liveOps.TryClaimQuest(q.id)) return;
+            var token = OpenToken;
+            var result = await _liveOps.ClaimQuestAsync(q.id, token);
+            if (token.IsCancellationRequested) return;
+            if (!result.Succeeded)
+            {
+                if (result.Status != HCGF.Core.OperationStatus.Cancelled)
+                    _toast.Show(_loc.Get(result.Status == HCGF.Core.OperationStatus.PendingRecovery ? "operation.pending" : "operation.unavailable"));
+                return;
+            }
 
             _haptics.Play(HapticStyle.Success);
             _audio.PlaySfx("Audio/Sfx/reward", 0.7f);
@@ -100,7 +108,7 @@ namespace Game.Features.LiveOps
                 new Vector2(0, 420),
                 new Color(1f, 0.84f, 0.2f),
                 8,
-                onAllArrived: () => _toast.Show(_loc.Format("home.toast_quest", q.id))));
+                onAllArrived: () => { if (!token.IsCancellationRequested) _toast.Show(_loc.Format("home.toast_quest", q.id)); }));
             RefreshRows();
         }
 

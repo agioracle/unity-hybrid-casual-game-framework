@@ -1,4 +1,7 @@
+using HCGF.Core.Modules;
 using HCGF.Core.Lifecycle;
+using HCGF.Core.Identity;
+using HCGF.Core.Storage;
 using VContainer;
 using VContainer.Unity;
 
@@ -12,19 +15,20 @@ namespace HCGF.Save
 
         public void Install(IContainerBuilder builder)
         {
+            builder.RegisterModule("hcgf.save", new[] { typeof(ISaveService) }, new[] { typeof(HCGF.Core.Identity.IPlayerSession), typeof(HCGF.Core.Storage.ISaveSnapshotStore), typeof(HCGF.Core.Storage.IKeyValueStorage) });
             builder.RegisterInstance(_settings);
-            builder.Register<ISerializer>(_ =>
-            {
-                var json = new JsonUtilitySerializer();
-#if !UNITY_EDITOR
-                if (_settings.enableIntegrityInRelease)
-                    return new IntegritySerializer(json, _settings.integritySalt);
+            builder.Register<ISerializer>(_ => new JsonUtilitySerializer(), Lifetime.Singleton);
+#if !UNITY_WEBGL || UNITY_EDITOR
+            if (!builder.Exists(typeof(ISaveSnapshotStore), true))
+                builder.Register<ISaveSnapshotStore>(_ => new FileSnapshotStore(System.IO.Path.Combine(UnityEngine.Application.persistentDataPath, "hcgf-snapshots")), Lifetime.Singleton);
 #endif
-                return json;
-            }, Lifetime.Singleton);
-            builder.Register<SaveService>(Lifetime.Singleton).As<ISaveService>();
+            builder.Register(r => new SaveService(r.Resolve<IKeyValueStorage>(), r.Resolve<ISerializer>(),
+                r.Resolve<HCGF.Core.Events.IEventBus>(), _settings, r.Resolve<ISaveSnapshotStore>(),
+                r.Resolve<IPlayerSession>(), r.Resolve<ICloudSaveSync>()), Lifetime.Singleton).AsSelf().As<ISaveService>();
             builder.Register<NullCloudSaveSync>(Lifetime.Singleton).As<ICloudSaveSync>();
             builder.Register<SaveBootStep>(Lifetime.Singleton).As<IBootStep>();
+            builder.Register(r => new ShutdownStep("hcgf.save", 650, r.Resolve<SaveService>().StopAccepting,
+                r.Resolve<SaveService>().DrainAsync), Lifetime.Transient);
         }
     }
 

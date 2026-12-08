@@ -23,6 +23,25 @@ namespace HCGF.Template.Tests
     /// </summary>
     public sealed class TemplateEditModeTests
     {
+        private sealed class TestPlayerSession : HCGF.Core.Identity.IPlayerSession
+        {
+            public HCGF.Core.Identity.PlayerSessionSnapshot Current => new HCGF.Core.Identity.PlayerSessionSnapshot(
+                new HCGF.Core.Identity.SaveScope("test-game", "test-platform", "test-owner"), 1, false, HCGF.Core.Identity.PlayerSessionState.Ready);
+            public bool IsCurrent(HCGF.Core.Identity.PlayerSessionSnapshot captured) => captured.Scope == Current.Scope && captured.Generation == Current.Generation;
+        }
+
+        private static bool ClaimCheckInForTest(ISaveService save, ICheckInService service, out int day)
+        {
+            var batch = save.BeginBatch();
+            if (!service.PrepareClaim(batch, out day)) return false;
+            return save.Commit(batch).Status == SaveCommitStatus.Committed;
+        }
+        private static bool ClaimQuestForTest(ISaveService save, IQuestService service, string id)
+        {
+            var batch = save.BeginBatch();
+            if (!service.PrepareClaim(batch, id)) return false;
+            return save.Commit(batch).Status == SaveCommitStatus.Committed;
+        }
         [Test]
         public void Economy_AtomicBundleSpend_AndMultiResourceDynamicRegen()
         {
@@ -34,6 +53,8 @@ namespace HCGF.Template.Tests
             new CoreInstaller().Install(builder);
             builder.RegisterInstance<ITimeService>(fakeTime);
             builder.RegisterInstance<IKeyValueStorage>(storage);
+            builder.RegisterInstance<ISaveSnapshotStore>(storage);
+            builder.RegisterInstance<HCGF.Core.Identity.IPlayerSession>(new TestPlayerSession());
             new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
             new EconomyInstaller(new EconomySettings
             {
@@ -116,6 +137,8 @@ namespace HCGF.Template.Tests
             builder.RegisterInstance<ITimeService>(fakeTime);
             new PlatformInstaller(new PlatformSettings { mockAdDelaySeconds = 0f, interstitialCooldownSeconds = 0f }).Install(builder);
             builder.RegisterInstance<IKeyValueStorage>(storage);
+            builder.RegisterInstance<ISaveSnapshotStore>(storage);
+            builder.RegisterInstance<HCGF.Core.Identity.IPlayerSession>(new TestPlayerSession());
             new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
             builder.Register<RemoteConfigService>(Lifetime.Singleton).As<IRemoteConfigService>();
             new MonetizationInstaller(new MonetizationSettings
@@ -129,6 +152,8 @@ namespace HCGF.Template.Tests
             using var resolver = builder.Build();
             resolver.Resolve<ISaveService>().LoadAll();
 
+            foreach (var step in resolver.Resolve<IEnumerable<HCGF.Core.Lifecycle.IBootStep>>())
+                if (step.Order == HCGF.Core.Lifecycle.BootOrder.Platform + 1) step.ExecuteAsync(null, default).GetAwaiter().GetResult();
             var monetization = resolver.Resolve<IMonetizationService>();
             var model = resolver.Resolve<MonetizationModel>();
 
@@ -144,9 +169,7 @@ namespace HCGF.Template.Tests
             Assert.AreEqual(AdResult.Cooldown, monetization.TryShowInterstitialAsync("post_level").GetAwaiter().GetResult());
 
             // Watching rewarded ad executes arbitrary callback (e.g., revive) and resets interstitial cooldown
-            var revived = false;
-            Assert.IsTrue(monetization.ShowRewardedAsync("revive", () => revived = true).GetAwaiter().GetResult());
-            Assert.IsTrue(revived);
+            Assert.IsTrue(monetization.ShowRewardedAsync("revive", "revive-1", _ => true).GetAwaiter().GetResult().Succeeded);
             Assert.AreEqual(1, model.RewardedAdsWatched.CurrentValue);
 
             fakeTime.UtcNowSeconds += 40; // only 40s since rewarded -> still in cooldown
@@ -155,16 +178,12 @@ namespace HCGF.Template.Tests
             fakeTime.UtcNowSeconds += 25; // 65s since rewarded -> allowed again
             Assert.AreEqual(AdResult.Dismissed, monetization.TryShowInterstitialAsync("post_level").GetAwaiter().GetResult());
 
-            // Generic entitlement + NoAds purchase
-            var vipRes = monetization.PurchaseProductAsync("vip_pass", isEntitlement: true).GetAwaiter().GetResult();
-            Assert.IsTrue(vipRes.Success);
-            Assert.IsTrue(model.HasEntitlement("vip_pass"));
+            // IAA does not install a purchase processor and must never grant Mock IAP entitlements.
+            Assert.AreEqual(OperationStatus.Unavailable, monetization.PurchaseProductAsync("vip_pass").GetAwaiter().GetResult().Status);
+            Assert.IsFalse(model.HasEntitlement("vip_pass"));
+            Assert.AreEqual(OperationStatus.Unavailable, monetization.PurchaseNoAdsAsync().GetAwaiter().GetResult().Status);
             Assert.IsFalse(model.HasNoAds.CurrentValue);
 
-            Assert.IsTrue(monetization.PurchaseNoAdsAsync().GetAwaiter().GetResult());
-            Assert.IsTrue(model.HasNoAds.CurrentValue);
-            fakeTime.UtcNowSeconds += 120;
-            Assert.AreEqual(AdResult.Dismissed, monetization.TryShowInterstitialAsync("post_level").GetAwaiter().GetResult());
         }
 
         [Test]
@@ -178,19 +197,20 @@ namespace HCGF.Template.Tests
             new CoreInstaller().Install(builder);
             builder.RegisterInstance<ITimeService>(fakeTime);
             builder.RegisterInstance<IKeyValueStorage>(storage);
+            builder.RegisterInstance<ISaveSnapshotStore>(storage);
+            builder.RegisterInstance<HCGF.Core.Identity.IPlayerSession>(new TestPlayerSession());
             new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
-            builder.Register<RedDotService>(Lifetime.Singleton).As<IRedDotService>();
             new CheckInInstaller(new CheckInSettings
             {
                 cycleDays = 2,
                 loopAfterComplete = false,
                 utcOffsetHours = 8,
-                redDotPath = "Home/Newbie7Day",
+
             }).Install(builder);
             new QuestInstaller(new QuestSettings
             {
                 utcOffsetHours = 8,
-                redDotPath = "Home/DailyTask",
+
                 dailyQuests = new[] { new QuestDefinition { id = "play_1", target = 1 } },
             }).Install(builder);
 
@@ -200,18 +220,17 @@ namespace HCGF.Template.Tests
             var checkIn = resolver.Resolve<ICheckInService>();
             var checkInModel = resolver.Resolve<DailyCheckInModel>();
             var quests = resolver.Resolve<IQuestService>();
-            var redDots = resolver.Resolve<IRedDotService>();
 
-            Assert.AreEqual(1, redDots.GetCount("Home/Newbie7Day"));
-            Assert.IsTrue(checkIn.TryClaim(out var day1));
+            Assert.IsTrue(checkInModel.CanClaim.CurrentValue);
+            Assert.IsTrue(ClaimCheckInForTest(resolver.Resolve<ISaveService>(), checkIn, out var day1));
             Assert.AreEqual(1, day1);
-            Assert.IsFalse(checkIn.TryClaim(out _));
-            Assert.AreEqual(0, redDots.GetCount("Home/Newbie7Day"));
+            Assert.IsFalse(ClaimCheckInForTest(resolver.Resolve<ISaveService>(), checkIn, out _));
+            Assert.IsFalse(checkInModel.CanClaim.CurrentValue);
 
             // Next day in UTC+8 -> Day 2 completes the one-shot cycle permanently
             fakeTime.UtcNowSeconds += 86400L;
             checkIn.Refresh();
-            Assert.IsTrue(checkIn.TryClaim(out var day2));
+            Assert.IsTrue(ClaimCheckInForTest(resolver.Resolve<ISaveService>(), checkIn, out var day2));
             Assert.AreEqual(2, day2);
             Assert.IsTrue(checkInModel.IsCompleted.CurrentValue);
 
@@ -219,11 +238,11 @@ namespace HCGF.Template.Tests
             checkIn.Refresh();
             Assert.IsFalse(checkIn.CanClaim);
 
-            // Quest advances via explicit call & updates custom red-dot path
+            // Quest advances without UI installation and publishes its reactive claimable count
             quests.Advance("play_1", 1);
-            Assert.AreEqual(1, redDots.GetCount("Home/DailyTask"));
-            Assert.IsTrue(quests.TryClaim("play_1"));
-            Assert.AreEqual(0, redDots.GetCount("Home/DailyTask"));
+            Assert.AreEqual(1, resolver.Resolve<QuestTrackerModel>().ClaimableCount.CurrentValue);
+            Assert.IsTrue(ClaimQuestForTest(resolver.Resolve<ISaveService>(), quests, "play_1"));
+            Assert.AreEqual(0, resolver.Resolve<QuestTrackerModel>().ClaimableCount.CurrentValue);
         }
 
         [Test]
@@ -233,6 +252,8 @@ namespace HCGF.Template.Tests
             var builder = new ContainerBuilder();
             new CoreInstaller().Install(builder);
             builder.RegisterInstance<IKeyValueStorage>(storage);
+            builder.RegisterInstance<ISaveSnapshotStore>(storage);
+            builder.RegisterInstance<HCGF.Core.Identity.IPlayerSession>(new TestPlayerSession());
             new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
             builder.RegisterInstance<IMemoryPressureService>(new StubMemoryPressureService());
             new DebugToolsInstaller().Install(builder);
@@ -299,6 +320,8 @@ namespace HCGF.Template.Tests
             new PlatformInstaller(new PlatformSettings { mockAdDelaySeconds = 0f, interstitialCooldownSeconds = 45f }).Install(builder);
             builder.RegisterInstance<IAnalyticsService>(analytics);
             builder.RegisterInstance<IKeyValueStorage>(storage);
+            builder.RegisterInstance<ISaveSnapshotStore>(storage);
+            builder.RegisterInstance<HCGF.Core.Identity.IPlayerSession>(new TestPlayerSession());
             new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
             builder.Register<RemoteConfigService>(Lifetime.Singleton).As<IRemoteConfigService>();
             new MonetizationInstaller(new MonetizationSettings
@@ -309,10 +332,12 @@ namespace HCGF.Template.Tests
 
             using var resolver = builder.Build();
             resolver.Resolve<ISaveService>().LoadAll();
+            foreach (var step in resolver.Resolve<IEnumerable<HCGF.Core.Lifecycle.IBootStep>>())
+                if (step.Order == HCGF.Core.Lifecycle.BootOrder.Platform + 1) step.ExecuteAsync(null, default).GetAwaiter().GetResult();
             var monetization = resolver.Resolve<IMonetizationService>();
 
             // 1. Rewarded ad emits "ad_rewarded" once (AdsService) and "ad_reward_claimed" once (MonetizationService)
-            Assert.IsTrue(monetization.ShowRewardedAsync("bonus").GetAwaiter().GetResult());
+            Assert.IsTrue(monetization.ShowRewardedAsync("bonus", "bonus-1", _ => true).GetAwaiter().GetResult().Succeeded);
             Assert.AreEqual(1, analytics.CountEvent("ad_rewarded"));
             Assert.AreEqual(1, analytics.CountEvent("ad_reward_claimed"));
 
@@ -336,10 +361,11 @@ namespace HCGF.Template.Tests
             new CoreInstaller().Install(builder);
             builder.RegisterInstance<ITimeService>(fakeTime);
             builder.RegisterInstance<IKeyValueStorage>(storage);
+            builder.RegisterInstance<ISaveSnapshotStore>(storage);
+            builder.RegisterInstance<HCGF.Core.Identity.IPlayerSession>(new TestPlayerSession());
             new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
-            builder.Register<RedDotService>(Lifetime.Singleton).As<IRedDotService>();
-            new CheckInInstaller(new CheckInSettings { redDotPath = "Lobby/DailyCheckIn" }).Install(builder);
-            new QuestInstaller(new QuestSettings { redDotPath = "Lobby/Quests" }).Install(builder); // empty dailyQuests
+            new CheckInInstaller(new CheckInSettings()).Install(builder);
+            new QuestInstaller(new QuestSettings()).Install(builder); // empty dailyQuests
 
             using var resolver = builder.Build();
             var save = resolver.Resolve<ISaveService>();
@@ -350,169 +376,25 @@ namespace HCGF.Template.Tests
             var checkIn = resolver.Resolve<ICheckInService>();
             var checkInModel = resolver.Resolve<DailyCheckInModel>();
             var questModel = resolver.Resolve<QuestTrackerModel>();
-            var redDots = resolver.Resolve<IRedDotService>();
 
             // Empty dailyQuests must not re-dirty QuestTrackerModel on repeated EnsureDailyReset() calls
             Assert.IsFalse(questModel.IsDirty);
             questModel.EnsureDailyReset();
             Assert.IsFalse(questModel.IsDirty);
 
-            // Claim Day 1 -> CanClaim & red-dot drop to false/0
-            Assert.IsTrue(checkIn.TryClaim(out _));
+            // Claim Day 1 -> CanClaim becomes false
+            Assert.IsTrue(ClaimCheckInForTest(resolver.Resolve<ISaveService>(), checkIn, out _));
             Assert.IsFalse(checkInModel.CanClaim.CurrentValue);
-            Assert.AreEqual(0, redDots.GetCount("Lobby/DailyCheckIn"));
 
             // Advance 24h while suspended in background, then publish AppPauseEvent(false) (WX.OnShow / TT.OnShow)
             fakeTime.UtcNowSeconds += 86400L;
             bus.Publish(new AppPauseEvent(false));
 
             Assert.IsTrue(checkInModel.CanClaim.CurrentValue);
-            Assert.AreEqual(1, redDots.GetCount("Lobby/DailyCheckIn"));
-        }
-
-        private sealed class FakeTransactionalIapService : IIapService
-        {
-            public readonly List<string> Trace = new List<string>();
-            public readonly List<string> ConfirmedTxIds = new List<string>();
-            public readonly List<PendingPurchase> Pending = new List<PendingPurchase>();
-            public string NextTransactionId = "tx_001";
-            public bool SucceedPurchase = true;
-
-            public bool IsSupported => true;
-            public Cysharp.Threading.Tasks.UniTask InitializeAsync(System.Threading.CancellationToken cancellationToken)
-                => Cysharp.Threading.Tasks.UniTask.CompletedTask;
-
-            public Cysharp.Threading.Tasks.UniTask<PurchaseResult> PurchaseAsync(string productId, System.Threading.CancellationToken cancellationToken = default)
-            {
-                return Cysharp.Threading.Tasks.UniTask.FromResult(
-                    SucceedPurchase
-                        ? new PurchaseResult(true, productId, NextTransactionId)
-                        : new PurchaseResult(false, productId, error: "declined"));
-            }
-
-            public Cysharp.Threading.Tasks.UniTask RestorePurchasesAsync(System.Threading.CancellationToken cancellationToken = default)
-                => Cysharp.Threading.Tasks.UniTask.CompletedTask;
-
-            public Cysharp.Threading.Tasks.UniTask ConfirmPurchaseAsync(string transactionId, System.Threading.CancellationToken cancellationToken = default)
-            {
-                Trace.Add($"confirm:{transactionId}");
-                ConfirmedTxIds.Add(transactionId);
-                return Cysharp.Threading.Tasks.UniTask.CompletedTask;
-            }
-
-            public Cysharp.Threading.Tasks.UniTask<IReadOnlyList<PendingPurchase>> QueryPendingPurchasesAsync(System.Threading.CancellationToken cancellationToken = default)
-                => Cysharp.Threading.Tasks.UniTask.FromResult<IReadOnlyList<PendingPurchase>>(Pending);
-        }
-
-        private sealed class TracingKeyValueStorage : IKeyValueStorage
-        {
-            private readonly Dictionary<string, string> _map = new Dictionary<string, string>();
-            public readonly List<string> Trace;
-            public TracingKeyValueStorage(List<string> trace) => Trace = trace;
-            public bool HasKey(string key) => _map.ContainsKey(key);
-            public string GetString(string key, string defaultValue = null) => _map.TryGetValue(key, out var v) ? v : defaultValue;
-            public void SetString(string key, string value) => _map[key] = value;
-            public int GetInt(string key, int defaultValue = 0) => _map.TryGetValue(key, out var v) && int.TryParse(v, out var i) ? i : defaultValue;
-            public void SetInt(string key, int value) => _map[key] = value.ToString();
-            public void Delete(string key) => _map.Remove(key);
-            public void Flush() => Trace.Add("save_flush");
         }
 
         [Test]
-        public void Monetization_Purchase_PersistsBeforeConfirm_DeduplicatesReplays_AndRecoversPendingTransactions()
-        {
-            var fakeTime = new FakeTimeService { UtcNowSeconds = 5_000L };
-            var iap = new FakeTransactionalIapService();
-            var storage = new TracingKeyValueStorage(iap.Trace);
-
-            // Session 1: purchase tx_001 -> verify grant -> save_flush -> confirm order, then replay tx_001
-            {
-                var builder = new ContainerBuilder();
-                new CoreInstaller().Install(builder);
-                builder.RegisterInstance<ITimeService>(fakeTime);
-                new PlatformInstaller(new PlatformSettings { mockAdDelaySeconds = 0f }).Install(builder);
-                builder.RegisterInstance<IIapService>(iap);
-                builder.RegisterInstance<IKeyValueStorage>(storage);
-                new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
-                builder.Register<RemoteConfigService>(Lifetime.Singleton).As<IRemoteConfigService>();
-                new MonetizationInstaller().Install(builder);
-
-                using var resolver = builder.Build();
-                resolver.Resolve<ISaveService>().LoadAll();
-
-                var monetization = resolver.Resolve<IMonetizationService>();
-                var model = resolver.Resolve<MonetizationModel>();
-
-                var grantCount = 0;
-                iap.NextTransactionId = "tx_001";
-                var r1 = monetization.PurchaseProductAsync("gem_pack_1", isEntitlement: false, onGranted: () =>
-                {
-                    grantCount++;
-                    iap.Trace.Add("grant:tx_001");
-                }).GetAwaiter().GetResult();
-
-                Assert.IsTrue(r1.Success);
-                Assert.AreEqual(1, grantCount);
-                Assert.AreEqual(1, model.TotalPurchases);
-                Assert.IsTrue(model.HasProcessedTransaction("tx_001"));
-                Assert.AreEqual(new[] { "grant:tx_001", "save_flush", "confirm:tx_001" }, iap.Trace);
-
-                // Replay the same TransactionId -> must NOT grant again, but MUST still confirm idempotently
-                iap.Trace.Clear();
-                var r2 = monetization.PurchaseProductAsync("gem_pack_1", isEntitlement: false, onGranted: () =>
-                {
-                    grantCount++;
-                    iap.Trace.Add("grant:duplicate");
-                }).GetAwaiter().GetResult();
-
-                Assert.IsTrue(r2.Success);
-                Assert.AreEqual(1, grantCount, "Duplicate transaction replay must not grant rewards twice.");
-                Assert.AreEqual(1, model.TotalPurchases);
-                Assert.AreEqual(new[] { "confirm:tx_001" }, iap.Trace);
-            }
-
-            // Session 2 (restart): recover pending list containing already-processed tx_001 and new tx_002
-            {
-                iap.Trace.Clear();
-                iap.ConfirmedTxIds.Clear();
-                iap.Pending.Add(new PendingPurchase("gem_pack_1", "tx_001", isEntitlement: false));
-                iap.Pending.Add(new PendingPurchase("remove_ads", "tx_002", isEntitlement: true));
-
-                var builder = new ContainerBuilder();
-                new CoreInstaller().Install(builder);
-                builder.RegisterInstance<ITimeService>(fakeTime);
-                new PlatformInstaller(new PlatformSettings { mockAdDelaySeconds = 0f }).Install(builder);
-                builder.RegisterInstance<IIapService>(iap);
-                builder.RegisterInstance<IKeyValueStorage>(storage);
-                new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
-                builder.Register<RemoteConfigService>(Lifetime.Singleton).As<IRemoteConfigService>();
-                new MonetizationInstaller().Install(builder);
-
-                using var resolver = builder.Build();
-                resolver.Resolve<ISaveService>().LoadAll();
-
-                var monetization = resolver.Resolve<IMonetizationService>();
-                var model = resolver.Resolve<MonetizationModel>();
-                var recoveredProducts = new List<string>();
-
-                var confirmed = monetization.RecoverPendingPurchasesAsync(p =>
-                {
-                    recoveredProducts.Add(p.ProductId);
-                    iap.Trace.Add($"recover:{p.TransactionId}");
-                    return Cysharp.Threading.Tasks.UniTask.FromResult(true);
-                }).GetAwaiter().GetResult();
-
-                Assert.AreEqual(2, confirmed);
-                Assert.AreEqual(new[] { "remove_ads" }, recoveredProducts, "Already-processed tx_001 must not re-grant after restart.");
-                Assert.IsTrue(model.HasNoAds.CurrentValue);
-                Assert.IsTrue(model.HasProcessedTransaction("tx_002"));
-                Assert.AreEqual(2, model.TotalPurchases);
-                Assert.AreEqual(new[] { "confirm:tx_001", "recover:tx_002", "save_flush", "confirm:tx_002" }, iap.Trace);
-            }
-        }
-
-        [Test]
-        public void Economy_DeleteAll_ResetsCustomItemsAndLeavesStorageClean()
+        public void Economy_ProgressReset_PreservesMixedWalletAndCustomItems()
         {
             var fakeTime = new FakeTimeService { UtcNowSeconds = 1_000L };
             var storage = new MemoryKeyValueStorage();
@@ -521,6 +403,8 @@ namespace HCGF.Template.Tests
             new CoreInstaller().Install(builder);
             builder.RegisterInstance<ITimeService>(fakeTime);
             builder.RegisterInstance<IKeyValueStorage>(storage);
+            builder.RegisterInstance<ISaveSnapshotStore>(storage);
+            builder.RegisterInstance<HCGF.Core.Identity.IPlayerSession>(new TestPlayerSession());
             new SaveInstaller(new SaveSettings { autoSaveInterval = 0f }).Install(builder);
             new EconomyInstaller(new EconomySettings
             {
@@ -537,11 +421,11 @@ namespace HCGF.Template.Tests
                 economy.Grant(ItemIds.Coin, 500, "reward");
                 economy.Grant("custom_relic", 3, "drop");
                 save.SaveDirty();
-                Assert.IsTrue(storage.HasKey(inventory.SaveKey));
+                Assert.IsNotNull(save.CommittedSnapshot);
 
                 save.DeleteAll();
-                Assert.AreEqual(100, inventory.Get(ItemIds.Coin));
-                Assert.AreEqual(0, inventory.Get("custom_relic"));
+                Assert.AreEqual(600, inventory.Get(ItemIds.Coin));
+                Assert.AreEqual(3, inventory.Get("custom_relic"));
                 Assert.IsFalse(inventory.IsDirty);
                 Assert.IsFalse(storage.HasKey(inventory.SaveKey));
             }
@@ -583,8 +467,12 @@ namespace HCGF.Template.Tests
             public void SyncServerTime(long serverUtcSeconds) { UtcNowSeconds = serverUtcSeconds; IsServerSynced = true; }
         }
 
-        private sealed class MemoryKeyValueStorage : IKeyValueStorage
+        private sealed class MemoryKeyValueStorage : IKeyValueStorage, ISaveSnapshotStore
         {
+            public SnapshotStoreCapabilities Capabilities => new SnapshotStoreCapabilities(850 * 1024, true, true);
+            public string Read(string key) => HasKey(key) ? GetString(key) : null;
+            public SaveCommitStatus Write(string key, string value) { SetString(key, value); Flush(); return SaveCommitStatus.Committed; }
+
             private readonly Dictionary<string, string> _map = new Dictionary<string, string>();
             public bool HasKey(string key) => _map.ContainsKey(key);
             public string GetString(string key, string defaultValue = null) => _map.TryGetValue(key, out var v) ? v : defaultValue;

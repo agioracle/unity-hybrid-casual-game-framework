@@ -27,12 +27,19 @@ using VContainer.Unity;
 namespace HCGF.Tests
 {
     /// <summary>Domain-agnostic unit tests covering HCGF Framework v0.2 core infrastructure.</summary>
-    public sealed class FrameworkEditModeTests
+    public sealed partial class FrameworkEditModeTests
     {
         private readonly struct PingEvent
         {
             public readonly int Value;
             public PingEvent(int value) => Value = value;
+        }
+
+        private sealed class TestPlayerSession : HCGF.Core.Identity.IPlayerSession
+        {
+            public HCGF.Core.Identity.PlayerSessionSnapshot Current => new HCGF.Core.Identity.PlayerSessionSnapshot(
+                new HCGF.Core.Identity.SaveScope("test-game", "test-platform", "test-owner"), 1, false, HCGF.Core.Identity.PlayerSessionState.Ready);
+            public bool IsCurrent(HCGF.Core.Identity.PlayerSessionSnapshot captured) => captured.Scope == Current.Scope && captured.Generation == Current.Generation;
         }
 
         [Test]
@@ -240,29 +247,13 @@ namespace HCGF.Tests
         }
 
         [Test]
-        public void CloudSaveSync_BootPullAndDirtyPush_ExecuteEndToEnd()
+        public void LegacyCloudAdapter_IsRejectedBeforeRawStorageOrNetworkAccess()
         {
-            var storage = new MemoryKeyValueStorage();
-            var serializer = new JsonUtilitySerializer();
-            var bus = new EventBus();
-            var cloud = new FakeCloudSaveSync();
-            using var save = new SaveService(storage, serializer, bus, new SaveSettings { autoSaveInterval = 0f }, cloud);
-
-            var model = new SampleSaveModel();
-            save.Register(model);
-
-            // Boot step pulls cloud snapshot into local storage BEFORE SaveService.LoadAll() hydrates registered models
-            var bootStep = new SaveBootStep(save, storage, cloud);
-            bootStep.ExecuteAsync(null, CancellationToken.None).GetAwaiter().GetResult();
-
-            Assert.AreEqual(1, cloud.PullCalls);
-            Assert.AreEqual(777, model.Score);
-
-            // Mutating model and flushing dirty saves triggers non-blocking cloud push
-            model.Score = 900;
-            save.SaveDirty();
-            Assert.AreEqual(1, cloud.PushCalls);
-            Assert.AreEqual("{\"score\":900}", cloud.LastPushedJson);
+            var storage = new MemoryKeyValueStorage(); var cloud = new FakeCloudSaveSync();
+            Assert.Throws<NotSupportedException>(() => new SaveService(storage, new JsonUtilitySerializer(), new EventBus(),
+                new SaveSettings { autoSaveInterval = 0f }, storage, new TestPlayerSession(), cloud));
+            Assert.AreEqual(0, cloud.PullCalls); Assert.AreEqual(0, cloud.PushCalls);
+            Assert.IsFalse(storage.HasKey("test.sample"));
         }
 
         [Test]
@@ -305,6 +296,7 @@ namespace HCGF.Tests
         {
             var rootBuilder = new ContainerBuilder();
             new CoreInstaller().Install(rootBuilder);
+            new CommandBusInstaller().Install(rootBuilder);
             rootBuilder.RegisterCommandHandlers<RootHandler>();
 
             using var root = rootBuilder.Build();
@@ -405,7 +397,7 @@ namespace HCGF.Tests
             var storage = new MemoryKeyValueStorage();
             var serializer = new JsonUtilitySerializer();
             var bus = new EventBus();
-            using var save = new SaveService(storage, serializer, bus, new SaveSettings { autoSaveInterval = 0f });
+            using var save = new SaveService(storage, serializer, bus, new SaveSettings { autoSaveInterval = 0f }, storage, new TestPlayerSession());
 
             var first = new SampleSaveModel();
             save.Register(first);
@@ -424,7 +416,7 @@ namespace HCGF.Tests
             try
             {
                 var ex = Assert.Throws<InvalidOperationException>(() =>
-                    _ = new BootPipeline(Array.Empty<IBootStep>(), null, new EventBus(), settings, gameEntry: null));
+                    _ = new BootPipeline(Array.Empty<IBootStep>(), new EventBus(), new BootSettings(), gameEntry: null));
                 StringAssert.Contains("Missing IGameEntry registration", ex.Message);
                 StringAssert.Contains("As<IGameEntry>()", ex.Message);
             }
@@ -671,6 +663,7 @@ namespace HCGF.Tests
 
         private sealed class DelayedPrefabAssetService : IAssetService
         {
+            public int ReleaseCount;
             public readonly UniTaskCompletionSource<bool> Gate = new UniTaskCompletionSource<bool>();
             public GameObject Prefab;
             public bool IsInitialized => true;
@@ -680,7 +673,7 @@ namespace HCGF.Tests
             public async UniTask<AssetLease<T>> LoadAsync<T>(string location, CancellationToken cancellationToken = default) where T : UnityEngine.Object
             {
                 await Gate.Task;
-                return new AssetLease<T>(Prefab as T, new NoopDisposable());
+                return new AssetLease<T>(Prefab as T, Disposable.Create(() => ReleaseCount++));
             }
             public UniTask<GameObject> InstantiateAsync(string location, Transform parent = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
             public bool IsLocationValid(string location) => true;
@@ -998,6 +991,7 @@ namespace HCGF.Tests
         {
             private readonly ReactiveProperty<int> _score = new ReactiveProperty<int>(0);
             public override string SaveKey => "test.reactive_score";
+            public override SaveResetPolicy ResetPolicy => SaveResetPolicy.ResetProgress;
             public ReadOnlyReactiveProperty<int> Score => _score;
 
             public void SetScore(int value)
@@ -1019,7 +1013,7 @@ namespace HCGF.Tests
             var bus = new EventBus();
 
             using (var model = new ReactiveScoreSaveModel())
-            using (var save = new SaveService(storage, serializer, bus, new SaveSettings { autoSaveInterval = 0f }))
+            using (var save = new SaveService(storage, serializer, bus, new SaveSettings { autoSaveInterval = 0f }, storage, new TestPlayerSession()))
             {
                 save.Register(model);
                 save.LoadAll();
@@ -1027,7 +1021,7 @@ namespace HCGF.Tests
                 // Mutate -> Save
                 model.SetScore(999);
                 save.SaveDirty();
-                Assert.IsTrue(storage.HasKey(model.SaveKey));
+                Assert.IsNotNull(save.CommittedSnapshot);
                 Assert.AreEqual(999, model.Score.CurrentValue);
 
                 // DeleteAll -> storage wiped, in-memory model & reactive property reset to default, IsDirty == false
@@ -1045,7 +1039,7 @@ namespace HCGF.Tests
             // Simulate restart: storage must still be empty and freshly loaded model must have default value
             Assert.IsFalse(storage.HasKey("test.reactive_score"));
             using var restartedModel = new ReactiveScoreSaveModel();
-            using var restartedSave = new SaveService(storage, serializer, bus, new SaveSettings { autoSaveInterval = 0f });
+            using var restartedSave = new SaveService(storage, serializer, bus, new SaveSettings { autoSaveInterval = 0f }, storage, new TestPlayerSession());
             restartedSave.Register(restartedModel);
             restartedSave.LoadAll();
             Assert.AreEqual(0, restartedModel.Score.CurrentValue);
@@ -1095,6 +1089,7 @@ namespace HCGF.Tests
             failingState.EnterGate.TrySetException(new InvalidOperationException("enter boom"));
             var ex = Assert.Throws<InvalidOperationException>(() => failTask.GetAwaiter().GetResult());
             Assert.AreEqual("enter boom", ex.Message);
+            Assert.AreEqual(1, failingState.ExitCount, "Failed Enter must clean up partial acquisition.");
             fsm.Tick();
             Assert.AreEqual(0, failingState.TickCount);
             Assert.IsNull(fsm.Current);
@@ -1284,7 +1279,7 @@ namespace HCGF.Tests
                 var bootStep = new AssetsBootStep(assets);
                 var platform = new AppPlatformService(new MemoryKeyValueStorage(), settings.platform);
                 var entry = new RecordingGameEntry(() => entryStarted = true);
-                var pipeline = new BootPipeline(new IBootStep[] { bootStep }, platform, bus, settings, entry);
+                var pipeline = new BootPipeline(new IBootStep[] { bootStep }, bus, new BootSettings(settings.maxStepRetries, settings.retryDelaySeconds), entry);
 
                 pipeline.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
 
@@ -1408,8 +1403,12 @@ namespace HCGF.Tests
             public void OnDespawned() => Despawns++;
         }
 
-        private sealed class MemoryKeyValueStorage : IKeyValueStorage
+        private sealed class MemoryKeyValueStorage : IKeyValueStorage, ISaveSnapshotStore
         {
+            public SnapshotStoreCapabilities Capabilities => new SnapshotStoreCapabilities(850 * 1024, true, true);
+            public string Read(string key) => HasKey(key) ? GetString(key) : null;
+            public SaveCommitStatus Write(string key, string value) { SetString(key, value); Flush(); return SaveCommitStatus.Committed; }
+
             private readonly Dictionary<string, string> _map = new Dictionary<string, string>();
             public bool HasKey(string key) => _map.ContainsKey(key);
             public string GetString(string key, string defaultValue = null) => _map.TryGetValue(key, out var v) ? v : defaultValue;

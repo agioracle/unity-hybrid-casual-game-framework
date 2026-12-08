@@ -18,13 +18,13 @@ Follow this procedure when adding or updating static design configs or localizat
    - Command: `python3 Sources/ConfigSource/export_configs.py`
 3. For localization strings, update both `Assets/Game/Data/Configs/Localization/loc_en.json` and `loc_zh.json` so keys remain paired across languages.
 
-## 2. Update Schema, Manifest & Boot Registration
+## 2. Generate Schema and Manifest; Register Boot Parsers
 
-1. Define or update `[Serializable]` C# schema classes under `Assets/Game/Core/Configs/Generated/` (`Game.Core.asmdef`), providing a `static TTable Parse(TextAsset asset)` factory method.
-2. If adding a new table file:
-   - Add a `public TextAsset <tableName>Json;` field and location constant in [ConfigManifest.cs](../../../Assets/Game/Core/Configs/Generated/ConfigManifest.cs) (and map it in `ResolveByLocation`).
-   - Add the asset path binding in [ConfigManifestRefreshTool.cs](../../../Assets/Game/Editor/ConfigManifestRefreshTool.cs).
-   - Register `_configs.Register(ConfigManifest.<Table>Location, <Table>.Parse);` inside [GameConfigBootStep.cs](../../../Assets/Game/Bootstrap/GameConfigBootStep.cs) (runs at `BootOrder.Config - 1 = 199`, right before `ConfigBootStep` at `200`).
+1. Define DTO fields/defaults, table files/locations and manifest bindings in `Sources/ConfigSource/schema.json`. Run `python3 Sources/ConfigSource/export_configs.py`; never hand-edit `Assets/Game/Core/Configs/Generated/` or `Assets/Game/Data/ConfigManifest.asset`.
+2. The standard-library generator emits DTOs, Parse factories, manifest code, table data and GUID bindings. It preserves existing `.meta` GUIDs; new outputs receive stable GUIDs. Supported fields are string, bool, int, long and float. Unsupported types, duplicate declarations, missing/unknown table fields and invalid scalar values fail before writing.
+3. Keep query helpers and game policies in partial classes outside `Generated/`, such as `GameConfigQueries.cs`. Do not insert business methods into generated output.
+4. For a new table, explicitly register its parser in `GameConfigBootStep` at `BootOrder.Config - 1`. The generator does not silently register optional services.
+5. Run `python3 Sources/ConfigSource/export_configs.py --check`; this detects missing/modified output without writing. CI and the isolated runner enforce this check. `Game -> Refresh Config Manifest` only reimports and validates generated bindings; it does not author them.
 
 ## 3. Runtime Access & Remote A/B Layering
 
@@ -34,4 +34,10 @@ Follow this procedure when adding or updating static design configs or localizat
 ## 4. Verification
 
 1. Add or update assertions in `GameEditModeTests.ConfigManifest_LoadsTablesAndLocalizationViaFrameworkServices` ([GameEditModeTests.cs](../../../Assets/Game/Tests/Editor/GameEditModeTests.cs)).
-2. If a new `TextAsset` field was added to `ConfigManifest.asset`, invoke `Game.Editor.ConfigManifestRefreshTool.RefreshConfigManifest` in an isolated Unity workspace (or bind its GUID in `ConfigManifest.asset`), sync via [sync_isolated_projects.sh](../../../Tools/sync_isolated_projects.sh), and run EditMode tests to confirm `0` failures.
+2. Run generator tests (`python3 -m unittest discover -s Tools/tests -v`) and `--check`, then review/apply a sync plan via [sync_isolated_projects.sh](../../../Tools/sync_isolated_projects.sh). Run isolated EditMode/PlayMode tests to confirm generated DTOs and manifest bindings compile and boot with `0` failures. Do not hand-edit YAML GUID bindings.
+
+## 5. Read ownership and validation
+
+Generated table arrays and query rows are defensive copies. Read through query helpers; never assign generated table arrays or mutate them to change game balance. Edit schema/source data instead. Implement game validation in the generated `ValidateParsed` partial hook outside Generated; reject duplicate IDs, invalid references, negative prices and non-finite values. Zero-price shop offers require explicit `isFree=true`. Parsers for external table types must expose immutable objects or defensive copies.
+
+Config registration rejects duplicate types and freezes at first load; use an explicit pre-load `ConfigService.Replace<T>` only for intended overrides. All tables publish together after successful parsing. A failed load retains the previous complete generation; do not bypass that boundary by publishing parser results through shared mutable globals.

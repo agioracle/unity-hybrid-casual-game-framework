@@ -1,0 +1,12 @@
+{
+  "name": "HCGF.Cloud",
+  "rootNamespace": "HCGF.Cloud",
+  "references": [
+    "HCGF.Core",
+    "HCGF.Save",
+    "HCGF.Network",
+    "UniTask",
+    "VContainer"
+  ],
+  "autoReferenced": true
+}

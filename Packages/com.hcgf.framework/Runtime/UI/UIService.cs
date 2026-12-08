@@ -5,6 +5,7 @@ using System.Threading;
 using Cysharp.Threading.Tasks;
 using HCGF.Assets;
 using HCGF.Core;
+using UnityEngine;
 using Object = UnityEngine.Object;
 
 namespace HCGF.UI
@@ -51,6 +52,9 @@ namespace HCGF.UI
         private readonly Dictionary<Type, UniTaskCompletionSource<Window>> _creating = new Dictionary<Type, UniTaskCompletionSource<Window>>();
         private readonly List<Window> _open = new List<Window>(8); // in open order
         private bool _disposed;
+        private bool _stopping;
+        private int _activeTransitions;
+        private Exception _shutdownError;
 
         [UnityEngine.Scripting.Preserve]
         public UIService(IAssetService assets, UIRegistry registry, UIRoot root)
@@ -63,6 +67,8 @@ namespace HCGF.UI
         public async UniTask<TPresenter> OpenAsync<TPresenter>(CancellationToken cancellationToken = default)
             where TPresenter : class, IPresenter
         {
+            if (OpenContract<TPresenter>.RequiresArgs)
+                throw new InvalidOperationException($"{typeof(TPresenter).Name} requires window arguments. Use OpenAsync<TPresenter, TArgs>.");
             var window = await PrepareWindowForOpenAsync(typeof(TPresenter), cancellationToken);
             if (window.IsOpen) return (TPresenter)window.Presenter;
 
@@ -71,6 +77,12 @@ namespace HCGF.UI
                 static (w, ct) => w.Presenter.OpenAsync(ct),
                 cancellationToken);
             return (TPresenter)window.Presenter;
+        }
+
+        private static class OpenContract<TPresenter>
+        {
+            internal static readonly bool RequiresArgs = Array.Exists(typeof(TPresenter).GetInterfaces(),
+                type => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IPresenter<>));
         }
 
         public async UniTask<TPresenter> OpenAsync<TPresenter, TArgs>(TArgs args, CancellationToken cancellationToken = default)
@@ -89,6 +101,8 @@ namespace HCGF.UI
         private async UniTask<Window> PrepareWindowForOpenAsync(Type presenterType, CancellationToken ct)
         {
             var window = await GetOrCreateAsync(presenterType, ct);
+            if (_disposed || _stopping) throw new ObjectDisposedException(nameof(UIService));
+            ct.ThrowIfCancellationRequested();
             // If the window is currently animating closed, wait for close to finish cleanly
             // (and re-create if CacheOnClose == false destroyed it at the end of close).
             while (window.CloseTask != null)
@@ -108,6 +122,7 @@ namespace HCGF.UI
             using var transitionScope = window.BeginTransition(ct);
             var token = transitionScope.Token;
 
+            _activeTransitions++;
             _root.PushInputBlock();
             try
             {
@@ -115,7 +130,7 @@ namespace HCGF.UI
                 await window.View.ShowAsync(token);
                 RefreshCoverage();
             }
-            catch (OperationCanceledException) when (window.IsClosing || _disposed)
+            catch (OperationCanceledException) when (window.IsClosing || _disposed || _stopping)
             {
                 // Preempted by CloseWindowAsync or UIService.Dispose; CloseWindowAsync owns state cleanup.
             }
@@ -148,6 +163,7 @@ namespace HCGF.UI
             finally
             {
                 _root.PopInputBlock();
+                _activeTransitions--;
             }
         }
 
@@ -186,9 +202,42 @@ namespace HCGF.UI
             for (var i = _open.Count - 1; i >= 0; i--) CloseWindowAsync(_open[i], CancellationToken.None).Forget();
         }
 
+        public void StopAccepting()
+        {
+            _stopping = true;
+            var errors = new List<Exception>();
+            foreach (var pending in new List<UniTaskCompletionSource<Window>>(_creating.Values)) pending.TrySetCanceled();
+            foreach (var window in new List<Window>(_windows.Values))
+            {
+                try { window.Presenter.BeginClose(); }
+                catch (Exception error) { errors.Add(error); }
+                try { window.CancelActiveTransition(); }
+                catch (Exception error) { errors.Add(error); }
+            }
+            if (errors.Count > 0) throw new AggregateException(errors);
+        }
+
+        public async UniTask DrainAsync()
+        {
+            StopAccepting();
+            if (_shutdownError != null) throw new InvalidOperationException("UI cleanup previously failed; dependencies remain retained.", _shutdownError);
+            try
+            {
+                foreach (var window in new List<Window>(_windows.Values))
+                    if (window.IsOpen) await CloseWindowAsync(window, CancellationToken.None);
+                if (_creating.Count != 0 || _activeTransitions != 0)
+                    await UniTask.WaitUntil(() => _creating.Count == 0 && _activeTransitions == 0);
+                Dispose();
+                if (Application.isPlaying) await UniTask.NextFrame();
+            }
+            catch (Exception error) { _shutdownError = error; throw; }
+        }
+
         public void Dispose()
         {
+            if (_disposed) return;
             _disposed = true;
+            foreach (var pending in _creating.Values) pending.TrySetCanceled();
             foreach (var window in _windows.Values) DestroyWindow(window);
             _windows.Clear();
             _open.Clear();
@@ -211,10 +260,13 @@ namespace HCGF.UI
             using var transitionScope = window.BeginTransition(ct);
             var token = transitionScope.Token;
 
+            _activeTransitions++;
             _root.PushInputBlock();
             Exception hideError = null;
             try
             {
+                try { window.Presenter.BeginClose(); }
+                catch (Exception error) { hideError = error; }
                 // Uncover windows below first so they are visible while this one animates out.
                 _open.Remove(window);
                 RefreshCoverage();
@@ -227,7 +279,7 @@ namespace HCGF.UI
                 }
                 catch (Exception e)
                 {
-                    hideError = e;
+                    hideError = hideError == null ? e : new AggregateException(hideError, e);
                     // Ensure non-ViewBase custom IView implementations are still hidden even when the hide animation is canceled/faulted.
                     if (window.View.IsVisible)
                     {
@@ -258,6 +310,7 @@ namespace HCGF.UI
                 window.IsOpen = false;
                 window.IsClosing = false;
                 _root.PopInputBlock();
+                _activeTransitions--;
 
                 if (!window.Config.CacheOnClose)
                 {
@@ -272,6 +325,8 @@ namespace HCGF.UI
 
         private UniTask<Window> GetOrCreateAsync(Type type, CancellationToken ct)
         {
+            if (_disposed || _stopping) throw new ObjectDisposedException(nameof(UIService));
+            ct.ThrowIfCancellationRequested();
             if (_windows.TryGetValue(type, out var existing)) return UniTask.FromResult(existing);
             if (!_creating.TryGetValue(type, out var pending))
             {
@@ -286,30 +341,33 @@ namespace HCGF.UI
 
         private async UniTaskVoid CreateWindowCoreAsync(Type type, UniTaskCompletionSource<Window> tcs)
         {
+            GameObject go = null;
+            IPresenter presenter = null;
+            var transferred = false;
             try
             {
                 var registration = _registry.GetRegistration(type);
                 var config = registration.Config;
                 // Passive View MVP: View prefabs hold serialized UI widgets only; never run recursive InjectGameObject scans.
-                var go = await _assets.InstantiateAsync(config.Location, _root.GetLayer(config.Layer), CancellationToken.None);
-                if (_disposed)
+                go = await _assets.InstantiateAsync(config.Location, _root.GetLayer(config.Layer), CancellationToken.None);
+                if (_disposed || _stopping)
                 {
-                    Object.Destroy(go);
                     tcs.TrySetCanceled();
                     return;
                 }
 
                 if (!go.TryGetComponent(out IView view))
                 {
-                    Object.Destroy(go);
                     throw new InvalidOperationException($"Prefab '{config.Location}' has no IView component.");
                 }
 
-                var presenter = registration.Factory();
+                presenter = registration.Factory();
                 presenter.Initialize(view, this);
+                if (_disposed || _stopping) throw new ObjectDisposedException(nameof(UIService));
 
                 var window = new Window(type, config, presenter, view);
                 _windows.Add(type, window);
+                transferred = true;
                 tcs.TrySetResult(window);
             }
             catch (OperationCanceledException)
@@ -322,6 +380,16 @@ namespace HCGF.UI
             }
             finally
             {
+                if (!transferred)
+                {
+                    try { presenter?.Dispose(); }
+                    catch (Exception cleanupError) { Log.Exception(cleanupError); }
+                    if (go != null)
+                    {
+                        if (Application.isPlaying) Object.Destroy(go);
+                        else Object.DestroyImmediate(go);
+                    }
+                }
                 _creating.Remove(type);
             }
         }

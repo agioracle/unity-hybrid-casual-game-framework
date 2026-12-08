@@ -22,7 +22,24 @@
 ## 快速示例
 
 ```csharp
+new CommandBusInstaller().Install(builder);
 builder.RegisterCommandHandlers<MyHandler>(Lifetime.Singleton);
 bool ok = _commandBus.Send<MyCommand, bool>(new MyCommand(42));
 var handle = _timerService.Schedule(1.5f, OnSkillReady, unscaled: false);
 ```
+
+## 生命周期边界（发布前修订）
+
+FSM 先解析目标，再退出当前状态；进入失败后使用独立清理 token 调用 Exit。清理失败或超过默认 10 秒期限后，`IsFaulted` 为 true 并阻止导航，须重建作用域后恢复。超时不代表底层任务已停止：`GameStateMachine` 的 `HasPendingCleanup` / `WaitForPendingCleanupAsync` 保留并观察迟到清理。重复注册和工厂返回 null 会明确失败。
+
+Enter/Exit 内应使用 `DeferStateChange<TState>()`，不得 await 新导航。直接同步调用误用会抛错；await 之后的间接自等待仍依赖计划中的语义检查器，不宣称已由运行时完整识别。显式关闭已接入下述协调器。`IsFaulted` 与延后导航是 `IGameStateMachine` 的发布前增补。
+
+普通对象的延迟归还捕获 `Pool<T>.Rent()`，调用其 `TryReturn()` / `Dispose()`；副本共享同一代次，旧副本不能释放重新租出的实例。裸 `Get` / `Release` 用于同步局部操作。外来/重复归还、工厂返回 null/重复对象、非法容量均明确失败。
+
+## 显式关闭与命令总线安装
+
+`CoreInstaller` 不再默认安装 `ICommandBus`；需要拦截器或总线分发时显式调用 `new CommandBusInstaller().Install(builder)`。Undo/Redo 与 `AsyncCommandQueue` 独立可用。
+
+`IShutdownCoordinator.ShutdownAsync(waitCancellation)` 先停止已注册的生产者，再按依赖逆序等待清理。取消等待不取消自有清理；清理失败保留依赖，再次调用会重试未完成步骤。`ShutdownStep` 工厂注册为 Transient（被清理服务仍为 Singleton），避免 VContainer 对相同实现类型的重复 Singleton 注册冲突。
+
+`GameStateRegistry` 允许在首次解析或 `Freeze` 前显式 `Replace<TState>`；重复注册或冻结后改动会失败。导航开始前应在装配根注册完整状态集合。

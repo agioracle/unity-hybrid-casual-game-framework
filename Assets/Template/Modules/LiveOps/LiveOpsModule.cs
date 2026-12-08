@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using HCGF.Core;
 using HCGF.Core.Events;
 using HCGF.Save;
-using HCGF.UI;
 using R3;
 using UnityEngine;
 
@@ -47,14 +46,12 @@ namespace HCGF.Template.LiveOps
         public bool loopAfterComplete = true;
         public int utcOffsetHours = 0;
         public int resetHourOfDay = 0;
-        public string redDotPath = "Lobby/DailyCheckIn";
     }
 
     [UnityEngine.Scripting.Preserve]
     public sealed class DailyCheckInModel : SaveableModel<CheckInSaveDto>, IDisposable
     {
         private readonly ITimeService _time;
-        private readonly IRedDotService _redDots;
         private readonly CheckInSettings _settings;
         private readonly IDisposable _resumeSub;
 
@@ -64,10 +61,9 @@ namespace HCGF.Template.LiveOps
         private bool _loaded;
 
         [UnityEngine.Scripting.Preserve]
-        public DailyCheckInModel(ITimeService time, IRedDotService redDots, CheckInSettings settings, IEventBus bus = null)
+        public DailyCheckInModel(ITimeService time, CheckInSettings settings, IEventBus bus = null)
         {
             _time = time;
-            _redDots = redDots;
             _settings = settings ?? new CheckInSettings();
             if (bus != null)
             {
@@ -80,6 +76,7 @@ namespace HCGF.Template.LiveOps
         }
 
         public override string SaveKey => "tpl.liveops.checkin";
+        public override string ModuleId => "hcgf.template.liveops";
 
         public int CycleDays => Mathf.Max(1, _settings.cycleDays);
         public ReadOnlyReactiveProperty<int> CurrentDayIndex => _currentDayIndex;
@@ -88,7 +85,7 @@ namespace HCGF.Template.LiveOps
 
         public bool EvaluateCanClaim()
         {
-            if (_isCompleted.CurrentValue) return false;
+            if (!_settings.loopAfterComplete && Data.completed) return false;
             var today = DayKeyUtility.GetDayIndex(_time.UtcNowSeconds, _settings.utcOffsetHours, _settings.resetHourOfDay);
             return Data.lastClaimDayKey < today;
         }
@@ -97,56 +94,35 @@ namespace HCGF.Template.LiveOps
         {
             var can = EvaluateCanClaim();
             _canClaim.Value = can;
-            if (_redDots != null && !string.IsNullOrEmpty(_settings.redDotPath))
-            {
-                _redDots.SetLeafCount(_settings.redDotPath, can ? 1 : 0);
-            }
         }
 
-        internal bool TryClaimInternal(out int claimedDayNumber)
+        internal bool PrepareClaim(SaveBatch batch, out int claimedDayNumber)
         {
+            var data = batch.Edit(this);
             claimedDayNumber = 0;
-            if (!EvaluateCanClaim()) return false;
-
-            var cycle = CycleDays;
-            claimedDayNumber = _currentDayIndex.CurrentValue + 1;
-            var nextIndex = _currentDayIndex.CurrentValue + 1;
-            if (nextIndex >= cycle)
+            var today = DayKeyUtility.GetDayIndex(_time.UtcNowSeconds, _settings.utcOffsetHours, _settings.resetHourOfDay);
+            if ((!_settings.loopAfterComplete && data.completed) || data.lastClaimDayKey >= today) return false;
+            claimedDayNumber = data.dayIndex + 1;
+            if (claimedDayNumber >= CycleDays)
             {
-                if (_settings.loopAfterComplete)
-                {
-                    _currentDayIndex.Value = 0;
-                }
-                else
-                {
-                    _currentDayIndex.Value = cycle - 1;
-                    _isCompleted.Value = true;
-                }
+                data.dayIndex = _settings.loopAfterComplete ? 0 : CycleDays - 1;
+                data.completed = !_settings.loopAfterComplete;
             }
-            else
-            {
-                _currentDayIndex.Value = nextIndex;
-            }
-
-            Data.lastClaimDayKey = DayKeyUtility.GetDayIndex(_time.UtcNowSeconds, _settings.utcOffsetHours, _settings.resetHourOfDay);
-            MarkDirty();
-            RefreshStatus();
+            else data.dayIndex = claimedDayNumber;
+            data.lastClaimDayKey = today;
             return true;
         }
-
+        protected override void Validate(CheckInSaveDto data)
+        {
+            if (data.version > SchemaVersion) throw new NotSupportedException("Future check-in schema.");
+            if (data.dayIndex < 0 || data.dayIndex >= CycleDays) throw new InvalidOperationException("Invalid check-in day.");
+        }
         protected override void OnLoaded()
         {
             _loaded = true;
-            var cycle = CycleDays;
-            _currentDayIndex.Value = Mathf.Clamp(Data.dayIndex, 0, cycle - 1);
+            _currentDayIndex.Value = Data.dayIndex;
             _isCompleted.Value = !_settings.loopAfterComplete && Data.completed;
             RefreshStatus();
-        }
-
-        protected override void OnBeforeSave()
-        {
-            Data.dayIndex = _currentDayIndex.CurrentValue;
-            Data.completed = _isCompleted.CurrentValue;
         }
 
         public void Dispose()
@@ -162,7 +138,7 @@ namespace HCGF.Template.LiveOps
     {
         bool CanClaim { get; }
         void Refresh();
-        bool TryClaim(out int claimedDayNumber);
+        bool PrepareClaim(SaveBatch batch, out int claimedDayNumber);
     }
 
     [UnityEngine.Scripting.Preserve]
@@ -184,13 +160,14 @@ namespace HCGF.Template.LiveOps
 
         public void Refresh() => _model.RefreshStatus();
 
-        public bool TryClaim(out int claimedDayNumber)
+        public bool PrepareClaim(SaveBatch batch, out int claimedDayNumber)
         {
-            if (!_model.TryClaimInternal(out claimedDayNumber)) return false;
-            _save.SaveDirty();
-            _bus.Publish(new DailyCheckInClaimedEvent(claimedDayNumber));
+            if (!_model.PrepareClaim(batch, out claimedDayNumber)) return false;
+            var day = claimedDayNumber;
+            batch.NotifyAfterCommit(() => _bus.Publish(new DailyCheckInClaimedEvent(day)));
             return true;
         }
+
     }
 
     // ============================================================================================
@@ -232,29 +209,26 @@ namespace HCGF.Template.LiveOps
     {
         public int utcOffsetHours = 0;
         public int resetHourOfDay = 0;
-        public string redDotPath = "Lobby/Quests";
         public QuestDefinition[] dailyQuests = Array.Empty<QuestDefinition>();
     }
 
     /// <summary>
     /// Policy-free daily quest tracker.
-    /// Games bridge domain events via <see cref="IQuestService.Advance"/> and grant concrete rewards after <see cref="IQuestService.TryClaim"/>.
+    /// Games bridge domain events via <see cref="IQuestService.Advance"/> and grant concrete rewards after <see cref="IQuestService.PrepareClaim"/>.
     /// </summary>
     [UnityEngine.Scripting.Preserve]
     public sealed class QuestTrackerModel : SaveableModel<QuestSaveDto>, IDisposable
     {
         private readonly ITimeService _time;
-        private readonly IRedDotService _redDots;
         private readonly QuestSettings _settings;
         private readonly IDisposable _resumeSub;
         private readonly ReactiveProperty<int> _claimableCount = new ReactiveProperty<int>(0);
         private bool _loaded;
 
         [UnityEngine.Scripting.Preserve]
-        public QuestTrackerModel(ITimeService time, IRedDotService redDots, QuestSettings settings, IEventBus bus = null)
+        public QuestTrackerModel(ITimeService time, QuestSettings settings, IEventBus bus = null)
         {
             _time = time;
-            _redDots = redDots;
             _settings = settings ?? new QuestSettings();
             if (bus != null)
             {
@@ -267,70 +241,78 @@ namespace HCGF.Template.LiveOps
         }
 
         public override string SaveKey => "tpl.liveops.quests";
-        public IReadOnlyList<QuestProgressDto> Quests => Data.quests;
+        public override string ModuleId => "hcgf.template.liveops";
+        public override int SchemaVersion => 2;
+        public IReadOnlyList<QuestProgressDto> Quests
+        {
+            get
+            {
+                EnsureDailyReset();
+                return Data.quests.ConvertAll(q => new QuestProgressDto { id = q.id, progress = q.progress, target = q.target, claimed = q.claimed });
+            }
+        }
         public ReadOnlyReactiveProperty<int> ClaimableCount => _claimableCount;
 
+        private long Today => DayKeyUtility.GetDayIndex(_time.UtcNowSeconds, _settings.utcOffsetHours, _settings.resetHourOfDay);
+        protected override QuestSaveDto CreateDefaultData()
+        {
+            var data = new QuestSaveDto(); ResetDay(data); return data;
+        }
+        private void ResetDay(QuestSaveDto data)
+        {
+            data.dayKey = Today; data.quests.Clear();
+            foreach (var def in _settings.dailyQuests ?? Array.Empty<QuestDefinition>())
+            {
+                if (string.IsNullOrWhiteSpace(def.id) || def.target <= 0) throw new InvalidOperationException("Invalid quest definition.");
+                data.quests.Add(new QuestProgressDto { id = def.id, target = def.target });
+            }
+        }
         public void EnsureDailyReset()
         {
-            var today = DayKeyUtility.GetDayIndex(_time.UtcNowSeconds, _settings.utcOffsetHours, _settings.resetHourOfDay);
-            var defs = _settings.dailyQuests;
-            var hasConfiguredQuests = defs != null && defs.Length > 0;
-            if (Data.dayKey == today && (!hasConfiguredQuests || Data.quests.Count > 0)) return;
-
-            Data.dayKey = today;
-            Data.quests.Clear();
-            if (hasConfiguredQuests)
-            {
-                for (var i = 0; i < defs.Length; i++)
-                {
-                    var def = defs[i];
-                    if (string.IsNullOrEmpty(def.id) || def.target <= 0) continue;
-                    Data.quests.Add(new QuestProgressDto
-                    {
-                        id = def.id,
-                        target = def.target,
-                    });
-                }
-            }
-            MarkDirty();
-            RefreshClaimable();
+            if (!HasSnapshot || Data.dayKey == Today) return;
+            Mutate(ResetDay);
         }
-
         internal void AdvanceInternal(string questId, int delta)
         {
-            if (string.IsNullOrEmpty(questId) || delta <= 0) return;
+            if (string.IsNullOrWhiteSpace(questId) || delta < 0) throw new ArgumentException("Quest ID and nonnegative delta are required.");
             EnsureDailyReset();
-            for (var i = 0; i < Data.quests.Count; i++)
+            var quest = Data.quests.Find(q => q.id == questId);
+            if (delta == 0 || quest == null || quest.claimed || quest.progress >= quest.target) return;
+            Mutate(data =>
             {
-                var q = Data.quests[i];
-                if (q.id != questId || q.claimed || q.progress >= q.target) continue;
-                q.progress = Mathf.Min(q.target, q.progress + delta);
-                MarkDirty();
-                RefreshClaimable();
-                return;
-            }
+                var q = data.quests.Find(x => x.id == questId);
+                q.progress = (int)Math.Min(q.target, (long)q.progress + delta);
+            });
         }
-
-        internal bool TryClaimInternal(string questId)
+        internal void PrepareAdvance(SaveBatch batch, string questId, int delta)
         {
-            if (string.IsNullOrEmpty(questId)) return false;
-            EnsureDailyReset();
-            for (var i = 0; i < Data.quests.Count; i++)
-            {
-                var q = Data.quests[i];
-                if (q.id != questId || q.claimed || q.progress < q.target) continue;
-                q.claimed = true;
-                MarkDirty();
-                RefreshClaimable();
-                return true;
-            }
-            return false;
+            if (string.IsNullOrWhiteSpace(questId) || delta < 0) throw new ArgumentException("Invalid quest increment.");
+            var data = batch.Edit(this);
+            if (data.dayKey != Today) ResetDay(data);
+            var q = data.quests.Find(x => x.id == questId);
+            if (q != null && !q.claimed) q.progress = (int)Math.Min(q.target, (long)q.progress + delta);
         }
-
+        internal bool PrepareClaim(SaveBatch batch, string questId)
+        {
+            if (string.IsNullOrWhiteSpace(questId)) throw new ArgumentException("Quest ID is required.");
+            var data = batch.Edit(this);
+            if (data.dayKey != Today) ResetDay(data);
+            var quest = data.quests.Find(q => q.id == questId);
+            if (quest == null || quest.claimed || quest.progress < quest.target) return false;
+            quest.claimed = true; return true;
+        }
+        protected override void Validate(QuestSaveDto data)
+        {
+            if (data.version > SchemaVersion) throw new NotSupportedException("Future quest schema.");
+            if (data.quests == null) throw new InvalidOperationException("Quest list is required.");
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var quest in data.quests)
+                if (quest == null || string.IsNullOrWhiteSpace(quest.id) || !ids.Add(quest.id) || quest.target <= 0 ||
+                    quest.progress < 0 || quest.progress > quest.target) throw new InvalidOperationException("Invalid quest progress.");
+        }
         protected override void OnLoaded()
         {
             _loaded = true;
-            EnsureDailyReset();
             RefreshClaimable();
         }
 
@@ -343,10 +325,6 @@ namespace HCGF.Template.LiveOps
                 if (!q.claimed && q.progress >= q.target) count++;
             }
             _claimableCount.Value = count;
-            if (_redDots != null && !string.IsNullOrEmpty(_settings.redDotPath))
-            {
-                _redDots.SetLeafCount(_settings.redDotPath, count);
-            }
         }
 
         public void Dispose()
@@ -359,7 +337,8 @@ namespace HCGF.Template.LiveOps
     public interface IQuestService
     {
         void Advance(string questId, int delta = 1);
-        bool TryClaim(string questId);
+        void PrepareAdvance(SaveBatch batch, string questId, int delta = 1);
+        bool PrepareClaim(SaveBatch batch, string questId);
     }
 
     [UnityEngine.Scripting.Preserve]
@@ -378,13 +357,14 @@ namespace HCGF.Template.LiveOps
         }
 
         public void Advance(string questId, int delta = 1) => _model.AdvanceInternal(questId, delta);
+        public void PrepareAdvance(SaveBatch batch, string questId, int delta = 1) => _model.PrepareAdvance(batch, questId, delta);
 
-        public bool TryClaim(string questId)
+        public bool PrepareClaim(SaveBatch batch, string questId)
         {
-            if (!_model.TryClaimInternal(questId)) return false;
-            _save.SaveDirty();
-            _bus.Publish(new QuestClaimedEvent(questId));
+            if (!_model.PrepareClaim(batch, questId)) return false;
+            batch.NotifyAfterCommit(() => _bus.Publish(new QuestClaimedEvent(questId)));
             return true;
         }
+
     }
 }

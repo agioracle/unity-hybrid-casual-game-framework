@@ -1,5 +1,7 @@
 {
   "entries": [
+    {"key": "operation.pending", "value": "Result pending confirmation. Resume recovery before trying again."},
+    {"key": "operation.unavailable", "value": "This feature is temporarily unavailable."},
     { "key": "home.stage", "value": "STAGE {0}  (Streak {1})" },
     { "key": "home.play", "value": "PLAY LEVEL (5 Energy)" },
     { "key": "home.play_cost", "value": "PLAY LEVEL ({0} Energy)" },

@@ -68,8 +68,30 @@ namespace HCGF.UI
     {
         private readonly Dictionary<Type, UIWindowRegistration> _registrations = new Dictionary<Type, UIWindowRegistration>();
 
+        private bool _frozen;
         public void Register(Type presenterType, UIWindowConfig config, Func<IPresenter> factory)
-            => _registrations[presenterType] = new UIWindowRegistration(config, factory);
+        {
+            Check(presenterType, config, factory);
+            if (_registrations.TryGetValue(presenterType, out var old))
+                throw new InvalidOperationException($"Window {presenterType.Name} already registered at {old.Config.Location}; attempted {config.Location}. Use Replace before first resolution.");
+            _registrations.Add(presenterType, new UIWindowRegistration(Copy(config), factory));
+        }
+        public void Replace(Type presenterType, UIWindowConfig config, Func<IPresenter> factory)
+        {
+            Check(presenterType, config, factory);
+            if (!_registrations.ContainsKey(presenterType)) throw new InvalidOperationException("Window is not registered.");
+            _registrations[presenterType] = new UIWindowRegistration(Copy(config), factory);
+        }
+        public void Freeze() => _frozen = true;
+        private void Check(Type type, UIWindowConfig config, Func<IPresenter> factory)
+        {
+            if (_frozen) throw new InvalidOperationException("Window registrations are frozen.");
+            if (type == null || !typeof(IPresenter).IsAssignableFrom(type)) throw new ArgumentException("Presenter type required.");
+            if (config == null || string.IsNullOrWhiteSpace(config.Location)) throw new ArgumentException("Window location required.");
+            if (factory == null) throw new ArgumentNullException(nameof(factory));
+        }
+        private static UIWindowConfig Copy(UIWindowConfig value) => new UIWindowConfig(value.Location, value.Layer)
+            { CacheOnClose = value.CacheOnClose, Fullscreen = value.Fullscreen, CloseOnBack = value.CloseOnBack };
 
         public void Register<TPresenter>(UIWindowConfig config, Func<TPresenter> factory)
             where TPresenter : class, IPresenter
@@ -79,7 +101,8 @@ namespace HCGF.UI
 
         public UIWindowRegistration GetRegistration(Type presenterType)
         {
-            if (_registrations.TryGetValue(presenterType, out var registration)) return registration;
+            Freeze();
+            if (_registrations.TryGetValue(presenterType, out var registration)) return new UIWindowRegistration(Copy(registration.Config), registration.Factory);
             throw new KeyNotFoundException($"Window {presenterType.Name} is not registered. Use builder.RegisterWindow<{presenterType.Name}>(...).");
         }
     }

@@ -101,7 +101,7 @@ Sources/ConfigSource/ (Excel / Luban / JSON 源表)
    │
    ├─[一键导表]─▶ Assets/Game/Core/Configs/Generated/*.cs        （强类型 C# Schema，进 Game.Core）
    ├─[一键导表]─▶ Assets/Game/Data/Configs/{Tables,Localization}/（导出的 .json / .bytes / .asset）
-   └─[自动刷新]─▶ Assets/Game/Data/ConfigManifest.asset           （由 Game -> Refresh Config Manifest 自动收集引用）
+   └─[自动刷新]─▶ Assets/Game/Data/ConfigManifest.asset           （由 Sources/ConfigSource/export_configs.py 生成绑定）
 ```
 - 彻底禁用 `Assets/Resources/`，避免启动期构建全局 Resources 索引树，直接通过 `HCGF/Validate Mini-Game Assets` 质检。
 - 业务层统一通过 `IConfigService.Get<T>()` 与 `ILocalizationService` 读取；后续演进为 CDN/YooAsset 热更时，业务代码零改动。

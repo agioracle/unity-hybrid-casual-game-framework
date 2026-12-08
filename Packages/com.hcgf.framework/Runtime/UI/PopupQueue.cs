@@ -36,12 +36,15 @@ namespace HCGF.UI
         private long _sequence;
         private bool _running;
         private bool _paused;
+        private bool _stopping;
+        private bool _disposed;
 
         public bool IsRunning => _running;
         public int PendingCount => _entries.Count;
 
         public void Enqueue(Func<CancellationToken, UniTask> showAndWaitClose, int priority = 0, Func<bool> canShow = null)
         {
+            if (_stopping) throw new ObjectDisposedException(nameof(PopupQueue));
             if (showAndWaitClose == null) throw new ArgumentNullException(nameof(showAndWaitClose));
             _entries.Add(new Entry(showAndWaitClose, priority, _sequence++, canShow));
             if (!_running && !_paused) DrainAsync().Forget();
@@ -51,6 +54,7 @@ namespace HCGF.UI
 
         public void Resume()
         {
+            if (_stopping) throw new ObjectDisposedException(nameof(PopupQueue));
             if (!_paused) return;
             _paused = false;
             if (!_running && _entries.Count > 0) DrainAsync().Forget();
@@ -59,9 +63,13 @@ namespace HCGF.UI
         public void Clear()
         {
             _entries.Clear();
+            if (_disposed) return;
             _cts.Cancel();
-            _cts.Dispose();
-            _cts = new CancellationTokenSource();
+            if (!_stopping)
+            {
+                _cts.Dispose();
+                _cts = new CancellationTokenSource();
+            }
         }
 
         public UniTask WaitIdleAsync()
@@ -71,12 +79,27 @@ namespace HCGF.UI
             return _idle.Task;
         }
 
-        public void Dispose()
+        public void StopAccepting()
         {
+            if (_stopping) return;
+            _stopping = true;
             _entries.Clear();
             _cts.Cancel();
+        }
+
+        public async UniTask ShutdownAsync()
+        {
+            StopAccepting();
+            await WaitIdleAsync();
+            Dispose();
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            StopAccepting();
+            _disposed = true;
             _cts.Dispose();
-            _idle?.TrySetCanceled();
         }
 
         private async UniTaskVoid DrainAsync()
@@ -84,7 +107,7 @@ namespace HCGF.UI
             _running = true;
             try
             {
-                while (!_paused && _entries.Count > 0)
+                while (!_stopping && !_paused && _entries.Count > 0)
                 {
                     var nextIndex = PickHighestPriorityIndex();
                     var entry = _entries[nextIndex];

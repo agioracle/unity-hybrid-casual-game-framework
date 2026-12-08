@@ -128,3 +128,9 @@ Mobile and WebGL frame budgets are often bottlenecked by uGUI Canvas rebuilds an
 - **Prewarm Gameplay Pools During Level Transition**: Call `await pool.PrewarmAsync("VFX/HitSpark", 24, ct)` inside your `GameplayState.EnterAsync`—prewarming yields every 8 instances so loading animations stay smooth at 60 FPS.
 - **Audio Memory Discipline on Mini-Games**: Compress short SFX as `ADPCM`, stream or dynamically unload BGM via `IAudioService.PlayMusicAsync` (which automatically unloads the previous BGM's `AssetLease<AudioClip>`), and rely on `sameClipMinInterval` (default `40 ms`) to prevent coin-shower voice starvation.
 - **Enable VContainer Source Generator**: Add `VContainer.SourceGenerator.dll` as a Roslyn analyzer in production builds to turn constructor injection into static factory lambdas with zero reflection.
+
+Bootstrap is split into `HCGF.Bootstrap` (Core/UniTask/VContainer) and `HCGF.Bootstrap.Preset` (full modules/settings). Use `MinimalFrameworkLifetimeScope` for explicit minimal composition; default samples retain the full `FrameworkLifetimeScope`. Trimming modules also requires excluding the full preset and associated Editor/test/sample dependencies.
+
+## Snapshot persistence migration
+
+The save service now requires a ready player session and a confirming snapshot store. Related claims/rewards must use a detached SaveBatch and check the three-state commit result; old raw-KV cloud adapters are rejected. Progress reset preserves commercial and recovery records. See the [Save module](../Packages/com.hcgf.framework/Runtime/Save/README.md) for recovery, import watermarks and test storage isolation. Domain API migration is still in progress.

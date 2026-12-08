@@ -32,13 +32,11 @@ namespace Game.Tests.PlayMode
     /// End-to-end PlayMode regression test booting <c>Assets/Game/Scenes/Boot.unity</c> and exercising:
     /// BootPipeline -> Config/Localization -> Home -> Shop -> Upgrade/Quest -> Gameplay (Pool + Undo) -> Result -> Home.
     /// </summary>
-    public sealed class GamePlayModeTests
+    public sealed class GamePlayModeTests : IsolatedGameTest
     {
         [UnityTest]
         public IEnumerator BootScene_EndToEnd_FullHybridCasualLoop()
         {
-            PlayerPrefs.DeleteAll();
-
             var loadOp = SceneManager.LoadSceneAsync("Boot", LoadSceneMode.Single);
             Assert.IsNotNull(loadOp, "Boot.unity must be registered in Build Settings.");
             while (!loadOp.isDone) yield return null;
@@ -97,14 +95,20 @@ namespace Game.Tests.PlayMode
             Assert.IsTrue(ui.IsOpen<ShopPopupPresenter>());
 
             economy.Grant(ItemIds.Gem, 20, "test_seed");
+            Assert.AreSame(resolver.Resolve<HCGF.Core.Identity.IPlayerSession>(), resolver.Resolve<HCGF.Core.Identity.IPlayerSessionController>(), "Preset must expose the coordinator SPI for optional account migration.");
             var shopService = resolver.Resolve<IShopService>();
             var buyCoins = shopService.TryPurchaseOfferAsync("coin_pack_small");
             while (!buyCoins.Status.IsCompleted()) yield return null;
-            Assert.IsTrue(buyCoins.GetAwaiter().GetResult());
+            Assert.IsTrue(buyCoins.GetAwaiter().GetResult().Succeeded);
 
             var buyNoAds = shopService.TryPurchaseOfferAsync("remove_ads");
             while (!buyNoAds.Status.IsCompleted()) yield return null;
-            Assert.IsTrue(buyNoAds.GetAwaiter().GetResult());
+            Assert.AreEqual(HCGF.Core.OperationStatus.Unavailable, buyNoAds.GetAwaiter().GetResult().Status);
+            Assert.IsFalse(monetization.HasNoAds.CurrentValue);
+            // Explicit test fixture verifies reactive entitlement projection; this is not a store purchase.
+            var entitlementBatch = resolver.Resolve<ISaveService>().BeginBatch();
+            monetization.PrepareEntitlement(entitlementBatch, "remove_ads");
+            Assert.AreEqual(HCGF.Core.Storage.SaveCommitStatus.Committed, resolver.Resolve<ISaveService>().Commit(entitlementBatch).Status);
             Assert.IsTrue(monetization.HasNoAds.CurrentValue);
             Assert.AreEqual(50, inventory.MaxEnergy, "Owning NoAds should dynamically raise MaxEnergy from 30 to 50.");
 
@@ -164,7 +168,7 @@ namespace Game.Tests.PlayMode
             Assert.IsFalse(questBadge.activeSelf, "QuestRedDot should be hidden when no quests are claimable.");
             Assert.IsFalse(lobbyBadge.activeSelf, "LobbyRedDot parent aggregate should be hidden when all children are 0.");
 
-            Assert.IsTrue(hero.TryUpgrade(economy));
+            Assert.IsTrue(new HeroUpgradeService(hero, economy, resolver.Resolve<ISaveService>(), resolver.Resolve<IQuestService>()).TryUpgrade());
             Assert.AreEqual(0, redDots.GetCount(GameRedDots.DailyCheckIn));
             Assert.AreEqual(1, redDots.GetCount(GameRedDots.Quests));
             Assert.AreEqual(1, redDots.GetCount(GameRedDots.LobbyRoot));
@@ -231,7 +235,13 @@ namespace Game.Tests.PlayMode
 
             // Cleanup persisted test data
             resolver.Resolve<ISaveService>().DeleteAll();
-            Object.Destroy(scope.gameObject);
+            var shutdown = scope.ShutdownAsync();
+            var shutdownDeadline = Time.realtimeSinceStartup + 10f;
+            while (!shutdown.Status.IsCompleted() && Time.realtimeSinceStartup < shutdownDeadline) yield return null;
+            Assert.IsTrue(shutdown.Status.IsCompleted(), "Shutdown must drain before destroying the root.");
+            shutdown.GetAwaiter().GetResult();
+            Assert.IsNull(fsm.Current);
+            if (scope != null) Object.Destroy(scope.gameObject);
             yield return null;
         }
     }

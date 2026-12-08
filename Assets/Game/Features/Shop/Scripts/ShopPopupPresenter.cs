@@ -1,6 +1,7 @@
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using HCGF.Audio;
+using HCGF.Core;
 using HCGF.Config;
 using HCGF.Platform;
 using HCGF.Template.Monetization;
@@ -76,18 +77,20 @@ namespace Game.Features.Shop
 
         private async UniTaskVoid BuyAsync(string offerId, Color burstColor)
         {
-            var ok = await _shop.TryPurchaseOfferAsync(offerId, OpenToken);
-            if (ok)
+            var token = OpenToken;
+            var ok = await _shop.TryPurchaseOfferAsync(offerId, token);
+            if (token.IsCancellationRequested) return;
+            if (ok.Succeeded)
             {
                 _haptics.Play(HapticStyle.Success);
                 _audio.PlaySfx("Audio/Sfx/reward", 0.7f);
                 _flying.PlayBurst(Vector2.zero, new Vector2(0, 400), burstColor, 8);
                 _toast.Show(_loc.Format("shop.toast_bought", offerId));
             }
-            else
+            else if (ok.Status != OperationStatus.Cancelled)
             {
                 _haptics.Play(HapticStyle.Warning);
-                _toast.Show(_loc.Get("shop.toast_failed"));
+                _toast.Show(_loc.Get(ok.Status == OperationStatus.PendingRecovery ? "operation.pending" : ok.Status == OperationStatus.Unavailable ? "operation.unavailable" : "shop.toast_failed"));
             }
         }
 

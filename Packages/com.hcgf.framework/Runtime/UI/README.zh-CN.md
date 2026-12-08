@@ -16,3 +16,9 @@
 - **`IRedDotService` & `RedDotViewBase`（`RedDotBadgeView`）**：O(depth) 前缀树（Trie）响应式红点引擎与可扩展红点视图基类（支持自定义红点/升级箭头/TMP 角标）。
 - **`LocalizedTextViewBase`（`LocalizedTextView`）**：可扩展多语言文本绑定基类，响应 `LanguageChangedEvent` 自动刷新。
 - **`IPopupQueue` / `PopupQueue`**：支持优先级排序、展示前动态 `canShow` 校验及暂停/清空的串行弹窗调度器。
+
+## 生命周期边界（发布前修订）
+
+`IPresenter.BeginClose()` 在隐藏动画前取消打开作用域，`OnCloseAsync` 仍在隐藏后执行。未打开及已关闭时 `OpenToken` 为已取消状态；异步操作开始前应捕获它。工厂/绑定初始化失败会释放 Presenter 和实例，UI 服务销毁后拒绝新加载。直接实现 `IPresenter` 的适配器须在采用本次发布前修订时实现 `BeginClose`。
+
+`UIRegistry` 拒绝重复注册；首次解析或 `Freeze` 前可以显式 `Replace`，此后禁止改动。注册配置使用副本。实现 `IPresenter<TArgs>` 的窗口必须使用带参数的 `OpenAsync<TPresenter,TArgs>`：无参调用在加载资源前失败，语义规则 HCGF007 检查静态可判定调用。

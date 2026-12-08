@@ -7,12 +7,15 @@ using HCGF.Core;
 using UnityEngine;
 using UnityEngine.Networking;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("HCGF.Tests")]
+
 namespace HCGF.Network
 {
     [Serializable]
     public sealed class NetworkSettings
     {
         public string baseUrl = "";
+        public string[] sensitiveHeaders = { "Authorization", "Cookie", "X-API-Key" };
         [Range(1, 60)] public int timeoutSeconds = 10;
         [Range(0, 5)] public int maxRetries = 2;
         [Range(0.2f, 5f)] public float retryBaseDelaySeconds = 0.75f;
@@ -61,7 +64,7 @@ namespace HCGF.Network
     public sealed class UnityWebRequestHttpService : IHttpService
     {
         private readonly NetworkSettings _settings;
-        private readonly Dictionary<string, string> _defaultHeaders = new Dictionary<string, string>(8);
+        private readonly Dictionary<string, string> _defaultHeaders = new Dictionary<string, string>(8, StringComparer.OrdinalIgnoreCase);
 
         [UnityEngine.Scripting.Preserve]
         public UnityWebRequestHttpService(NetworkSettings settings) => _settings = settings ?? new NetworkSettings();
@@ -76,9 +79,10 @@ namespace HCGF.Network
         public UniTask<HttpResponse> GetAsync(string urlOrPath, IReadOnlyDictionary<string, string> headers = null,
             bool allowRetry = true, CancellationToken cancellationToken = default)
         {
+            var request = Prepare(urlOrPath, headers);
             return SendWithRetryAsync(
-                () => UnityWebRequest.Get(ResolveUrl(urlOrPath)),
-                headers,
+                () => UnityWebRequest.Get(request.Url),
+                request,
                 allowRetry,
                 cancellationToken);
         }
@@ -86,14 +90,15 @@ namespace HCGF.Network
         public UniTask<HttpResponse> PostJsonAsync(string urlOrPath, string jsonBody, IReadOnlyDictionary<string, string> headers = null,
             bool allowRetry = false, CancellationToken cancellationToken = default)
         {
+            var request = Prepare(urlOrPath, headers);
             return SendWithRetryAsync(() =>
             {
-                var req = new UnityWebRequest(ResolveUrl(urlOrPath), UnityWebRequest.kHttpVerbPOST);
+                var req = new UnityWebRequest(request.Url, UnityWebRequest.kHttpVerbPOST);
                 var bytes = Encoding.UTF8.GetBytes(jsonBody ?? "{}");
                 req.uploadHandler = new UploadHandlerRaw(bytes) { contentType = "application/json" };
                 req.downloadHandler = new DownloadHandlerBuffer();
                 return req;
-            }, headers, allowRetry, cancellationToken);
+            }, request, allowRetry, cancellationToken);
         }
 
         public async UniTask<TResponse> PostJsonAsync<TRequest, TResponse>(string urlOrPath, TRequest payload,
@@ -103,33 +108,32 @@ namespace HCGF.Network
             var json = JsonUtility.ToJson(payload);
             var response = await PostJsonAsync(urlOrPath, json, headers, allowRetry, cancellationToken);
             if (!response.IsSuccess)
-                throw new InvalidOperationException($"HTTP POST {urlOrPath} failed ({response.StatusCode}): {response.Error}");
+                throw new InvalidOperationException($"HTTP POST failed ({response.StatusCode}).");
 
             return string.IsNullOrEmpty(response.Body) ? default : JsonUtility.FromJson<TResponse>(response.Body);
         }
 
         private async UniTask<HttpResponse> SendWithRetryAsync(
             Func<UnityWebRequest> factory,
-            IReadOnlyDictionary<string, string> headers,
+            RequestSnapshot request,
             bool allowRetry,
             CancellationToken ct)
         {
             var attempt = 0;
+            var timeout = _settings.timeoutSeconds;
+            var delayBase = _settings.retryBaseDelaySeconds;
             var maxAttempts = allowRetry ? Math.Max(1, _settings.maxRetries + 1) : 1;
             HttpResponse lastResponse = default;
 
             while (attempt < maxAttempts)
             {
+                ct.ThrowIfCancellationRequested();
                 attempt++;
                 using var req = factory();
-                req.timeout = _settings.timeoutSeconds;
+                req.timeout = timeout;
+                if (request.HasCredentials) req.redirectLimit = 0;
 
-                // Apply defaults first so per-request headers can override them.
-                foreach (var kv in _defaultHeaders) req.SetRequestHeader(kv.Key, kv.Value);
-                if (headers != null)
-                {
-                    foreach (var kv in headers) req.SetRequestHeader(kv.Key, kv.Value);
-                }
+                foreach (var kv in request.Headers) req.SetRequestHeader(kv.Key, kv.Value);
 
                 try
                 {
@@ -143,16 +147,53 @@ namespace HCGF.Network
                     var transient = ex.Result == UnityWebRequest.Result.ConnectionError || ex.ResponseCode >= 500 || ex.ResponseCode == 429;
                     if (!transient || attempt >= maxAttempts)
                     {
-                        Log.Warning("Network", $"Request failed ({ex.ResponseCode}): {ex.Message}");
+                        Log.Warning("Network", $"Request failed ({ex.ResponseCode}).");
                         return lastResponse;
                     }
 
-                    var delay = _settings.retryBaseDelaySeconds * attempt;
+                    var delay = delayBase * attempt;
                     await UniTask.Delay(TimeSpan.FromSeconds(delay), ignoreTimeScale: true, cancellationToken: ct);
                 }
             }
 
             return lastResponse;
+        }
+
+        internal sealed class RequestSnapshot
+        {
+            internal string Url;
+            internal Dictionary<string, string> Headers;
+            internal bool HasCredentials;
+        }
+        internal RequestSnapshot Prepare(string urlOrPath, IReadOnlyDictionary<string, string> headers)
+        {
+            var url = ResolveUrl(urlOrPath);
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var destination) ||
+                (destination.Scheme != Uri.UriSchemeHttps && destination.Scheme != Uri.UriSchemeHttp) || !string.IsNullOrEmpty(destination.UserInfo))
+                throw new ArgumentException("HTTP requests require an absolute HTTP(S) destination without user info.");
+            var copy = new Dictionary<string, string>(_defaultHeaders, StringComparer.OrdinalIgnoreCase);
+            if (headers != null) foreach (var header in headers) copy[header.Key] = header.Value;
+            var credentials = false;
+            foreach (var header in copy)
+            {
+                if (string.IsNullOrWhiteSpace(header.Key) || header.Key.IndexOfAny(new[] { '\r', '\n' }) >= 0 ||
+                    header.Value == null || header.Value.IndexOfAny(new[] { '\r', '\n' }) >= 0)
+                    throw new ArgumentException("Invalid HTTP header.");
+                if (string.Equals(header.Key, "Authorization", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(header.Key, "Cookie", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(header.Key, "X-API-Key", StringComparison.OrdinalIgnoreCase)) credentials = true;
+                foreach (var name in _settings.sensitiveHeaders ?? Array.Empty<string>())
+                    if (string.Equals(header.Key, name, StringComparison.OrdinalIgnoreCase)) credentials = true;
+            }
+            if (credentials)
+            {
+                if (!Uri.TryCreate(_settings.baseUrl, UriKind.Absolute, out var origin) ||
+                    origin.Scheme != destination.Scheme || !string.Equals(origin.Host, destination.Host, StringComparison.OrdinalIgnoreCase) || origin.Port != destination.Port)
+                    throw new InvalidOperationException("Credential-bearing requests must use the configured baseUrl origin.");
+                if (destination.Scheme != Uri.UriSchemeHttps && !destination.IsLoopback)
+                    throw new InvalidOperationException("Credentials require HTTPS; HTTP is allowed only for loopback reference tests.");
+            }
+            return new RequestSnapshot { Url = destination.AbsoluteUri, Headers = copy, HasCredentials = credentials };
         }
 
         private string ResolveUrl(string urlOrPath)

@@ -1,3 +1,4 @@
+using HCGF.Core.Modules;
 using System;
 using HCGF.Core.Lifecycle;
 using UnityEngine;
@@ -10,6 +11,7 @@ namespace HCGF.Config
     {
         public void Install(IContainerBuilder builder)
         {
+            builder.RegisterModule("hcgf.config", new[] { typeof(IConfigService), typeof(IRemoteConfigService), typeof(ILocalizationService) }, new[] { typeof(HCGF.Assets.IAssetService) });
             builder.Register<ConfigService>(Lifetime.Singleton).As<IConfigService>();
             builder.Register<RemoteConfigService>(Lifetime.Singleton).As<IRemoteConfigService>();
             builder.Register<LocalizationService>(Lifetime.Singleton).As<ILocalizationService>();

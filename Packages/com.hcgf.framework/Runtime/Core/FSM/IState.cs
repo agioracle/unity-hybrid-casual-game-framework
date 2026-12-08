@@ -32,14 +32,19 @@ namespace HCGF.Core.FSM
     public interface IGameStateMachine
     {
         IExitableState Current { get; }
+        bool IsFaulted { get; }
 
         /// <summary>
         /// Requests a transition. Requests are serialized: calling this while a transition is running queues it.
-        /// Do NOT await it from inside another state's EnterAsync/ExitAsync (that would wait on itself) - use <c>.Forget()</c>.
+        /// Do NOT await it inside EnterAsync/ExitAsync; use DeferStateChange.
         /// </summary>
         UniTask ChangeStateAsync<TState>(CancellationToken cancellationToken = default) where TState : class, IState;
 
         UniTask ChangeStateAsync<TState, TPayload>(TPayload payload, CancellationToken cancellationToken = default)
+            where TState : class, IPayloadState<TPayload>;
+
+        void DeferStateChange<TState>(CancellationToken cancellationToken = default) where TState : class, IState;
+        void DeferStateChange<TState, TPayload>(TPayload payload, CancellationToken cancellationToken = default)
             where TState : class, IPayloadState<TPayload>;
 
         event System.Action<IExitableState> StateChanged;

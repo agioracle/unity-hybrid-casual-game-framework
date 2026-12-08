@@ -12,6 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 855823817cc4740f09795a76010041da, type: 3}
   m_Name: FrameworkSettings_MiniGame
   m_EditorClassIdentifier: 
+  gameId: hcgf.sample
   platform:
     targetFrameRate: 60
     keepScreenOnInGameplay: 1

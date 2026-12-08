@@ -1,0 +1,22 @@
+{
+  "name": "HCGF.Tests.PlayMode",
+  "rootNamespace": "HCGF.Tests",
+  "references": [
+    "HCGF.Assets",
+    "UniTask",
+    "YooAsset",
+    "YooAsset.Editor",
+    "UnityEngine.TestRunner"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "nunit.framework.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS",
+    "UNITY_EDITOR"
+  ]
+}

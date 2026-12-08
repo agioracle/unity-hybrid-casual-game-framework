@@ -61,6 +61,11 @@ namespace HCGF.Audio
         private bool _musicEnabled = true;
         private bool _sfxEnabled = true;
         private bool _isAppPaused;
+        private readonly CancellationTokenSource _lifetime = new CancellationTokenSource();
+        private bool _stopping;
+        private bool _disposed;
+        private int _operations;
+        private long _cacheGeneration;
         private bool _isAdInterrupted;
 
         [UnityEngine.Scripting.Preserve]
@@ -129,24 +134,35 @@ namespace HCGF.Audio
 
         public async UniTask PlayMusicAsync(string location, float fadeSeconds = 0.5f, CancellationToken cancellationToken = default)
         {
+            ThrowIfStopping();
             _musicCts?.Cancel();
             _musicCts?.Dispose();
-            _musicCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            _musicCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
             var ct = _musicCts.Token;
-
-            var lease = await _assets.LoadAsync<AudioClip>(location, ct);
-            if (_music.isPlaying) await FadeAsync(_music, _music.volume, 0f, fadeSeconds, ct);
-
-            _musicLease?.Dispose();
-            _musicLease = lease;
-            _music.clip = lease.Asset;
-            _music.volume = 0f;
-            _music.Play();
-            await FadeAsync(_music, 0f, 1f, fadeSeconds, ct);
+            AssetLease<AudioClip> lease = null;
+            _operations++;
+            try
+            {
+                lease = await _assets.LoadAsync<AudioClip>(location, ct);
+                ct.ThrowIfCancellationRequested();
+                if (_music.isPlaying) await FadeAsync(_music, _music.volume, 0f, fadeSeconds, ct);
+                ct.ThrowIfCancellationRequested();
+                _music.Stop();
+                _music.clip = null;
+                _musicLease?.Dispose();
+                _musicLease = lease;
+                lease = null;
+                _music.clip = _musicLease.Asset;
+                _music.volume = 0f;
+                _music.Play();
+                await FadeAsync(_music, 0f, 1f, fadeSeconds, ct);
+            }
+            finally { lease?.Dispose(); _operations--; }
         }
 
         public void StopMusic(float fadeSeconds = 0.3f)
         {
+            if (_stopping) return;
             _musicCts?.Cancel();
             _musicCts?.Dispose();
             _musicCts = new CancellationTokenSource();
@@ -155,20 +171,31 @@ namespace HCGF.Audio
 
         public async UniTask PreloadSfxAsync(string location, CancellationToken cancellationToken = default)
         {
+            ThrowIfStopping();
             if (_sfxCache.ContainsKey(location) || !_sfxLoading.Add(location)) return;
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+            var generation = _cacheGeneration;
+            AssetLease<AudioClip> lease = null;
+            _operations++;
             try
             {
-                _sfxCache[location] = await _assets.LoadAsync<AudioClip>(location, cancellationToken);
+                lease = await _assets.LoadAsync<AudioClip>(location, linked.Token);
+                linked.Token.ThrowIfCancellationRequested();
+                if (generation != _cacheGeneration) return;
+                _sfxCache[location] = lease;
+                lease = null;
             }
             finally
             {
+                lease?.Dispose();
                 _sfxLoading.Remove(location);
+                _operations--;
             }
         }
 
         public void PlaySfx(string location, float volume = 1f, float pitch = 1f)
         {
-            if (!_sfxEnabled || _sfx == null) return;
+            if (_stopping || !_sfxEnabled || _sfx == null) return;
 
             var now = Time.unscaledTime;
             if (_lastPlayed.TryGetValue(location, out var last) && now - last < MinSameClipInterval) return;
@@ -186,18 +213,47 @@ namespace HCGF.Audio
 
         public void ReleaseSfxCache()
         {
+            _cacheGeneration++;
+            if (_sfx != null) foreach (var voice in _sfx) if (voice != null) voice.Stop();
             foreach (var lease in _sfxCache.Values) lease.Dispose();
             _sfxCache.Clear();
             _lastPlayed.Clear();
         }
 
+        public void StopAccepting()
+        {
+            if (_stopping) return;
+            _stopping = true;
+            _lifetime.Cancel();
+            _musicCts?.Cancel();
+        }
+
+        public async UniTask DrainAsync()
+        {
+            StopAccepting();
+            if (_operations != 0) await UniTask.WaitUntil(() => _operations == 0);
+            Dispose();
+            if (_root != null && Application.isPlaying) await UniTask.WaitUntil(() => _root == null);
+        }
+
+        private void ThrowIfStopping()
+        {
+            if (_stopping) throw new ObjectDisposedException(nameof(AudioService));
+        }
+
         public void Dispose()
         {
+            if (_disposed) return;
+            StopAccepting();
+            _disposed = true;
+            _lifetime.Dispose();
             foreach (var s in _subscriptions) s.Dispose();
             _subscriptions.Clear();
             _musicCts?.Cancel();
             _musicCts?.Dispose();
+            if (_music != null) { _music.Stop(); _music.clip = null; }
             _musicLease?.Dispose();
+            _musicLease = null;
             ReleaseSfxCache();
             if (_root != null)
             {
@@ -212,8 +268,9 @@ namespace HCGF.Audio
             try
             {
                 await PreloadSfxAsync(location);
-                if (_sfxCache.TryGetValue(location, out var lease)) PlayOnVoice(lease.Asset, volume, pitch);
+                if (!_stopping && _sfxCache.TryGetValue(location, out var lease)) PlayOnVoice(lease.Asset, volume, pitch);
             }
+            catch (OperationCanceledException) { }
             catch (Exception e)
             {
                 Log.Warning("Audio", $"SFX '{location}' failed: {e.Message}");
@@ -247,13 +304,18 @@ namespace HCGF.Audio
 
         private async UniTaskVoid StopMusicAsync(float fadeSeconds, CancellationToken ct)
         {
-            if (_music == null || !_music.isPlaying) return;
-            var cancelled = await FadeAsync(_music, _music.volume, 0f, fadeSeconds, ct).SuppressCancellationThrow();
-            if (cancelled) return;
-            _music.Stop();
-            _music.clip = null;
-            _musicLease?.Dispose();
-            _musicLease = null;
+            _operations++;
+            try
+            {
+                if (_music == null || !_music.isPlaying) return;
+                var cancelled = await FadeAsync(_music, _music.volume, 0f, fadeSeconds, ct).SuppressCancellationThrow();
+                if (cancelled || _stopping) return;
+                _music.Stop();
+                _music.clip = null;
+                _musicLease?.Dispose();
+                _musicLease = null;
+            }
+            finally { _operations--; }
         }
 
         private static async UniTask FadeAsync(AudioSource source, float from, float to, float duration, CancellationToken ct)

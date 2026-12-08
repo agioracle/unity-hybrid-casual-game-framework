@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using Game.Core;
@@ -25,6 +26,7 @@ namespace Game.Bootstrap
         private readonly IPopupQueue _popupQueue;
         private readonly DailyCheckInModel _checkIn;
         private readonly QuestTrackerModel _quests;
+        private int _navigationGeneration;
 
         [UnityEngine.Scripting.Preserve]
         public GameFlowNavigator(
@@ -42,13 +44,29 @@ namespace Game.Bootstrap
         }
 
         public UniTask GoHomeAsync(CancellationToken cancellationToken = default) =>
-            _fsm.ChangeStateAsync<HomeState>(cancellationToken);
+            NavigateAsync(ct => _fsm.ChangeStateAsync<HomeState>(ct), false, cancellationToken);
 
         public UniTask StartGameplayAsync(CancellationToken cancellationToken = default) =>
-            _fsm.ChangeStateAsync<GameplayState>(cancellationToken);
+            NavigateAsync(ct => _fsm.ChangeStateAsync<GameplayState>(ct), true, cancellationToken);
 
         public UniTask ShowResultAsync(LevelOutcomeArgs args, CancellationToken cancellationToken = default) =>
-            _fsm.ChangeStateAsync<ResultState, LevelOutcomeArgs>(args, cancellationToken);
+            NavigateAsync(ct => _fsm.ChangeStateAsync<ResultState, LevelOutcomeArgs>(args, ct), true, cancellationToken);
+
+        private async UniTask NavigateAsync(Func<CancellationToken, UniTask> navigate, bool recoverHome, CancellationToken ct)
+        {
+            var generation = ++_navigationGeneration;
+            try { await navigate(ct); }
+            catch (Exception original)
+            {
+                // The failed request has completed. A newer navigation owns its own recovery.
+                if (recoverHome && generation == _navigationGeneration && !_fsm.IsFaulted && _fsm.Current == null)
+                {
+                    try { await _fsm.ChangeStateAsync<HomeState>(CancellationToken.None); }
+                    catch (Exception recovery) { throw new AggregateException(original, recovery); }
+                }
+                throw;
+            }
+        }
 
         public UniTask OpenShopAsync(CancellationToken cancellationToken = default) =>
             _ui.OpenAsync<ShopPopupPresenter>(cancellationToken).AsUniTask();

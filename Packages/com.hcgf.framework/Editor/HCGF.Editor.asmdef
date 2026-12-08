@@ -5,6 +5,7 @@
     "HCGF.Core",
     "HCGF.Assets",
     "HCGF.Bootstrap",
+    "HCGF.Bootstrap.Preset",
     "HCGF.Platform",
     "HCGF.Save",
     "HCGF.UI",

@@ -1,12 +1,27 @@
 # HCGF.Save
 
-[English](README.md) | 简体中文
+[English](README.md)
 
-基于脏标记追踪的持久化存档系统，内置 Schema 迁移钩子与 Release 构建 HMAC-SHA256 完整性防篡改保护。
+`SaveInstaller` 安装按玩家作用域隔离的 A/B 快照服务。先注册 `IPlayerSession`，在存档启动步骤前恢复身份；小游戏还必须提供确认宿主持久化完成、记录相互独立的 `ISaveSnapshotStore`。Native/Editor 默认使用 `Application.persistentDataPath/hcgf-snapshots` 下的独立文件。测试必须同时替换 KV 和快照存储。
 
-## 核心组件
+使用 `RegisterSaveable<T>()` 注册 `SaveableModel<TData>`，声明稳定 `ModuleId`、唯一 `SaveKey`、`SchemaVersion` 和重置策略，默认 Preserve。`MarkDirty()` 递增模型 revision；持久化成功只确认捕获的版本。快照捕获时，兼容投影钩子 `OnBeforeSave` 操作脱离实时模型的 DTO，禁止事件、网络或服务变更；新的事务模型应以 DTO 为权威。全部事务数据安装后，`OnLoaded` 才刷新投影。
 
-- **`SaveableModel<TData>`**：持久化 MVP Model 基类，仅当 `IsDirty == true` 时落盘，避免小游戏同步存储桥接开销；覆盖写入前自动轮转 `.bak` 备份槽位以防止意外断电损坏，并提供 `Migrate(TData)`、`OnLoaded()` 与 `OnBeforeSave()` 钩子。
-- **`ISaveService` / `SaveService`**：注册期强制校验 `SaveKey` 非空且全局唯一（防止复制粘贴重复 `SaveKey` 导致存档静默互踩）；在 `SaveBootStep` 统一加载存档，支持定时自动保存（`SaveSettings.autoSaveInterval`），并在切后台（`AppPauseEvent`：`OnApplicationPause` / `WX.OnHide` / `TT.OnHide`）与退出时立即落盘。
-- **`IntegritySerializer`**：`ISerializer` 装饰器，对序列化文本做 HMAC-SHA256 签名与可选 XOR/Base64 混淆；非 Editor 构建默认开启（`enableIntegrityInRelease = true`），无缝兼容读取旧明文 JSON，并在 Release 打包预检时对未修改默认盐值（`SaveSettings.DefaultIntegritySalt`）给出告警。
-- **`ICloudSaveSync`**：端到端云存档同步契约（默认 `NullCloudSaveSync`）：在 `SaveBootStep` 本地反序列化前自动执行 `PullAsync` 拉取，并在脏数据落盘后合并触发非阻塞异步 `PushAsync`。
+当前会话已加载时，重复 `LoadAll()` 不重载、不丢 dirty 数据。未加载、关闭后、旧会话或持久化结果未确定时拒绝写入。晚注册只安装新增模型；缺席模块的数据仍保留在快照中。不支持的 schema 或损坏存档进入恢复，不能创建默认档覆盖。
+
+关联变更由领域协调器使用 `BeginBatch()` / `batch.Edit(model)` / `Commit(batch)`。草稿准备是同步临界区，不修改实时模型。过期、外来或重复使用的草稿被拒绝。提交先合并普通 dirty 模型，再覆盖批次草稿，统一写完整快照。结果包含 commit ID，区分 Committed、NotCommitted 和 Indeterminate。结果不明时冻结新提交，`RecoverPending()` 重试相同字节与 commit ID，不能重新执行发奖增量。通知失败不撤销已确认提交。
+
+`SaveDirty()`、`SaveAll()` 也使用同一快照写入路径，未确认持久化时抛错。自动保存记录失败并保留后续重试机会。关闭先停止新操作，再保存拥有的数据；仍需恢复时不得报告排空成功。Dispose 无论最终保存是否成功，都会取消并退订。
+
+首次旧档导入只读主键和 `.bak`，先持久化包含固定候选的签名 Prepared 记录，再写候选，最后持久化永久 Committed 水位。主键缺失、空或损坏时可恢复有效备份。键映射歧义、来源变化、记录不可读或完成水位没有对应有效快照时进入恢复。水位防止进度重置后再次导入旧奖励。启用新格式后，不能回滚到继续写旧格式的二进制。
+
+`ResetProgress(scope, epoch)` 一次提交新 epoch，保留付费/混合钱包、去重、导入水位、未知模块及受保护记录。存在 `blocksReset` 记录时，在写入前拒绝重置。`DeleteAll()` 是已废弃的进度重置别名，不代表账号删除或云端擦除。库存初始物品仅在创建默认数据时产生；有效空库存不会再次获赠初始物品。
+
+直接改写 KV 的旧 `ICloudSaveSync` 适配器在初始化/网络访问前被拒绝，`NullCloudSaveSync` 继续可用。新快照云协议和经济/IAP 领域入口仍在实施；仅具备 SaveBatch 不代表旧的分离发奖回调已具备事务性。
+
+A/B 保证以独立记录和可信的宿主完成结果为前提。文件/小游戏适配器不能保证设备丢失、卸载或人为回档下的数据安全；严格跨设备付费余额仍需要事务后端。超过字节预算的候选在写入前被拒绝，生产性能及真实渠道验收单独记录在可靠性实施状态中。
+
+## 模型防呆
+
+普通本地修改使用 `Mutate(data => ...)`，框架复制、验证并安装 DTO，自动递增 revision/dirty。注册前、加载前、关闭后、提交中或恢复中拒绝修改。注册后 `Load/Save/Reset` 旧入口拒绝绕过快照；同一实例不能绑定两个服务。默认 JsonUtility 在注册时拒绝字典、嵌套容器、仅属性及其他已知会丢失的数据形状；自定义 ISerializer 不套用此限制，应自行提供往返验证。`Validate` 验证数据，`Migrate` 只修改传入 DTO，禁止 MarkDirty/事件。schema 升级在开放模型前落盘，包括晚注册。
+
+`SaveBatch.NotifyAfterCommit` 仅用于可丢失的表现/分析通知；异常不撤销已落盘业务。通知不得承载奖励或其他必要状态变更。

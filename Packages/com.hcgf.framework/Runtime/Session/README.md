@@ -1,0 +1,9 @@
+# Player session
+
+Install `SessionInstaller(new SessionSettings(gameId, platformId))` in a minimal root after providing storage. The full preset installs it automatically after platform initialization. Game code reads `IPlayerSession.Current` and captures the entire snapshot to fence async callbacks with `IsCurrent`. Persistent `SaveScope` identifies game/platform/owner; transient generation is never a storage namespace.
+
+A missing anonymous identity is created once and must persist before Ready. Empty/corrupt identities and persistence failures enter RecoveryRequired. A transition invalidates earlier callbacks immediately; stale tickets cannot complete it. `BeginTransition` / `CompleteTransition` are coordinator SPI, not presenter login APIs. Durable active-account switching, backend authentication and migration receipts remain P4 work; this module alone does not certify migration safety.
+
+The platform snapshot store, when registered, supplies confirmed identity persistence. Otherwise local/editor storage is used. Different platforms have independent namespaces and do not share an account implicitly.
+
+Full presets use explicit FrameworkSettings.gameId (starter: hcgf.sample), because Application.identifier can be empty in mini-game WASM. Choose the game namespace before launch and keep it stable. Renaming it requires a deliberate migration.

@@ -14,6 +14,7 @@ using HCGF.Template.DebugTools;
 using HCGF.Template.Economy;
 using HCGF.Template.Monetization;
 using HCGF.Template.UI;
+using R3;
 
 namespace Game.Bootstrap
 {
@@ -75,10 +76,7 @@ namespace Game.Bootstrap
             // Sync VIP dynamic energy capacity (30 -> 50 when NoAds entitlement is owned).
             _energyCapState.HasNoAdsBonus = _monetization.HasNoAds.CurrentValue;
             _entitlementSub?.Dispose();
-            _entitlementSub = _bus.Subscribe<EntitlementGrantedEvent>(_ =>
-            {
-                _energyCapState.HasNoAdsBonus = _monetization.HasNoAds.CurrentValue;
-            });
+            _entitlementSub = _monetization.HasNoAds.Subscribe(owned => _energyCapState.HasNoAdsBonus = owned);
 
             // Enqueue background subpackage/tag preloads (automatically paused in GameplayState, resumed in HomeState).
             _preload.EnqueueTags("subpkg_shop", "subpkg_stage_2");

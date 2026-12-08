@@ -1,0 +1,20 @@
+name: Source contracts and reference protocol
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 Sources/ConfigSource/export_configs.py --check
+      - run: python3 Tools/verify_dependencies.py
+      - run: python3 -m unittest discover -s Tools/tests -v
+      - run: python3 -m unittest discover -s Tools/reference_backend -p 'test*.py' -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: node Tools/tests/test_minigame_storage_bridge.js

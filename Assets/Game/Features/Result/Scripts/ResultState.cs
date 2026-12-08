@@ -20,7 +20,8 @@ namespace Game.Features.Result
 
         public async UniTask EnterAsync(LevelOutcomeArgs payload, CancellationToken cancellationToken)
         {
-            _progression.CompleteLevel(payload.Won, payload.BaseCoins);
+            var result = await _progression.CompleteLevelAsync(payload, cancellationToken);
+            if (!result.Succeeded) throw new System.InvalidOperationException("Level result requires recovery: " + result.Receipt);
             await _ui.OpenAsync<ResultPopupPresenter, LevelOutcomeArgs>(payload, cancellationToken);
         }
 

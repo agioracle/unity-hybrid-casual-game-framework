@@ -28,7 +28,8 @@ namespace HCGF.Config
     {
         private readonly IAssetService _assets;
         private readonly List<Entry> _entries = new List<Entry>();
-        private readonly Dictionary<Type, object> _tables = new Dictionary<Type, object>();
+        private Dictionary<Type, object> _tables = new Dictionary<Type, object>();
+        private bool _frozen, _loading;
 
         [UnityEngine.Scripting.Preserve]
         public ConfigService(IAssetService assets) => _assets = assets;
@@ -37,31 +38,48 @@ namespace HCGF.Config
 
         public void Register<T>(string location, Func<TextAsset, T> parser) where T : class
         {
+            CheckRegistration<T>(location, parser);
+            foreach (var entry in _entries)
+                if (entry.Type == typeof(T)) throw new InvalidOperationException($"Config {typeof(T).Name} already registered at {entry.Location}; attempted {location}. Use Replace before loading.");
             _entries.Add(new Entry(typeof(T), location, asset => parser(asset)));
+        }
+
+        public void Replace<T>(string location, Func<TextAsset, T> parser) where T : class
+        {
+            CheckRegistration<T>(location, parser);
+            var index = _entries.FindIndex(entry => entry.Type == typeof(T));
+            if (index < 0) throw new InvalidOperationException($"Config {typeof(T).Name} has no registration to replace.");
+            _entries[index] = new Entry(typeof(T), location, asset => parser(asset));
+        }
+        private void CheckRegistration<T>(string location, Func<TextAsset, T> parser) where T : class
+        {
+            MainThreadGuard.Require();
+            if (_frozen) throw new InvalidOperationException("Config registrations are frozen after loading starts.");
+            if (string.IsNullOrWhiteSpace(location)) throw new ArgumentException("Config location required.", nameof(location));
+            if (parser == null) throw new ArgumentNullException(nameof(parser));
         }
 
         public async UniTask LoadAllAsync(IProgress<float> progress, CancellationToken cancellationToken)
         {
-            if (_entries.Count == 0)
+            MainThreadGuard.Require();
+            if (_loading) throw new InvalidOperationException("A configuration load is already in progress.");
+            _frozen = true; _loading = true;
+            try
             {
-                IsLoaded = true;
-                return;
-            }
-
-            var completed = 0;
-            var tasks = new UniTask[_entries.Count];
-            for (var i = 0; i < _entries.Count; i++)
-            {
-                var entry = _entries[i];
-                tasks[i] = LoadEntryAsync(entry, cancellationToken).ContinueWith(() =>
+                var staged = new Dictionary<Type, object>();
+                // One owned batch: a failure or cancellation leaves the complete previous generation visible.
+                for (var i = 0; i < _entries.Count; i++)
                 {
-                    completed++;
-                    progress?.Report((float)completed / _entries.Count);
-                });
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var entry = _entries[i];
+                    using var lease = await _assets.LoadAsync<TextAsset>(entry.Location, cancellationToken);
+                    staged.Add(entry.Type, entry.Parse(lease.Asset) ?? throw new InvalidOperationException($"Config parser {entry.Type.Name} returned null."));
+                    progress?.Report((i + 1f) / _entries.Count);
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                _tables = staged; IsLoaded = true;
             }
-
-            await UniTask.WhenAll(tasks);
-            IsLoaded = true;
+            finally { _loading = false; }
         }
 
         public T Get<T>() where T : class
@@ -75,14 +93,6 @@ namespace HCGF.Config
             var found = _tables.TryGetValue(typeof(T), out var table);
             value = found ? (T)table : null;
             return found;
-        }
-
-        private async UniTask LoadEntryAsync(Entry entry, CancellationToken ct)
-        {
-            // Parse, then release the TextAsset immediately: only the parsed tables stay in memory.
-            using var lease = await _assets.LoadAsync<TextAsset>(entry.Location, ct);
-            _tables[entry.Type] = entry.Parse(lease.Asset);
-            Log.Verbose("Config", $"Loaded {entry.Type.Name} from {entry.Location}");
         }
 
         private readonly struct Entry

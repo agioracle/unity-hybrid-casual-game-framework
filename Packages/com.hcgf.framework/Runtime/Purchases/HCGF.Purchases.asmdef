@@ -1,0 +1,11 @@
+{
+  "name": "HCGF.Purchases",
+  "rootNamespace": "HCGF.Purchases",
+  "references": [
+    "HCGF.Core",
+    "HCGF.Save",
+    "UniTask",
+    "VContainer"
+  ],
+  "autoReferenced": true
+}

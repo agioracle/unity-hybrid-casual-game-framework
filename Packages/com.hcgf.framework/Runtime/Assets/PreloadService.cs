@@ -28,6 +28,9 @@ namespace HCGF.Assets
         private readonly HashSet<string> _completed = new HashSet<string>(StringComparer.Ordinal);
         private CancellationTokenSource _cts = new CancellationTokenSource();
         private bool _running;
+        private bool _stopping;
+        private bool _disposed;
+        private bool _resumeRequested;
 
         [UnityEngine.Scripting.Preserve]
         public PreloadService(IAssetService assets) => _assets = assets;
@@ -37,6 +40,7 @@ namespace HCGF.Assets
 
         public void EnqueueTags(params string[] tags)
         {
+            ThrowIfStopping();
             if (tags == null || tags.Length == 0) return;
             for (var i = 0; i < tags.Length; i++)
             {
@@ -50,6 +54,7 @@ namespace HCGF.Assets
 
         public void Pause()
         {
+            ThrowIfStopping();
             if (IsPaused) return;
             IsPaused = true;
             _cts.Cancel();
@@ -59,17 +64,39 @@ namespace HCGF.Assets
 
         public void Resume()
         {
+            ThrowIfStopping();
             if (!IsPaused) return;
             IsPaused = false;
+            _resumeRequested = _running;
             if (!_running && _pendingTags.Count > 0) ProcessAsync().Forget();
+        }
+
+        public void StopAccepting()
+        {
+            if (_stopping) return;
+            _stopping = true;
+            _cts.Cancel();
+        }
+
+        public async UniTask DrainAsync()
+        {
+            StopAccepting();
+            if (_running) await UniTask.WaitUntil(() => !_running);
+            Dispose();
         }
 
         public void Dispose()
         {
-            _pendingTags.Clear();
-            _queued.Clear();
-            _cts.Cancel();
+            if (_disposed) return;
+            StopAccepting();
+            _disposed = true;
             _cts.Dispose();
+            if (!_running) { _pendingTags.Clear(); _queued.Clear(); }
+        }
+
+        private void ThrowIfStopping()
+        {
+            if (_stopping) throw new ObjectDisposedException(nameof(PreloadService));
         }
 
         private async UniTaskVoid ProcessAsync()
@@ -77,7 +104,7 @@ namespace HCGF.Assets
             _running = true;
             try
             {
-                while (!IsPaused && _pendingTags.Count > 0)
+                while (!_stopping && !IsPaused && _pendingTags.Count > 0)
                 {
                     var tag = _pendingTags.Peek();
                     var token = _cts.Token;
@@ -98,6 +125,7 @@ namespace HCGF.Assets
                         }
 
                         var ok = await _assets.DownloadAsync(new[] { tag }, null, token);
+                        token.ThrowIfCancellationRequested();
                         _pendingTags.Dequeue();
                         _queued.Remove(tag);
                         if (ok)
@@ -125,6 +153,12 @@ namespace HCGF.Assets
             finally
             {
                 _running = false;
+                if (_stopping) { _pendingTags.Clear(); _queued.Clear(); }
+                else if (_resumeRequested && !IsPaused && _pendingTags.Count > 0)
+                {
+                    _resumeRequested = false;
+                    ProcessAsync().Forget();
+                }
             }
         }
     }

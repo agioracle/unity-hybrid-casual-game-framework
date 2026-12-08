@@ -58,8 +58,8 @@
 | 套件 / 模块 | 程序集 | 模块文档 | 核心职责 |
 |---|---|---|---|
 | **Template.Economy** | `HCGF.Template.Economy` | [Economy/README.zh-CN.md](../Assets/Template/Modules/Economy/README.zh-CN.md) | 字符串 ID 通用背包 `InventoryModel`、`IEconomyService`（`Grant` / `TrySpend` / 原子 `TrySpendBundle`）、多资源 `RegenRule` 与动态上限、`ItemChangedEvent`。 |
-| **Template.Monetization** | `HCGF.Template.Monetization` | [Monetization/README.zh-CN.md](../Assets/Template/Modules/Monetization/README.zh-CN.md) | 无业务耦合 `IMonetizationService`：`ShowRewardedAsync(placement, onRewarded)`、`PurchaseProductAsync`、非消耗权益（`HasNoAds`）、插屏门禁与防时间回拨冷却。 |
-| **Template.LiveOps** | `HCGF.Template.LiveOps` | [LiveOps/README.zh-CN.md](../Assets/Template/Modules/LiveOps/README.zh-CN.md) | 支持自定义时区与跨点重置的独立每日签到（`DailyCheckInModel`）与每日任务（`QuestTrackerModel`）内核，自动联动红点树与切前台跨天刷新。 |
+| **Template.Monetization** | `HCGF.Template.Monetization` | [Monetization/README.zh-CN.md](../Assets/Template/Modules/Monetization/README.zh-CN.md) | 无业务耦合 `IMonetizationService`：`ShowRewardedAsync(placement, operationId, prepareReward)`、`PurchaseProductAsync`、非消耗权益（`HasNoAds`）、插屏门禁与防时间回拨冷却。 |
+| **Template.LiveOps** | `HCGF.Template.LiveOps` | [LiveOps/README.zh-CN.md](../Assets/Template/Modules/LiveOps/README.zh-CN.md) | 支持自定义时区与跨点重置的独立每日签到（`DailyCheckInModel`）与每日任务（`QuestTrackerModel`）内核，提供独立于 UI 的响应式领取状态与切前台跨天刷新。 |
 | **Template.UI** | `HCGF.Template.UI` | [UI/README.zh-CN.md](../Assets/Template/Modules/UI/README.zh-CN.md) | 支持替换生产 Prefab 的 `ToastViewBase` / `IToastService` 与贝塞尔曲线飞币 `IFlyingRewardService`（支持单颗/全部到账回调）。 |
 | **Template.Debug** | `HCGF.Template.Debug` | [Debug/README.zh-CN.md](../Assets/Template/Modules/Debug/README.zh-CN.md) | 可扩展命令注册表 `IDebugCommandRegistry` + 开发期可折叠 FPS/内存/GM 调试浮窗（Release 编译为 0 字节）。 |
 | **业务起步工程 (L3)** | `Game.Bootstrap` / `Game.Core` / `Game.Gameplay` / `Game.Features` | [Assets/Game/README.zh-CN.md](../Assets/Game/README.zh-CN.md) | 同级特性零互引的零美术资源可运行混合休闲起步工程，完整演示 `Boot -> Home -> Shop -> Gameplay -> Result` 全链路。 |

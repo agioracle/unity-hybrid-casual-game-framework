@@ -18,6 +18,8 @@ namespace HCGF.UI
         IView View { get; }
         void Initialize(IView view, IUIService ui);
         UniTask OpenAsync(CancellationToken cancellationToken);
+        /// <summary>Ends open-scope work before the hide animation. Cleanup remains in CloseAsync.</summary>
+        void BeginClose();
         UniTask CloseAsync(CancellationToken cancellationToken);
 
         /// <summary>Return true if the back press was consumed.</summary>
@@ -34,6 +36,7 @@ namespace HCGF.UI
     {
         private IUIService _ui;
         private CancellationTokenSource _openCts;
+        private bool _disposed;
 
         protected TView View { get; private set; }
         IView IPresenter.View => View;
@@ -47,7 +50,7 @@ namespace HCGF.UI
         protected CompositeDisposable OpenBindings { get; } = new CompositeDisposable();
 
         /// <summary>Cancelled when the window closes - pass it to async work started while open.</summary>
-        protected CancellationToken OpenToken => _openCts?.Token ?? CancellationToken.None;
+        protected CancellationToken OpenToken => _openCts?.Token ?? new CancellationToken(true);
 
         void IPresenter.Initialize(IView view, IUIService ui)
         {
@@ -58,17 +61,26 @@ namespace HCGF.UI
 
         UniTask IPresenter.OpenAsync(CancellationToken cancellationToken)
         {
-            ResetOpenScope();
+            ResetOpenScope(cancellationToken);
             return OnOpenAsync(cancellationToken);
         }
 
         async UniTask IPresenter.CloseAsync(CancellationToken cancellationToken)
         {
-            _openCts?.Cancel();
-            _openCts?.Dispose();
-            _openCts = null;
-            OpenBindings.Clear();
+            BeginClose();
             await OnCloseAsync(cancellationToken);
+        }
+
+        public void BeginClose()
+        {
+            var cts = _openCts;
+            _openCts = null; // Reentrant observers see a closed context immediately.
+            try { cts?.Cancel(); }
+            finally
+            {
+                cts?.Dispose();
+                OpenBindings.Clear();
+            }
         }
 
         public virtual bool OnBackPressed() => false;
@@ -76,12 +88,12 @@ namespace HCGF.UI
         /// <summary>Closes this window through the UI service.</summary>
         protected UniTask CloseSelfAsync() => _ui.CloseAsync(this);
 
-        protected void ResetOpenScope()
+        protected void ResetOpenScope(CancellationToken cancellationToken = default)
         {
-            _openCts?.Cancel();
-            _openCts?.Dispose();
-            _openCts = new CancellationTokenSource();
-            OpenBindings.Clear();
+            if (_disposed) throw new ObjectDisposedException(GetType().Name);
+            cancellationToken.ThrowIfCancellationRequested();
+            BeginClose();
+            _openCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         }
 
         /// <summary>One-time wiring of view events (called once per view instance).</summary>
@@ -95,11 +107,14 @@ namespace HCGF.UI
 
         public virtual void Dispose()
         {
-            _openCts?.Cancel();
-            _openCts?.Dispose();
-            _openCts = null;
-            OpenBindings.Dispose();
-            Bindings.Dispose();
+            if (_disposed) return;
+            _disposed = true;
+            try { BeginClose(); }
+            finally
+            {
+                try { OpenBindings.Dispose(); }
+                finally { Bindings.Dispose(); }
+            }
         }
     }
 
@@ -108,12 +123,12 @@ namespace HCGF.UI
     {
         UniTask IPresenter<TArgs>.OpenAsync(TArgs args, CancellationToken cancellationToken)
         {
-            ResetOpenScope();
+            ResetOpenScope(cancellationToken);
             return OnOpenAsync(args, cancellationToken);
         }
 
         protected sealed override UniTask OnOpenAsync(CancellationToken cancellationToken)
-            => OnOpenAsync(default, cancellationToken);
+            => throw new InvalidOperationException("This presenter requires explicit window arguments.");
 
         protected abstract UniTask OnOpenAsync(TArgs args, CancellationToken cancellationToken);
     }

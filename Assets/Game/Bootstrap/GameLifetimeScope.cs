@@ -89,11 +89,11 @@ namespace Game.Bootstrap
             {
                 cycleDays = 7,
                 loopAfterComplete = true,
-                redDotPath = GameRedDots.DailyCheckIn,
+
             }).Install(builder);
             new QuestInstaller(new QuestSettings
             {
-                redDotPath = GameRedDots.Quests,
+
                 dailyQuests = new[]
                 {
                     new QuestDefinition { id = "win_levels", target = 2 },
@@ -114,6 +114,8 @@ namespace Game.Bootstrap
             builder.RegisterSaveable<ProgressionModel>();
             builder.Register<IPlayerProgression>(r => r.Resolve<ProgressionModel>(), Lifetime.Singleton);
             builder.Register<ProgressionService>(Lifetime.Singleton).As<IProgressionService>();
+            builder.Register<ResultRewardService>(Lifetime.Singleton).As<IResultRewardService>();
+            builder.RegisterSaveable<SidebarRewardModel>();
             builder.Register<GameLiveOpsCoordinator>(Lifetime.Singleton).AsSelf().As<IGameLiveOpsService>();
 
             builder.RegisterSaveable<HeroUpgradeModel>();
