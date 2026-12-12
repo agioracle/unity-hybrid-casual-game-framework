@@ -31,6 +31,8 @@ namespace HCGF.Save
         public string payload;
         public bool blocksReset;
         public bool blocksWrites;
+        /// <summary>Minimum space for this record and its eventual effects, including its current encoded bytes.</summary>
+        public int reservationBytes;
     }
 
     [Serializable]
@@ -91,7 +93,7 @@ namespace HCGF.Save
             keys.Clear();
             foreach (var record in recovery)
                 if (record == null || string.IsNullOrWhiteSpace(record.kind) || string.IsNullOrWhiteSpace(record.id) ||
-                    record.payload == null || !keys.Add(record.kind.Length + ":" + record.kind + record.id))
+                    record.payload == null || record.reservationBytes < 0 || !keys.Add(record.kind.Length + ":" + record.kind + record.id))
                     throw new InvalidOperationException("Invalid or duplicate protected recovery record.");
             var contentId = ComputeContentId();
             if (newCommit) syncContentId = contentId;

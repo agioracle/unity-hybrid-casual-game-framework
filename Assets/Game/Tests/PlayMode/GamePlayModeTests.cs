@@ -1,10 +1,14 @@
 using System.Collections;
+using System.Threading;
 using Cysharp.Threading.Tasks;
 using Game.Bootstrap;
 using Game.Core;
 using Game.Core.Configs;
 using Game.Features.HeroUpgrade;
 using Game.Features.Home;
+#if UNITY_EDITOR
+using Game.Features.Samples;
+#endif
 using Game.Features.LiveOps;
 using Game.Features.Progression;
 using Game.Features.Result;
@@ -12,6 +16,7 @@ using Game.Features.Settings;
 using Game.Features.Shop;
 using Game.Gameplay;
 using HCGF.Audio;
+using HCGF.Assets;
 using HCGF.Core.Events;
 using HCGF.Core.Storage;
 using HCGF.Config;
@@ -37,6 +42,104 @@ namespace Game.Tests.PlayMode
     public sealed class GamePlayModeTests : IsolatedGameTest
     {
 #if UNITY_EDITOR
+        private static IEnumerator LoadSample(string name)
+        {
+            UnityEditor.SessionState.SetString("HCGF.SampleOnce", name);
+            yield return SceneManager.LoadSceneAsync("Boot", LoadSceneMode.Single);
+            var deadline = Time.realtimeSinceStartup + 8f;
+            while (Object.FindObjectOfType<SampleBoardView>() == null && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.IsNotNull(Object.FindObjectOfType<SampleBoardView>(), name);
+        }
+
+        [UnityTest]
+        public IEnumerator MergeSample_UndoRedoRestartAndWin()
+        {
+            yield return LoadSample("merge");
+            var scope = Object.FindObjectOfType<GameLifetimeScope>();
+            Assert.IsFalse(scope.Container.TryResolve<IMonetizationService>(out _));
+            var view = Object.FindObjectOfType<SampleBoardView>();
+            view.Cells[2].onClick.Invoke();
+            view.Cells[3].onClick.Invoke();
+            Assert.AreEqual("8", view.Labels[3].text);
+            view.Actions[0].onClick.Invoke();
+            Assert.AreEqual("4", view.Labels[3].text);
+            view.Actions[2].onClick.Invoke();
+            Assert.AreEqual("8", view.Labels[3].text);
+            var stop = scope.ShutdownAsync();
+            while (!stop.Status.IsCompleted()) yield return null;
+            stop.GetAwaiter().GetResult();
+            Object.Destroy(scope.gameObject);
+            yield return null;
+            yield return LoadSample("merge");
+            view = Object.FindObjectOfType<SampleBoardView>();
+            Assert.AreEqual("8", view.Labels[3].text);
+            foreach (var index in new[] { 6, 7, 10, 11, 14, 15, 3, 7, 11, 15, 7, 15 })
+                view.Cells[index].onClick.Invoke();
+            Assert.AreEqual("32", view.Labels[15].text);
+            view.Actions[1].onClick.Invoke();
+            Assert.AreEqual("4", view.Labels[15].text);
+        }
+
+        [UnityTest]
+        public IEnumerator RunnerSample_CrashReviveThenFinish()
+        {
+            yield return LoadSample("runner");
+            var root = Object.FindObjectOfType<GameLifetimeScope>().Container;
+            Assert.IsFalse(root.TryResolve<HCGF.Core.IPurchaseService>(out _));
+            var run = root.Resolve<RelayRun>();
+            var view = Object.FindObjectOfType<SampleBoardView>();
+            view.Actions[1].onClick.Invoke();
+            for (var row = 1; row <= 6; row++)
+            {
+                run.Switch((RelayRun.Obstacle(row) + 1) % 3);
+                run.Step();
+            }
+            run.Switch(RelayRun.Obstacle(7));
+            run.Step();
+            Assert.IsTrue(run.Crashed);
+            Assert.AreEqual(5, run.Position);
+            view.Actions[1].onClick.Invoke();
+            var deadline = Time.realtimeSinceStartup + 4f;
+            while (!run.Revived && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(run.Revived);
+            Assert.AreEqual(5, run.Position);
+            Assert.AreEqual(1, root.Resolve<MonetizationModel>().RewardedAdsWatched.CurrentValue);
+            view.Actions[1].onClick.Invoke();
+            for (var row = 6; row <= RelayRun.Finish; row++)
+            {
+                run.Switch((RelayRun.Obstacle(row) + 1) % 3);
+                run.Step();
+            }
+            Assert.IsFalse(run.Running);
+            Assert.AreEqual(RelayRun.Finish, run.Checkpoint);
+        }
+
+        [UnityTest]
+        public IEnumerator IdleSample_OfflineCapUpgradeAndSingleBonus()
+        {
+            yield return LoadSample("idle");
+            var root = Object.FindObjectOfType<GameLifetimeScope>().Container;
+            var mill = root.Resolve<MillService>();
+            var model = root.Resolve<MillModel>();
+            var clock = root.Resolve<HCGF.Core.ITimeService>();
+            clock.SyncServerTime(model.HarvestedAt + 86400);
+            Assert.AreEqual(28800, mill.Available);
+            Assert.IsTrue(mill.Harvest(true).Succeeded);
+            Assert.AreEqual(2, model.Level);
+            Assert.AreEqual(28790, mill.Balance);
+            var reward = mill.DoubleAsync(default);
+            var deadline = Time.realtimeSinceStartup + 4f;
+            while (!reward.Status.IsCompleted() && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(reward.Status.IsCompleted());
+            Assert.IsTrue(reward.GetAwaiter().GetResult().Succeeded);
+            Assert.IsFalse(mill.DoubleAsync(default).GetAwaiter().GetResult().Succeeded);
+            Assert.AreEqual(57590, mill.Balance);
+            clock.SyncServerTime(model.HarvestedAt - 60);
+            Assert.AreEqual(0, mill.Available);
+            Assert.IsFalse(mill.Harvest(false).Succeeded);
+        }
+
         [UnityTest]
         public IEnumerator CounterSample_ClickAndRestartRestoresProjection()
         {
@@ -54,11 +157,23 @@ namespace Game.Tests.PlayMode
                 Assert.AreEqual(pass.ToString(), view.Count.text);
                 if (pass == 0) view.Add.onClick.Invoke();
                 Assert.AreEqual("1", view.Count.text);
+                var assets = scope.Container.Resolve<IAssetService>();
+                var tone = assets.LoadAsync<AudioClip>("Audio/Sfx/counter");
+                while (!tone.Status.IsCompleted()) yield return null;
+                AudioClip audio;
+                using (var lease = tone.GetAwaiter().GetResult()) audio = lease.Asset;
+                Assert.IsTrue(audio != null);
+                var vault = Object.FindObjectOfType<Game.Features.Counter.CounterView>(true);
                 var stop = scope.ShutdownAsync();
                 while (!stop.Status.IsCompleted()) yield return null;
                 stop.GetAwaiter().GetResult();
                 if (scope != null) Object.Destroy(scope.gameObject);
                 yield return null;
+                Assert.IsFalse(assets.IsInitialized);
+                Assert.IsTrue(audio == null);
+                Assert.IsTrue(vault == null);
+                foreach (var transform in Object.FindObjectsOfType<Transform>(true))
+                    Assert.AreNotEqual("[Game.ProceduralPrefabTemplates]", transform.name);
             }
         }
 #endif
@@ -149,6 +264,60 @@ namespace Game.Tests.PlayMode
             while (!ui.IsOpen<GameplayHudPresenter>() && Time.realtimeSinceStartup < deadline) yield return null;
             Assert.IsTrue(ui.IsOpen<GameplayHudPresenter>());
             Assert.AreEqual(before - 5, wallet.Get(ItemIds.Energy));
+        }
+
+        private sealed class CountingProvider : IAdProvider
+        {
+            public int Shows;
+            public UniTask InitializeAsync(CancellationToken ct) => UniTask.CompletedTask;
+            public bool IsRewardedReady(string placement) => true;
+            public bool IsInterstitialReady(string placement) => false;
+            public UniTask<AdResult> ShowRewardedAsync(string placement, CancellationToken ct)
+            { Shows++; return UniTask.FromResult(AdResult.Rewarded); }
+            public UniTask<AdResult> ShowInterstitialAsync(string placement, CancellationToken ct) => UniTask.FromResult(AdResult.NotReady);
+            public void ShowBanner(string placement) { }
+            public void HideBanner() { }
+        }
+
+        [UnityTest]
+        public IEnumerator RewardedAd_RecoversAfterLeavingResultWithoutAnotherClick()
+        {
+            // Isolated SDKs have no ad unit configured. Replace only the provider for this case.
+            var provider = new CountingProvider();
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(builder => builder.RegisterInstance<IAdProvider>(provider));
+            yield return SceneManager.LoadSceneAsync("Boot", LoadSceneMode.Single);
+            var root = Object.FindObjectOfType<GameLifetimeScope>().Container;
+            var ui = root.Resolve<IUIService>();
+            var deadline = Time.realtimeSinceStartup + 12f;
+            while (!ui.IsOpen<HomePresenter>() && Time.realtimeSinceStartup < deadline) yield return null;
+            var wallet = root.Resolve<InventoryModel>();
+            var before = wallet.Get(ItemIds.Coin);
+            var outcome = new LevelOutcomeArgs(true, 17, "closed-result");
+            var nav = root.Resolve<IGameFlowNavigator>();
+            var enter = nav.ShowResultAsync(outcome);
+            while (!enter.Status.IsCompleted() && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(enter.Status.IsCompleted());
+            enter.GetAwaiter().GetResult();
+            var rewards = root.Resolve<IResultRewardService>();
+            var button = Object.FindObjectOfType<ResultPopupView>().ClaimX3AdButton;
+            Assert.IsTrue(button.gameObject.activeInHierarchy);
+            var writes = Storage.Writes.Count;
+            Storage.Status = SaveCommitStatus.NotCommitted;
+            button.onClick.Invoke();
+            while (Storage.Writes.Count == writes && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.Greater(Storage.Writes.Count, writes);
+            Assert.IsFalse(rewards.HasAdReward(outcome.OutcomeId));
+            var home = nav.GoHomeAsync();
+            while (!home.Status.IsCompleted() && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(home.Status.IsCompleted());
+            home.GetAwaiter().GetResult();
+            Storage.Status = SaveCommitStatus.Committed;
+            while (!rewards.HasAdReward(outcome.OutcomeId) && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(rewards.HasAdReward(outcome.OutcomeId));
+            Assert.AreEqual(before + 17 * rewards.AdMultiplier, wallet.Get(ItemIds.Coin));
+            Assert.AreEqual(1, provider.Shows);
+            Assert.AreEqual(1, root.Resolve<MonetizationModel>().RewardedAdsWatched.CurrentValue);
+            Assert.IsTrue(ui.IsOpen<HomePresenter>());
         }
 
         [UnityTest]

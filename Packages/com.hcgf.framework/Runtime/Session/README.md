@@ -7,3 +7,5 @@ A missing anonymous identity is created once and must persist before Ready. Empt
 The platform snapshot store, when registered, supplies confirmed identity persistence. Otherwise local/editor storage is used. Different platforms have independent namespaces and do not share an account implicitly.
 
 Full presets use explicit FrameworkSettings.gameId (starter: hcgf.sample), because Application.identifier can be empty in mini-game WASM. Choose the game namespace before launch and keep it stable. Renaming it requires a deliberate migration.
+
+During coordinated shutdown, Session blocks new transitions while existing consumers finish for the current owner. The session enters Stopped after Save drains. Calling `PlayerSession.Stop()` directly still invalidates the generation immediately.

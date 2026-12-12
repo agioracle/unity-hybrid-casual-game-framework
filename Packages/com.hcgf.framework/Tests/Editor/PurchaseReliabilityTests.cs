@@ -136,6 +136,30 @@ namespace HCGF.Tests
             Assert.AreEqual(10, f.Wallet.Coins);
         }
         [Test]
+        public void Purchase_RecoveryOwnsOnlyItsAmbiguousWrite()
+        {
+            using var f = new Fixture();
+            f.Planner.OnGrant = SaveCommitStatus.Indeterminate;
+            Assert.AreEqual(OperationStatus.PendingRecovery, f.Purchases.PurchaseAsync("coins").GetAwaiter().GetResult().Status);
+            Assert.AreEqual(OperationStatus.PendingRecovery, f.Purchases.RecoverAsync().GetAwaiter().GetResult().Status);
+            Assert.AreEqual(0, f.Channel.Confirms);
+            f.Store.Next = f.Planner.OnGrant = SaveCommitStatus.Committed;
+            Assert.IsTrue(f.Purchases.RecoverAsync().GetAwaiter().GetResult().Succeeded);
+            Assert.AreEqual(1, f.Planner.Grants);
+            Assert.AreEqual(10, f.Wallet.Coins);
+            Assert.AreEqual(1, f.Channel.Dispatches);
+            var other = f.Save.BeginBatch();
+            other.Edit(f.Wallet).coins++;
+            f.Store.Next = SaveCommitStatus.Indeterminate;
+            Assert.AreEqual(SaveCommitStatus.Indeterminate, f.Save.Commit(other).Status);
+            f.Store.Next = SaveCommitStatus.Committed;
+            Assert.AreEqual(OperationStatus.Unavailable, f.Purchases.RecoverAsync().GetAwaiter().GetResult().Status);
+            Assert.IsTrue(f.Save.RecoveryRequired);
+            Assert.AreEqual(10, f.Wallet.Coins);
+            Assert.AreEqual(SaveCommitStatus.Committed, f.Save.RecoverPending().Status);
+        }
+
+        [Test]
         public void Purchase_ConfirmationLossAndRestartNeverRepeatGrant()
         {
             var store = new Store(); var channel = new Channel { FailConfirm = true };
@@ -263,8 +287,14 @@ namespace HCGF.Tests
         {
             using var f = new Fixture(); var transport = new AuthorityTransport(); var planner = new AuthorityPlanner { Wallet = f.Wallet };
             var service = new AuthoritativeOperations(f.Save, f.Session, transport, planner); f.Store.Next = fault;
-            Assert.IsFalse(service.ExecuteAsync("spend").GetAwaiter().GetResult().Succeeded);
+            var result = service.ExecuteAsync("spend").GetAwaiter().GetResult();
+            Assert.IsFalse(result.Succeeded);
             Assert.AreEqual(0, transport.Calls); Assert.AreEqual(0, f.Wallet.Coins);
+            if (fault != SaveCommitStatus.Indeterminate) return;
+            f.Store.Next = SaveCommitStatus.Committed;
+            Assert.IsTrue(service.RecoverAsync().GetAwaiter().GetResult().Succeeded);
+            Assert.IsTrue(service.GetResult(result.Receipt).Succeeded);
+            Assert.AreEqual(1, transport.Calls);
         }
         [TestCase(SaveCommitStatus.NotCommitted)]
         [TestCase(SaveCommitStatus.Indeterminate)]
@@ -275,7 +305,6 @@ namespace HCGF.Tests
             Assert.AreEqual(OperationStatus.PendingRecovery, service.ExecuteAsync("spend").GetAwaiter().GetResult().Status);
             Assert.AreEqual(0, f.Wallet.Coins); Assert.AreEqual(1, transport.Effects);
             f.Store.Next = SaveCommitStatus.Committed; transport.AfterRemote = null;
-            if (f.Save.RecoveryRequired) f.Save.RecoverPending();
             Assert.IsTrue(service.RecoverAsync().GetAwaiter().GetResult().Succeeded);
             Assert.AreEqual(10, f.Wallet.Coins); Assert.AreEqual(1, transport.Effects);
         }

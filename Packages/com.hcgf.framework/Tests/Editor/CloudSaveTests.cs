@@ -115,7 +115,11 @@ namespace HCGF.Tests
             var transport = new Transport { Send = (ctx, request) => { store.Next = SaveCommitStatus.Indeterminate; return UniTask.FromResult(Transport.Applied(ctx, request)); } };
             var cloud = new CloudSaveCoordinator(save, session, transport);
             Assert.AreEqual(CloudSyncStatus.PendingRecovery, cloud.SyncAsync(Context(session)).GetAwaiter().GetResult().Status);
-            Assert.IsTrue(save.RecoveryRequired); store.Next = SaveCommitStatus.Committed; save.RecoverPending();
+            Assert.IsTrue(save.RecoveryRequired);
+            store.Next = SaveCommitStatus.Committed;
+            var other = new CloudSaveCoordinator(save, session, transport);
+            Assert.AreEqual(CloudSyncStatus.Unavailable, other.SyncAsync(Context(session)).GetAwaiter().GetResult().Status);
+            Assert.IsTrue(save.RecoveryRequired);
             Assert.AreEqual(CloudSyncStatus.Synchronized, cloud.SyncAsync(Context(session)).GetAwaiter().GetResult().Status);
             Assert.AreEqual(1, transport.Bodies.Count);
         }

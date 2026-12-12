@@ -16,6 +16,7 @@ namespace HCGF.Purchases
     {
         public int version = 1;
         public string state;
+        public int reservationBytes;
         public PurchaseIntent intent;
         public PurchaseObservation observation;
         public VerifiedPurchase verified;
@@ -29,6 +30,8 @@ namespace HCGF.Purchases
     /// <summary>Single-owner purchase processor. Durable dispatch intent precedes the channel; reward and dedup share one save batch.</summary>
     public sealed class PurchaseService : IPurchaseService, IPurchaseReadiness
     {
+        private const int DefaultReservationBytes = 64 * 1024;
+        private readonly OwnedSaveWriter _writer;
         private const string IntentKind = "hcgf.purchase.intent";
         private const string TransactionKind = "hcgf.purchase.transaction";
         private readonly ISaveService _save;
@@ -58,6 +61,7 @@ namespace HCGF.Purchases
         {
             _historyGuards = (historyGuards ?? Array.Empty<IPurchaseHistoryGuard>()).ToArray();
             _save = save ?? throw new ArgumentNullException(nameof(save)); _session = session ?? throw new ArgumentNullException(nameof(session));
+            _writer = new OwnedSaveWriter(save, session);
             _store = store ?? throw new ArgumentNullException(nameof(store)); _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
             _channel = channel ?? throw new ArgumentNullException(nameof(channel)); _verifier = verifier ?? throw new ArgumentNullException(nameof(verifier));
             _planner = planner ?? throw new ArgumentNullException(nameof(planner)); _authority = authority;
@@ -77,9 +81,12 @@ namespace HCGF.Purchases
             var intent = new PurchaseIntent { attemptId = Guid.NewGuid().ToString("N"), ownerScope = owner.Scope.StorageId,
                 gameId = owner.Scope.GameId, platformId = owner.Scope.PlatformId, storeId = _channel.StoreId, environment = _channel.Environment,
                 productId = product.ProductId, storeSku = product.StoreSku, catalogVersion = product.CatalogVersion };
-            var record = new PurchaseRecord { state = "Dispatching", intent = intent };
+            var budget = (_catalog as IPurchaseStorageBudget)?.GetReservationBytes(product) ?? DefaultReservationBytes;
+            if (budget <= 0) return UniTask.FromResult(new OperationResult(OperationStatus.Unavailable, "invalid_purchase_budget"));
+            var record = new PurchaseRecord { state = "Dispatching", intent = intent, reservationBytes = budget };
             var batch = _save.BeginBatch(); PutIntent(batch, record);
-            var commit = _save.Commit(batch);
+            var commit = _writer.Commit(batch);
+            if (commit.CapacityExceeded) return UniTask.FromResult(new OperationResult(OperationStatus.Unavailable, "purchase_capacity"));
             if (commit.Status != SaveCommitStatus.Committed) return UniTask.FromResult(commit.ToOperationResult());
             _busy = true; _ownedOwner = owner; _ownedAttempt = intent.attemptId;
             var completion = new UniTaskCompletionSource<OperationResult>(); _owned = completion.Task.Preserve();
@@ -91,6 +98,11 @@ namespace HCGF.Purchases
             if (cancellationToken.IsCancellationRequested) return UniTask.FromResult(new OperationResult(OperationStatus.Cancelled));
             if (_busy) return _session.IsCurrent(_ownedOwner) ? WaitOwnedAsync(_ownedAttempt, cancellationToken)
                 : UniTask.FromResult(new OperationResult(OperationStatus.Unavailable, "owner_changed"));
+            var owner = _session.Current;
+            if (!_stopping && owner.IsAuthenticated && _writer.RetryPending() is SaveCommitResult retry &&
+                retry.Status != SaveCommitStatus.Committed)
+                return UniTask.FromResult(Pending(retry.CommitId, "save_recovery_required"));
+            if (!_session.IsCurrent(owner)) return UniTask.FromResult(new OperationResult(OperationStatus.Unavailable, "owner_changed"));
             if (!Ready()) return UniTask.FromResult(new OperationResult(OperationStatus.Unavailable));
             _busy = true; _ownedOwner = _session.Current; _ownedAttempt = null;
             var completion = new UniTaskCompletionSource<OperationResult>(); _owned = completion.Task.Preserve();
@@ -123,7 +135,7 @@ namespace HCGF.Purchases
                 if (response.Status == PurchaseDispatchStatus.Cancelled || response.Status == PurchaseDispatchStatus.Rejected)
                 {
                     record.state = "Rejected"; var batch = _save.BeginBatch(); PutIntent(batch, record);
-                    var stored = _save.Commit(batch);
+                    var stored = _writer.Commit(batch);
                     return stored.Status == SaveCommitStatus.Committed ? new OperationResult(OperationStatus.Rejected, "store_rejected", record.intent.attemptId) : stored.ToOperationResult();
                 }
                 if (response.Status != PurchaseDispatchStatus.Observed || response.Observation == null) return Pending(record.intent.attemptId);
@@ -186,14 +198,20 @@ namespace HCGF.Purchases
             {
                 if (record.verified.transactionId != observation.transactionId || record.intent.attemptId != observation.attemptId)
                     return Pending(observation.attemptId, "transaction_mapping_changed");
-                return await ConfirmAsync(owner, record, TransactionKey(record.verified));
+                var transactionKey = TransactionKey(record.verified);
+                var proof = _save.CommittedSnapshot.recovery.Find(r => r.kind == TransactionKind && r.id == transactionKey);
+                if (proof == null) return Pending(observation.attemptId, "transaction_missing");
+                var ledger = Read(proof);
+                if (ledger.verified?.transactionId != observation.transactionId || ledger.intent.attemptId != observation.attemptId)
+                    return Pending(observation.attemptId, "transaction_mapping_changed");
+                return await ConfirmAsync(owner, ledger, transactionKey);
             }
             if (record != null)
             {
                 if (record.intent.ownerScope != owner.Scope.StorageId || record.intent.attemptId != observation.attemptId) return Pending(observation.attemptId, "ownership_unresolved");
                 record.state = "Observed"; record.observation = observation;
                 var observed = _save.BeginBatch(); PutIntent(observed, record);
-                var stored = _save.Commit(observed); if (stored.Status != SaveCommitStatus.Committed) return Pending(observation.attemptId, "observation_not_persisted");
+                var stored = _writer.Commit(observed); if (stored.Status != SaveCommitStatus.Committed) return Pending(observation.attemptId, "observation_not_persisted");
             }
             var verified = Clone(await _verifier.VerifyAsync(Clone(observation), owner.Scope, CancellationToken.None));
             if (!Current(owner)) return Pending(observation.attemptId, "owner_changed");
@@ -233,7 +251,7 @@ namespace HCGF.Purchases
                 if (!AuthorityMirror.Prepare(_save, batch, record.authority, _planner)) return Pending(observation.attemptId, "mirror_unavailable");
             }
             record.state = "Fulfilled"; PutIntent(batch, record); PutTransaction(batch, key, record);
-            var committed = _save.Commit(batch);
+            var committed = _writer.Commit(batch);
             if (committed.Status != SaveCommitStatus.Committed) return Pending(observation.attemptId, "fulfillment_not_persisted");
             return await ConfirmAsync(owner, record, key);
         }
@@ -246,7 +264,7 @@ namespace HCGF.Purchases
             if (!Current(owner)) return Pending(record.intent.attemptId, "owner_changed");
             if (record.state == "Confirmed") return new OperationResult(OperationStatus.Completed, receipt: key);
             record.state = "Confirmed"; var batch = _save.BeginBatch(); PutIntent(batch, record); PutTransaction(batch, key, record);
-            var committed = _save.Commit(batch);
+            var committed = _writer.Commit(batch);
             return committed.Status == SaveCommitStatus.Committed ? new OperationResult(OperationStatus.Completed, receipt: key) : Pending(key);
         }
         private bool ReserveOwner(SaveScope owner, string key)
@@ -319,6 +337,8 @@ namespace HCGF.Purchases
                 if (!AcceptNewPurchases) return new CapabilityReadiness(CapabilityState.Disabled, "new_purchases_disabled");
                 if (_save.CommittedSnapshot.recovery.Exists(r => r.kind == IntentKind && r.blocksReset))
                     return new CapabilityReadiness(CapabilityState.RecoveryRequired, "recover_existing_purchase");
+                if (!(_catalog is IPurchaseStorageBudget) && _save is SaveService local && local.RemainingBytes < DefaultReservationBytes)
+                    return new CapabilityReadiness(CapabilityState.Unavailable, "purchase_capacity");
                 return readiness;
             }
         }
@@ -332,8 +352,19 @@ namespace HCGF.Purchases
             if (result.Status == OperationStatus.PendingRecovery) Log.Warning("Purchases", "Shutdown retained a durable pending operation for the original owner.");
         }
         private static OperationResult Pending(string id, string reason = "purchase_pending") => new OperationResult(OperationStatus.PendingRecovery, reason, id);
-        private static void PutIntent(SaveBatch batch, PurchaseRecord record) => batch.RecoveryRecords.Add(new ProtectedSaveRecord {
-            kind = IntentKind, id = record.intent.attemptId, payload = JsonUtility.ToJson(record), blocksReset = record.state != "Fulfilled" && record.state != "Confirmed" && record.state != "Rejected" });
+        private static void PutIntent(SaveBatch batch, PurchaseRecord record)
+        {
+            var granted = record.state == "Fulfilled" || record.state == "Confirmed";
+            var unresolved = !granted && record.state != "Rejected";
+            // The transaction stores the complete original evidence. The attempt index only needs
+            // the verified mapping for replay. Never duplicate the receipt or authority snapshot.
+            var index = granted ? new PurchaseRecord { state = record.state, intent = record.intent, verified = record.verified } : record;
+            batch.RecoveryRecords.Add(new ProtectedSaveRecord
+            {
+                kind = IntentKind, id = record.intent.attemptId, payload = JsonUtility.ToJson(index),
+                blocksReset = unresolved, reservationBytes = unresolved ? record.reservationBytes : 0
+            });
+        }
         private static void PutTransaction(SaveBatch batch, string key, PurchaseRecord record) => batch.RecoveryRecords.Add(new ProtectedSaveRecord {
             kind = TransactionKind, id = key, payload = JsonUtility.ToJson(record) });
         private static PurchaseRecord Read(ProtectedSaveRecord value)

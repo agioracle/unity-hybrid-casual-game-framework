@@ -47,8 +47,7 @@ namespace Game.Features.Progression
             {
                 // Monetization fences the captured owner/epoch and deduplicates this stable outcome ID.
                 // A newer result may replace the visible projection while the ad is open; it must not erase an earned reward.
-                var draft = batch.Edit(_model);
-                if (draft.lastOutcomeId == outcomeId) draft.adRewardClaimed = true;
+                if (_model.LastOutcomeId == outcomeId) batch.Edit(_model).adRewardClaimed = true;
                 _economy.PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, extra) }, "ad_result_x3");
                 _quests.PrepareAdvance(batch, "watch_ad", 1);
                 return true;

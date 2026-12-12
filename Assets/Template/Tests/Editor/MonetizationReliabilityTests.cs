@@ -58,6 +58,7 @@ namespace HCGF.Template.Tests
             public bool IsReady => true;
             public bool HasRecoverableOwnerBinding => true;
             public bool FailConfirmation;
+            public string Receipt = "test-evidence";
             public int Confirms;
             public PurchaseObservation Observation;
             public VerifiedPurchase Proof;
@@ -66,7 +67,7 @@ namespace HCGF.Template.Tests
             public PurchaseProduct FindHistorical(string id, int version) => version == 1 ? FindCurrent(id) : null;
             public UniTask<PurchaseDispatchResult> DispatchAsync(PurchaseIntent intent, CancellationToken ct)
             {
-                Observation = new PurchaseObservation { attemptId = intent.attemptId, transactionId = "tx-1", receipt = "test-evidence" };
+                Observation = new PurchaseObservation { attemptId = intent.attemptId, transactionId = "tx-1", receipt = Receipt };
                 Proof = new VerifiedPurchase { intent = intent, transactionId = "tx-1", verificationId = "proof-1" };
                 return UniTask.FromResult(new PurchaseDispatchResult(PurchaseDispatchStatus.Observed, Observation));
             }
@@ -130,7 +131,7 @@ namespace HCGF.Template.Tests
             Assert.AreEqual(SaveCommitStatus.Committed, journal.Commit(old).Status);
             using var f = new Fixture(store);
             var migrated = f.Save.CommittedSnapshot.entries.Find(e => e.saveKey == "tpl.monetization");
-            Assert.AreEqual(5, migrated.schemaVersion); Assert.IsFalse(migrated.syncEligible); Assert.IsTrue(f.Model.HasNoAds.CurrentValue);
+            Assert.AreEqual(6, migrated.schemaVersion); Assert.IsFalse(migrated.syncEligible); Assert.IsTrue(f.Model.HasNoAds.CurrentValue);
             var revoke = f.Save.BeginBatch(); f.Model.PrepareReplaceEntitlements(revoke, Array.Empty<string>());
             Assert.AreEqual(SaveCommitStatus.Committed, f.Save.Commit(revoke).Status);
             var commitId = f.Save.CommittedSnapshot.commitId;
@@ -170,6 +171,61 @@ namespace HCGF.Template.Tests
             Assert.IsFalse(restarted.Model.HasNoAds.CurrentValue); Assert.IsTrue(restarted.Model.HasEntitlement("other_entitlement"));
         }
         [Test]
+        public void Reward_NumberedClaimsKeepExactSparseBitsAcrossRestart()
+        {
+            var store = new Store();
+            using (var f = new Fixture(store))
+            {
+                var batch = f.Save.BeginBatch();
+                for (var i = 1; i <= 20000; i++)
+                    if (i != 65) f.Model.PrepareRewarded(batch, "run/" + i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                f.Model.PrepareRewarded(batch, "run/065");
+                Assert.AreEqual(SaveCommitStatus.Committed, f.Save.Commit(batch).Status);
+                var payload = f.Save.CommittedSnapshot.entries.Find(e => e.saveKey == f.Model.SaveKey).payload;
+                Assert.Less(System.Text.Encoding.UTF8.GetByteCount(payload), 32 * 1024);
+            }
+            using var restarted = new Fixture(store);
+            Assert.AreEqual(20000, restarted.Model.RewardedAdsWatched.CurrentValue);
+            foreach (var id in new[] { "run/1", "run/64", "run/065", "run/66", "run/20000" })
+                Assert.IsTrue(restarted.Model.HasRewardedOperation(id), id);
+            Assert.IsFalse(restarted.Model.HasRewardedOperation("run/65"));
+            Assert.IsFalse(restarted.Model.HasRewardedOperation("another/1"));
+            Assert.Throws<InvalidOperationException>(() => restarted.Model.PrepareRewarded(restarted.Save.BeginBatch(), "run/64"));
+        }
+
+        [TestCase(0)]
+        [TestCase(19500)]
+        public void Purchase_RequiresSpaceForFulfillmentBeforeDispatch(int history)
+        {
+            var channel = new Channel { Receipt = new string('r', 8192) };
+            using var f = new Fixture(channel: channel);
+            var seed = f.Save.BeginBatch();
+            var dto = seed.Edit(f.Model);
+            for (var i = 0; i < history; i++) dto.rewardedOperationIds.Add("result:" + i.ToString("x32"));
+            dto.totalRewardedAdsWatched = history;
+            Assert.AreEqual(SaveCommitStatus.Committed, f.Save.Commit(seed).Status);
+            var previous = f.Save.CommittedSnapshot.commitId;
+            var result = f.Service.PurchaseNoAdsAsync("custom_no_ads").GetAwaiter().GetResult();
+            if (history == 0)
+            {
+                Assert.IsTrue(result.Succeeded);
+                Assert.IsTrue(f.Model.HasNoAds.CurrentValue);
+                Assert.AreEqual(1, channel.Confirms);
+                return;
+            }
+            Assert.IsNull(channel.Observation, "Insufficient capacity must stop the sale before dispatch.");
+            Assert.AreEqual(OperationStatus.Unavailable, result.Status);
+            Assert.AreEqual("purchase_capacity", result.Reason);
+            var readiness = f.Container.Resolve<IPurchaseReadiness>();
+            Assert.AreEqual("purchase_capacity", readiness.NewPurchaseReadiness.Reason);
+            Assert.IsTrue(readiness.RecoveryReadiness.IsReady);
+            Assert.AreEqual(previous, f.Save.CommittedSnapshot.commitId);
+            Assert.AreEqual(0, channel.Confirms);
+            Assert.IsTrue(f.Model.HasRewardedOperation("result:" + 0.ToString("x32")));
+            Assert.IsTrue(f.Service.RecoverPendingPurchasesAsync().GetAwaiter().GetResult().Succeeded);
+        }
+
+        [Test]
         public void Purchase_CustomSkuEntitlementRewardAndReceiptCommitBeforeConfirmation_RestartOnlyConfirms()
         {
             var store = new Store(); var channel = new Channel { FailConfirmation = true };
@@ -201,6 +257,31 @@ namespace HCGF.Template.Tests
             Assert.IsTrue(f.Service.ShowRewardedAsync("bonus", "reward-2", f.Reward).GetAwaiter().GetResult().Succeeded);
             Assert.AreEqual(20, f.Inventory.Get(ItemIds.Coin));
         }
+        [TestCase(SaveCommitStatus.NotCommitted)]
+        [TestCase(SaveCommitStatus.Indeterminate)]
+        public void Reward_OrderlyShutdownDrainsInFlightResultAndCanRetryStorage(SaveCommitStatus fault)
+        {
+            using var f = new Fixture();
+            f.Ads.Delayed = new UniTaskCompletionSource<AdResult>();
+            var showing = f.Service.ShowRewardedAsync("bonus", "last", f.Reward);
+            var shutdown = f.Container.Resolve<HCGF.Core.Lifecycle.IShutdownCoordinator>();
+            var stop = shutdown.ShutdownAsync();
+            Assert.IsFalse(stop.Status.IsCompleted());
+            Assert.Throws<InvalidOperationException>(() => f.Save.BeginBatch());
+            Assert.IsFalse(f.Service.IsRewardedReady());
+            f.Storage.Next = fault;
+            f.Ads.Delayed.TrySetResult(AdResult.Rewarded);
+            Assert.AreEqual(OperationStatus.PendingRecovery, showing.GetAwaiter().GetResult().Status);
+            Assert.Throws<InvalidOperationException>(() => stop.GetAwaiter().GetResult());
+            Assert.IsFalse(shutdown.IsComplete);
+            f.Storage.Next = SaveCommitStatus.Committed;
+            shutdown.ShutdownAsync().GetAwaiter().GetResult();
+            Assert.IsTrue(shutdown.IsComplete);
+            Assert.AreEqual(10, f.Inventory.Get(ItemIds.Coin));
+            Assert.AreEqual(1, f.Ads.Shows);
+            Assert.AreEqual(1, f.Model.RewardedAdsWatched.CurrentValue);
+        }
+
         [Test]
         public void Reward_PreparationThrows_DraftIsNotInstalled_AndRepeatedIdDoesNotGrantTwice()
         {

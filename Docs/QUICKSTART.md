@@ -19,7 +19,31 @@ Get the HCGF framework, Feature Kits, and starter game running in **Unity 2022.3
 
 Open `Assets/Game/Scenes/Boot.unity` and choose **HCGF → Samples → Play Counter**. Click +1, stop and launch the menu again to verify persistence. This Editor-only path uses separate saves. Normal Play starts the full game.
 
-Read `CounterEntry`, `CounterView`, `CounterPresenter` and `CounterModel`, then the counter branch in [GameLifetimeScope](../Assets/Game/Bootstrap/GameLifetimeScope.cs).
+Read `CounterEntry`, `CounterView`, `CounterPresenter` and `CounterModel`. Compare installed modules in [EditorSampleInstaller](../Assets/Game/Bootstrap/EditorSampleInstaller.cs).
+
+### Pick a gameplay example
+
+Launch from **HCGF → Samples** with Boot active. Each sample has its own saves. Ads use the Editor mock. All three examples omit purchases.
+
+| Menu | Try it | Code to inspect |
+| --- | --- | --- |
+| Play Merge | Join two equal tiles in one row or column to reach 32. Try undo, redo and reopening | `MergeBoard` persists the board and keeps undo history within the session |
+| Play Runner | Switch lanes to dodge red tiles. Checkpoints occur every five rows. Revive once per run with an ad | `RelayRun` commits the revive flag and ad proof together |
+| Play Idle | Harvest flour, upgrade the mill and double the last harvest. Production caps at eight hours | `MillService` settles production at the old rate and pays for the upgrade in one batch |
+
+### Pick a module combination
+
+Run `python3 Tools/verify_combinations.py --list` for exact dependencies. The Editor menu selects registrations in the full checkout. Composition tests create separate projects containing only the selected modules.
+
+| Need | Test cases |
+| --- | --- |
+| Boot alone or custom assets | `core`, `custom-assets` |
+| Local progress or independent live events | `merge`, `liveops` |
+| Ads alone or purchases alone | `iaa`, `iap` |
+| Account and cloud saves without commerce | `online` |
+| Ads, purchases, economy and cloud saves | `hybrid` |
+
+Run `python3 Tools/verify_combinations.py --case iaa --case hybrid` to check dependencies on both sides of a migration. Preserve the game ID, owner namespace and historical saves. Verify account binding, legacy transaction reconciliation and pending order recovery separately before enabling sales. Omit `--case` for the full pre-merge matrix.
 
 ## 2. Run the Built-in Hybrid-Casual Starter Game (2 Minutes)
 

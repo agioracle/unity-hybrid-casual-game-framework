@@ -31,3 +31,11 @@ Use `Mutate(data => ...)` for ordinary local changes. The framework clones, vali
 `SaveService` uses internal indexes for keys, versions and write fences. `CommittedSnapshot` remains a detached copy. Check `CanMutate` before deferrable work such as regeneration or day rollover. The current session retries indeterminate ordinary local batches, resets and saves after 1, 2, 4, 8, 16 and 30 seconds, then every 30 seconds. Stopping the scope or changing identity ends retries. Disabling periodic autosave still allows recovery of outstanding commits.
 
 Immediately after local PendingRecovery, call `await LocalSaveRecoveredEvent.WaitAsync(bus, result.Receipt, token)` to observe the matching confirmation. Cancelling observation leaves the write intact. Events have no replay. Read the model when reopening a window. Account, cloud, purchase records, corrupt snapshots and installation failures require their respective recovery paths. Local confirmation cannot prove external fulfillment.
+
+## Record capacity and draft cost
+
+A protected record can reserve a minimum byte footprint through `reservationBytes`. The journal counts the unused portion against each new signed candidate. A preflight rejection sets `SaveCommitResult.CapacityExceeded` without writing or installing state. Existing records without reservations default to zero. A host can still fail a write for other reasons. `SaveBatch.Edit` captures the model once. Submission validates the revision and detached serialized draft without recapturing superseded live data. Keep projection hooks free of side effects.
+
+## Delayed local effects
+
+Call `SaveService.DeferLocalCommit(prepare)` before starting an asynchronous operation whose result must still settle during orderly shutdown. Invoke the returned function after success and inspect its `OperationResult`. It builds a fresh batch under the captured owner, journal and epoch. Keep the function until settlement. A definite rejection allows another attempt. An ambiguous write is retried byte for byte. Never retain a mutable batch across an await. The function cannot replace cloud entries or edit coordination metadata. A completed drain invalidates unused functions. This optional API leaves `ISaveService` unchanged.

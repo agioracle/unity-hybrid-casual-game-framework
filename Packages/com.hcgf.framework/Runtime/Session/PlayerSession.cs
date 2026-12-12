@@ -13,6 +13,7 @@ namespace HCGF.Session
         private long _generation;
         private string _pendingGuestId;
         private bool _initialized;
+        private bool _closing;
         public PlayerSessionSnapshot Current { get; private set; }
 
         [UnityEngine.Scripting.Preserve]
@@ -22,7 +23,7 @@ namespace HCGF.Session
         public void InitializeLocal()
         {
             if (Current.IsReady) return;
-            if (_initialized || Current.State == PlayerSessionState.Stopped || Current.State == PlayerSessionState.Transitioning)
+            if (_closing || _initialized || Current.State == PlayerSessionState.Stopped || Current.State == PlayerSessionState.Transitioning)
                 throw new InvalidOperationException("Session cannot initialize while transitioning or stopped.");
             var prefix = new SaveScope(_settings.GameId, _settings.PlatformId, "local-identity").StorageId;
             var key = "hcgf.identity." + prefix;
@@ -68,7 +69,7 @@ namespace HCGF.Session
         public PlayerSessionSnapshot BeginTransition()
         {
             HCGF.Core.MainThreadGuard.Require();
-            if (!Current.IsReady) throw new InvalidOperationException("Session is not ready to transition.");
+            if (_closing || !Current.IsReady) throw new InvalidOperationException("Session is not ready to transition.");
             Current = new PlayerSessionSnapshot(Current.Scope, checked(++_generation), Current.IsAuthenticated, PlayerSessionState.Transitioning);
             return Current;
         }
@@ -89,6 +90,9 @@ namespace HCGF.Session
             RequireTransition(transition);
             Current = new PlayerSessionSnapshot(Current.Scope, checked(++_generation), Current.IsAuthenticated, PlayerSessionState.RecoveryRequired);
         }
+
+        // Keep the current identity valid for in-flight owners until persistence has drained.
+        internal void StopTransitions() => _closing = true;
 
         public void Stop() => Current = new PlayerSessionSnapshot(Current.Scope, checked(++_generation), Current.IsAuthenticated, PlayerSessionState.Stopped);
 

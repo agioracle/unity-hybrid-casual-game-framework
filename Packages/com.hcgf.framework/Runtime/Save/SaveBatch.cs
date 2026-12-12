@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using HCGF.Core;
 using HCGF.Core.Storage;
+using HCGF.Core.Identity;
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("HCGF.Tests")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("HCGF.Cloud")]
@@ -99,6 +100,39 @@ namespace HCGF.Save
         }
     }
 
+    /// <summary>One per coordinator. Never recover another producer's candidate, even for the same player.</summary>
+    internal sealed class OwnedSaveWriter
+    {
+        private readonly ISaveService _save;
+        private readonly IPlayerSession _session;
+        private PlayerSessionSnapshot _owner;
+        private string _pending;
+        internal OwnedSaveWriter(ISaveService save, IPlayerSession session) { _save = save; _session = session; }
+
+        internal SaveCommitResult Commit(SaveBatch batch)
+        {
+            var owner = _session.Current;
+            var result = _save.Commit(batch);
+            if (result.Status == SaveCommitStatus.Indeterminate)
+            {
+                _owner = owner;
+                _pending = result.CommitId;
+            }
+            return result;
+        }
+
+        // Null means no matching candidate. The caller still checks readiness after notifications.
+        internal SaveCommitResult? RetryPending()
+        {
+            if (_pending == null || !(_save is SaveService local) || local.PendingCommitId != _pending ||
+                !_session.IsCurrent(_owner)) return null;
+            var id = _pending;
+            var retry = local.RecoverPending();
+            if (retry.Status == SaveCommitStatus.Committed && _pending == id) _pending = null;
+            return retry;
+        }
+    }
+
     /// <summary>Owns the synchronous model/commit critical section. No game reward policy lives here.</summary>
     internal sealed class SaveCommitCoordinator
     {
@@ -179,22 +213,20 @@ namespace HCGF.Save
                     var drafted = batch != null && batch.Drafts.ContainsKey(model);
                     var reset = resetProgress && model.ResetPolicy == SaveResetPolicy.ResetProgress;
                     if (!all && !model.IsDirty && !drafted && !reset && candidate.entries.Exists(e => e.saveKey == model.SaveKey)) continue;
-                    var capture = model.Capture(_serializer);
-                    var payload = capture.Payload;
+                    // Edit already captured a detached projection. Serializing the superseded live
+                    // payload again would repeat OnBeforeSave and discard its entire result.
+                    ModelCapture capture;
                     if (drafted)
                     {
                         var draft = batch.Drafts[model];
-                        if (draft.Revision != capture.Revision) throw new InvalidOperationException("Model changed after batch preparation: " + model.SaveKey);
-                        payload = draft.Serialize();
-                        installs.Add(model, model.PrepareInstall(payload, model.SchemaVersion, _serializer));
+                        if (draft.Revision != model.Revision) throw new InvalidOperationException("Model changed after batch preparation: " + model.SaveKey);
+                        capture = new ModelCapture(model, draft.Revision, draft.Serialize());
                     }
-                    if (reset)
-                    {
-                        payload = model.DefaultPayload(_serializer);
-                        installs.Add(model, model.PrepareInstall(payload, model.SchemaVersion, _serializer));
-                    }
-                    // Validate ordinary dirty captures too, before any host write.
-                    if (!drafted && !reset) model.PrepareInstall(payload, model.SchemaVersion, _serializer);
+                    else if (reset) capture = new ModelCapture(model, model.Revision, model.DefaultPayload(_serializer));
+                    else capture = model.Capture(_serializer);
+                    var payload = capture.Payload;
+                    var validated = model.PrepareInstall(payload, model.SchemaVersion, _serializer);
+                    if (drafted || reset) installs.Add(model, validated);
                     captures.Add(capture);
                     var entry = candidate.entries.Find(e => e.saveKey == model.SaveKey);
                     if (entry == null) { entry = new SnapshotEntry { saveKey = model.SaveKey }; candidate.entries.Add(entry); }

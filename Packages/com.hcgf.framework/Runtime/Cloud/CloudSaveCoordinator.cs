@@ -28,6 +28,7 @@ namespace HCGF.Cloud
     public sealed class CloudSaveCoordinator : ICloudSaveCoordinator
     {
         private readonly ISaveService _save;
+        private readonly OwnedSaveWriter _writer;
         private readonly IPlayerSession _session;
         private readonly ICloudSaveTransport _transport;
         private bool _busy;
@@ -36,15 +37,18 @@ namespace HCGF.Cloud
         private string _conflictLocalContentId;
         [UnityEngine.Scripting.Preserve]
         public CloudSaveCoordinator(ISaveService save, IPlayerSession session, ICloudSaveTransport transport)
-        { _save = save; _session = session; _transport = transport; }
+        { _save = save; _session = session; _transport = transport; _writer = new OwnedSaveWriter(save, session); }
 
         public async UniTask<CloudSyncResult> SyncAsync(CloudRequestContext context, CancellationToken cancellationToken = default)
         {
-            if (_stopping || _busy || !Current(context)) return new CloudSyncResult(CloudSyncStatus.Unavailable);
+            if (_stopping || _busy || !SameOwner(context)) return new CloudSyncResult(CloudSyncStatus.Unavailable);
             if (cancellationToken.IsCancellationRequested) return new CloudSyncResult(CloudSyncStatus.Cancelled);
             _busy = true;
             try
             {
+                if (_writer.RetryPending() is SaveCommitResult retry && retry.Status != SaveCommitStatus.Committed)
+                    return new CloudSyncResult(CloudSyncStatus.PendingRecovery, retry.CommitId);
+                if (_stopping || !Current(context)) return new CloudSyncResult(CloudSyncStatus.Unavailable);
                 _save.SaveDirty();
                 var snapshot = _save.CommittedSnapshot;
                 CloudPushRequest request;
@@ -65,7 +69,7 @@ namespace HCGF.Cloud
                     var metadata = snapshot.sync;
                     metadata.pendingOperationId = request.operationId; metadata.pendingRequest = JsonUtility.ToJson(request);
                     var batch = _save.BeginBatch(); batch.SetSyncMetadata(metadata);
-                    var stored = _save.Commit(batch);
+                    var stored = _writer.Commit(batch);
                     if (stored.Status != SaveCommitStatus.Committed) return new CloudSyncResult(CloudSyncStatus.PendingRecovery, stored.CommitId);
                 }
                 CloudPushReceipt receipt;
@@ -96,7 +100,7 @@ namespace HCGF.Cloud
                 latest.baseContentId = latest.acknowledgedContentId = request.contentId;
                 latest.pendingOperationId = null; latest.pendingRequest = null;
                 var acknowledgement = _save.BeginBatch(); acknowledgement.SetSyncMetadata(latest);
-                var committed = _save.Commit(acknowledgement);
+                var committed = _writer.Commit(acknowledgement);
                 _conflict = null;
                 return new CloudSyncResult(committed.Status != SaveCommitStatus.Committed ? CloudSyncStatus.PendingRecovery :
                     _save.CommittedSnapshot.syncContentId == request.contentId ? CloudSyncStatus.Synchronized : CloudSyncStatus.PendingUpload, committed.CommitId);
@@ -128,7 +132,7 @@ namespace HCGF.Cloud
             if (resolution == CloudConflictResolution.KeepRemote) batch.ApplyRemoteEntries(remote.content.entries, remote.content.epoch);
             SaveCommitResult result;
             _busy = true;
-            try { result = _save.Commit(batch); }
+            try { result = _writer.Commit(batch); }
             finally { _busy = false; }
             if (result.Status != SaveCommitStatus.Committed) return new CloudSyncResult(CloudSyncStatus.PendingRecovery, result.CommitId);
             _conflict = null;
@@ -137,10 +141,11 @@ namespace HCGF.Cloud
         }
         public void StopAccepting() => _stopping = true;
         public async UniTask DrainAsync() { while (_busy) await UniTask.Yield(); }
-        private bool Current(CloudRequestContext context)
+        private bool Current(CloudRequestContext context) => !_save.RecoveryRequired && SameOwner(context);
+        private bool SameOwner(CloudRequestContext context)
         {
             var current = _session.Current;
-            return !_save.RecoveryRequired && _save.IsLoaded && current.IsReady && current.Scope == context.Scope && current.Generation == context.SessionGeneration;
+            return _save.IsLoaded && current.IsReady && current.Scope == context.Scope && current.Generation == context.SessionGeneration;
         }
     }
 }

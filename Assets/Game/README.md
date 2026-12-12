@@ -20,3 +20,11 @@ This directory follows the [HCGF Project Directory Structure Specification](../.
 1. Open `Assets/Game/Scenes/Boot.unity` in Unity `2022.3.62f3`.
 2. Press **Play** to run the full `Home -> Shop -> Gameplay -> Result` loop (with config-driven levels, localization EN/ZH, upgrade, daily check-in, quests, pooled floating damage, undoable combat, rewarded ad x3 bonus, and GM Debug overlay).
 3. When switching to real YooAsset bundles under `Assets/Game/Shared/Prefabs/` and `Assets/Game/Features/<Name>/Prefabs/`, remove the `RegisterCustomAssetBackend` override in `Bootstrap/GameLifetimeScope.cs`.
+
+## Run identity
+
+Gameplay captures `ILevelAttemptSource.BeginAttempt()` once on entry. Progression schema 4 stores the series and settled sequence with the reward. Only the active ticket or an identical replay of the latest result is accepted. An abandoned, superseded or pre-reset ticket cannot settle. The `hcgf-run/` prefix is reserved. External outcome IDs use exact history within a progress epoch, so prefer numbered run tickets for long play. Migration preserves the most recent ID available in schema 3. Older IDs that were never recorded cannot be reconstructed.
+
+## Editor samples
+
+With Boot active, **HCGF → Samples** starts one session of Counter, Merge, Runner or Idle. See [Quickstart](../../Docs/QUICKSTART.md) and `Bootstrap/EditorSampleInstaller.cs`. Each has a distinct game ID. Only Runner and Idle install the mock ad provider. The sample boards share a passive view under `Features/Samples/Scripts`. Each presenter owns its own commands, subscriptions and opening lifetime. Player builds exclude these branches.

@@ -19,7 +19,31 @@
 
 打开 `Assets/Game/Scenes/Boot.unity`，选择 **HCGF → Samples → Play Counter**。点击 +1，停止运行，再次选择同一菜单，确认数字保留。该入口仅在编辑器有效，使用独立的存档空间。普通 Play 仍进入完整游戏。
 
-依次阅读 `CounterEntry`、`CounterView`、`CounterPresenter` 和 `CounterModel`，再看 [GameLifetimeScope](../Assets/Game/Bootstrap/GameLifetimeScope.cs) 的计数器分支。
+依次阅读 `CounterEntry`、`CounterView`、`CounterPresenter` 和 `CounterModel`。在 [EditorSampleInstaller](../Assets/Game/Bootstrap/EditorSampleInstaller.cs) 中对照每种玩法实际安装的模块。
+
+### 按玩法选择起点
+
+在 Boot 场景通过 **HCGF → Samples** 启动。每个示例使用独立存档。示例中的广告由编辑器模拟，三种玩法都不接入支付。
+
+| 菜单 | 先试什么 | 重点代码 |
+| --- | --- | --- |
+| Play Merge | 选择同一行或列的两个相同数字，合成 32。尝试撤销、重做和重新进入 | `MergeBoard` 保存棋盘，撤销栈只属于当前会话 |
+| Play Runner | 左右换道避开红格，每 5 行记录进度。碰撞后可看一次广告从检查点复活 | `RelayRun` 将复活标记与广告记录一起提交 |
+| Play Idle | 收取面粉、升级磨坊、将最近一次收获翻倍。最多累计 8 小时 | `MillService` 先按旧等级结算，再在同一批次扣费升级 |
+
+### 选择模块组合
+
+用 `python3 Tools/verify_combinations.py --list` 查看实际依赖，按需从下列组合起步。示例菜单在完整仓库内选择安装项。裁剪测试会另建只包含所选模块的工程。
+
+| 需求 | 验证组合 |
+| --- | --- |
+| 只需启动流程或自定义资源 | `core`、`custom-assets` |
+| 本地进度或独立运营活动 | `merge`、`liveops` |
+| 仅广告或仅支付 | `iaa`、`iap` |
+| 无商业化的账号和云存档 | `online` |
+| 广告、支付、经济和云存档并用 | `hybrid` |
+
+例如，执行 `python3 Tools/verify_combinations.py --case iaa --case hybrid` 验证迁移两端的依赖组合。继续沿用原游戏 ID、玩家命名空间和历史存档。接入支付前单独验证账号绑定、历史交易核对和待处理订单恢复。合并前省略 `--case` 运行全部组合。
 
 ## 2. 运行内置混合休闲起步游戏（2 分钟）
 

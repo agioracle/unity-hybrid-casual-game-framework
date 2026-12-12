@@ -62,6 +62,7 @@ namespace HCGF.Purchases
     {
         private const string Kind = "hcgf.authority.operation";
         private readonly ISaveService _save;
+        private readonly OwnedSaveWriter _writer;
         private readonly IPlayerSession _session;
         private readonly IAuthoritativeTransport _transport;
         private readonly IPurchaseFulfillmentPlanner _planner;
@@ -70,6 +71,7 @@ namespace HCGF.Purchases
         [UnityEngine.Scripting.Preserve]
         public AuthoritativeOperations(ISaveService save, IPlayerSession session, IAuthoritativeTransport transport, IPurchaseFulfillmentPlanner planner)
         { _save = save ?? throw new ArgumentNullException(nameof(save)); _session = session ?? throw new ArgumentNullException(nameof(session));
+            _writer = new OwnedSaveWriter(save, session);
             _transport = transport ?? throw new ArgumentNullException(nameof(transport)); _planner = planner ?? throw new ArgumentNullException(nameof(planner)); }
         public UniTask<OperationResult> ExecuteAsync(string action, string payload = "", CancellationToken cancellationToken = default)
         {
@@ -82,7 +84,8 @@ namespace HCGF.Purchases
             var request = new AuthoritativeRequest { operationId = Guid.NewGuid().ToString("N"), ownerScope = _session.Current.Scope.StorageId,
                 baseRevision = AuthorityMirror.Revision(_save), action = action, payload = payload };
             var record = new AuthoritativeOperationRecord { request = request };
-            var batch = _save.BeginBatch(); Put(batch, record); var committed = _save.Commit(batch);
+            var batch = _save.BeginBatch(); Put(batch, record); var committed = _writer.Commit(batch);
+            if (committed.Status == SaveCommitStatus.Indeterminate) return UniTask.FromResult(Pending(request.operationId));
             if (committed.Status != SaveCommitStatus.Committed) return UniTask.FromResult(committed.ToOperationResult());
             return Start(record, false, cancellationToken);
         }
@@ -101,6 +104,10 @@ namespace HCGF.Purchases
         public UniTask<OperationResult> RecoverAsync(CancellationToken cancellationToken = default)
         {
             if (cancellationToken.IsCancellationRequested) return UniTask.FromResult(new OperationResult(OperationStatus.Cancelled));
+            var owner = _session.Current;
+            if (!_busy && !_stopping && owner.IsAuthenticated && _writer.RetryPending() is SaveCommitResult retry &&
+                retry.Status != SaveCommitStatus.Committed) return UniTask.FromResult(Pending(null));
+            if (!_session.IsCurrent(owner)) return UniTask.FromResult(new OperationResult(OperationStatus.Unavailable));
             if (!Ready()) return UniTask.FromResult(new OperationResult(OperationStatus.Unavailable));
             var pending = _save.CommittedSnapshot.recovery.Find(r => r.kind == Kind && r.blocksReset);
             if (pending == null) return UniTask.FromResult(new OperationResult(OperationStatus.Completed));
@@ -134,7 +141,7 @@ namespace HCGF.Purchases
                 var mirror = new PurchaseAuthorityReceipt { ownerScope = receipt.ownerScope, revision = receipt.revision, snapshot = receipt.snapshot, receiptId = id };
                 if (!AuthorityMirror.Prepare(_save, batch, mirror, _planner)) return Pending(id);
                 if (!readOnly) { record.receipt = receipt; Put(batch, record); }
-                var committed = _save.Commit(batch);
+                var committed = _writer.Commit(batch);
                 if (committed.Status != SaveCommitStatus.Committed) return Pending(id);
                 return new OperationResult(readOnly || receipt.status == "Applied" ? OperationStatus.Completed : OperationStatus.Rejected,
                     readOnly ? null : receipt.status, id);

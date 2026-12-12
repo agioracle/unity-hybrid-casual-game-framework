@@ -79,6 +79,8 @@ namespace HCGF.Save
         private PlayerSessionSnapshot _owner;
         private bool _loading;
         private bool _stopping;
+        private bool _drained;
+        private string _pendingLocal;
         private bool _disposed;
         private bool _loadFailed;
         private bool _autoSaveStarted;
@@ -90,6 +92,8 @@ namespace HCGF.Save
 #if UNITY_EDITOR
         internal int SnapshotCloneCount => _journal.CloneCount;
 #endif
+        internal string PendingCommitId => _journal?.PendingCommitId;
+        internal int RemainingBytes => _journal?.RemainingBytes ?? 0;
         internal bool CanWrite => IsLoaded && !_loading && !_stopping && !RecoveryRequired &&
             !_journal.BlocksWrites && !_commits.IsBusy && _session.IsCurrent(_owner);
 
@@ -213,6 +217,47 @@ namespace HCGF.Save
             finally { _loading = false; }
         }
         public SaveBatch BeginBatch() { RequireCurrent(); return _commits.BeginBatch(); }
+
+        /// <summary>
+        /// Capture one local operation before an asynchronous provider call. The returned function
+        /// prepares a fresh draft only at settlement, including during an orderly shutdown drain.
+        /// A definite rejection is retryable. An ambiguous write can only replay its original bytes.
+        /// </summary>
+        public Func<OperationResult> DeferLocalCommit(Func<SaveBatch, bool> prepare)
+        {
+            RequireCurrent();
+            if (prepare == null) throw new ArgumentNullException(nameof(prepare));
+            var journal = _journal;
+            var epoch = journal.CommittedEpoch;
+            var owner = _owner;
+            string submitted = null;
+            var busy = false;
+            return () =>
+            {
+                EnsureAlive();
+                if (_drained || journal != _journal || !_session.IsCurrent(owner) || epoch != journal.CommittedEpoch)
+                    return new OperationResult(OperationStatus.Cancelled, "owner_changed");
+                if (busy || journal.BlocksWrites) return new OperationResult(OperationStatus.Unavailable);
+                if (_stopping && RecoveryRequired) RecoverLocalForShutdown();
+                if (RecoveryRequired) return new OperationResult(OperationStatus.PendingRecovery, receipt: submitted);
+                if (submitted != null) return new OperationResult(OperationStatus.Completed, receipt: submitted);
+                busy = true;
+                try
+                {
+                    var batch = _commits.BeginBatch();
+                    if (!prepare(batch)) return new OperationResult(OperationStatus.Rejected, "plan_rejected");
+                    if (batch.Sync != null || batch.RemoteEntries != null || batch.RecoveryRecord != null || batch.RecoveryRecords.Count > 0)
+                        throw new InvalidOperationException("Deferred commits only support local model edits.");
+                    if (_drained || journal != _journal || !_session.IsCurrent(owner) || epoch != journal.CommittedEpoch)
+                        return new OperationResult(OperationStatus.Cancelled, "owner_changed");
+                    var result = CommitLocal(batch);
+                    if (result.Status != SaveCommitStatus.NotCommitted) submitted = result.CommitId;
+                    return result.ToOperationResult();
+                }
+                finally { busy = false; }
+            };
+        }
+
         public SaveCommitResult Commit(SaveBatch batch)
         {
             RequireCurrent();
@@ -226,8 +271,11 @@ namespace HCGF.Save
         private SaveCommitResult CommitLocal(SaveBatch batch, bool all = false, bool reset = false)
         {
             var result = _commits.Commit(batch, all, reset);
-            if (result.Status == SaveCommitStatus.Indeterminate && !_stopping)
-                RetryLocalAsync(_journal, result.CommitId, _cts.Token).Forget();
+            if (result.Status == SaveCommitStatus.Indeterminate)
+            {
+                _pendingLocal = result.CommitId;
+                if (!_stopping) RetryLocalAsync(_journal, result.CommitId, _cts.Token).Forget();
+            }
             return result;
         }
 
@@ -256,9 +304,16 @@ namespace HCGF.Save
         public SaveCommitResult RecoverPending()
         {
             RequireCurrent(allowRecovery: true);
+            return RecoverCandidate();
+        }
+        private SaveCommitResult RecoverCandidate()
+        {
             var result = _commits.Recover();
             if (result.Status == SaveCommitStatus.Committed)
+            {
+                if (_pendingLocal == result.CommitId) _pendingLocal = null;
                 _bus.Publish(new LocalSaveRecoveredEvent(result.CommitId));
+            }
             return result;
         }
         public void SaveDirty()
@@ -366,8 +421,15 @@ namespace HCGF.Save
         public void StopAccepting() { _stopping = true; _cts.Cancel(); }
         public UniTask DrainAsync()
         {
+            RecoverLocalForShutdown();
             FlushForShutdown();
+            _drained = true;
             return UniTask.CompletedTask;
+        }
+        private void RecoverLocalForShutdown()
+        {
+            if (_pendingLocal != null && _pendingLocal == PendingCommitId && _session.IsCurrent(_owner))
+                RequireCommitted(RecoverCandidate());
         }
         private void FlushForShutdown()
         {

@@ -34,8 +34,10 @@ namespace Game.Tests
         private sealed class DelayedResultAds : IAdsService
         {
             public UniTaskCompletionSource<AdResult> Delayed;
+            public int Shows;
             public bool IsRewardedReady(string p = "default") => true;
-            public UniTask<AdResult> ShowRewardedAsync(string p = "default", CancellationToken cancellationToken = default) => Delayed?.Task ?? UniTask.FromResult(AdResult.Rewarded);
+            public UniTask<AdResult> ShowRewardedAsync(string p = "default", CancellationToken cancellationToken = default)
+            { Shows++; return Delayed?.Task ?? UniTask.FromResult(AdResult.Rewarded); }
             public UniTask<AdResult> ShowInterstitialAsync(string p = "default", CancellationToken cancellationToken = default) => UniTask.FromResult(AdResult.Dismissed);
             public UniTask<AdResult> TryShowInterstitialAsync(string p = "default", CancellationToken cancellationToken = default) => ShowInterstitialAsync(p, cancellationToken);
             public void ShowBanner(string p = "default") { }
@@ -59,6 +61,102 @@ namespace Game.Tests
             b.Register<ResultRewardService>(Lifetime.Singleton).As<IResultRewardService>();
             var root = b.Build(); root.Resolve<ISaveService>().LoadAll(); return root;
         }
+        [Test]
+        public void Result_RunTicketSurvivesFailedCommitButCannotCrossRestartResetOrReplacement()
+        {
+            var storage = new InMemoryKeyValueStorage();
+            string id;
+            using (var root = ResultScope(storage, new RewardRecorder()))
+            {
+                var progress = root.Resolve<IProgressionService>();
+                var model = root.Resolve<ProgressionModel>();
+                var abandoned = model.BeginAttempt();
+                id = model.BeginAttempt();
+                Assert.AreEqual(OperationStatus.Rejected, progress.CompleteLevelAsync(new LevelOutcomeArgs(true, 50, abandoned)).GetAwaiter().GetResult().Status);
+                storage.NextWrite = SaveCommitStatus.NotCommitted;
+                var result = new LevelOutcomeArgs(true, 50, id);
+                Assert.IsFalse(progress.CompleteLevelAsync(result).GetAwaiter().GetResult().Succeeded);
+                storage.NextWrite = SaveCommitStatus.Committed;
+                Assert.IsTrue(progress.CompleteLevelAsync(result).GetAwaiter().GetResult().Succeeded);
+                Assert.IsTrue(progress.CompleteLevelAsync(result).GetAwaiter().GetResult().Succeeded);
+                var next = new LevelOutcomeArgs(false, 0, model.BeginAttempt());
+                Assert.IsTrue(progress.CompleteLevelAsync(next).GetAwaiter().GetResult().Succeeded);
+                Assert.AreEqual(50, root.Resolve<InventoryModel>().Get(ItemIds.Coin));
+            }
+            using var restarted = ResultScope(storage, new RewardRecorder());
+            var service = restarted.Resolve<IProgressionService>();
+            Assert.AreEqual(OperationStatus.Rejected, service.CompleteLevelAsync(new LevelOutcomeArgs(true, 50, id)).GetAwaiter().GetResult().Status);
+            var old = restarted.Resolve<ProgressionModel>().BeginAttempt();
+            var save = restarted.Resolve<ISaveService>();
+            Assert.AreEqual(SaveCommitStatus.Committed, save.ResetProgress(restarted.Resolve<IPlayerSession>().Current.Scope, save.CommittedSnapshot.epoch).Status);
+            Assert.AreEqual(OperationStatus.Rejected, service.CompleteLevelAsync(new LevelOutcomeArgs(true, 50, old)).GetAwaiter().GetResult().Status);
+            Assert.AreNotEqual(old, restarted.Resolve<ProgressionModel>().BeginAttempt());
+        }
+
+        [Test]
+        public void Result_V3UpgradePreservesLastClaimAndRejectsReplayAfterAnotherResult()
+        {
+            var storage = new InMemoryKeyValueStorage();
+            using (ResultScope(storage, new RewardRecorder())) { }
+            var journal = new SnapshotJournal(storage, new TestPlayerSession().Current.Scope, SaveSettings.DefaultIntegritySalt);
+            journal.Load();
+            var snapshot = journal.CreateCandidate();
+            var entry = snapshot.entries.Find(e => e.saveKey == "game.progression");
+            entry.schemaVersion = 3;
+            entry.payload = @"{""version"":3,""currentLevel"":2,""highestUnlockedLevel"":2,""lastOutcomeId"":""old"",""lastOutcomeWon"":true,""lastOutcomeCoins"":5,""adRewardClaimed"":true}";
+            Assert.AreEqual(SaveCommitStatus.Committed, journal.Commit(snapshot).Status);
+            using var root = ResultScope(storage, new RewardRecorder());
+            Assert.IsTrue(root.Resolve<IResultRewardService>().HasAdReward("old"));
+            var progress = root.Resolve<IProgressionService>();
+            Assert.IsTrue(progress.CompleteLevelAsync(new LevelOutcomeArgs(true, 7, "new")).GetAwaiter().GetResult().Succeeded);
+            Assert.AreEqual(OperationStatus.Rejected, progress.CompleteLevelAsync(new LevelOutcomeArgs(true, 5, "old")).GetAwaiter().GetResult().Status);
+            Assert.AreEqual(7, root.Resolve<InventoryModel>().Get(ItemIds.Coin));
+        }
+
+        [Test]
+        public void Result_InterleavedReplayAfterRestartCannotPayOrReplaceLatestOutcome()
+        {
+            var storage = new InMemoryKeyValueStorage();
+            var a = new LevelOutcomeArgs(true, 50, "A");
+            var b = new LevelOutcomeArgs(true, 50, "B");
+            using (var root = ResultScope(storage, new RewardRecorder()))
+            {
+                var progress = root.Resolve<IProgressionService>();
+                Assert.IsTrue(progress.CompleteLevelAsync(a).GetAwaiter().GetResult().Succeeded);
+                Assert.IsTrue(progress.CompleteLevelAsync(b).GetAwaiter().GetResult().Succeeded);
+            }
+            using var restarted = ResultScope(storage, new RewardRecorder());
+            var writes = storage.Writes;
+            var service = restarted.Resolve<IProgressionService>();
+            Assert.AreEqual(OperationStatus.Rejected, service.CompleteLevelAsync(a).GetAwaiter().GetResult().Status);
+            Assert.AreEqual(OperationStatus.Rejected, service.CompleteLevelAsync(new LevelOutcomeArgs(true, 99, "A")).GetAwaiter().GetResult().Status);
+            Assert.AreEqual(100, restarted.Resolve<InventoryModel>().Get(ItemIds.Coin));
+            Assert.AreEqual(3, restarted.Resolve<ProgressionModel>().CurrentLevel.CurrentValue);
+            Assert.IsTrue(service.CompleteLevelAsync(b).GetAwaiter().GetResult().Succeeded);
+            Assert.AreEqual(writes, storage.Writes);
+        }
+
+        [Test]
+        public void Result_ConfirmedAdSurvivesWriteRejectionAndNextOutcome()
+        {
+            var storage = new InMemoryKeyValueStorage();
+            var ads = new DelayedResultAds();
+            using var root = ResultScope(storage, new RewardRecorder(), ads);
+            var progress = root.Resolve<IProgressionService>();
+            var rewards = root.Resolve<IResultRewardService>();
+            Assert.IsTrue(progress.CompleteLevelAsync(new LevelOutcomeArgs(true, 50, "A")).GetAwaiter().GetResult().Succeeded);
+            storage.NextWrite = SaveCommitStatus.NotCommitted;
+            Assert.IsFalse(rewards.ClaimAdAsync("A").GetAwaiter().GetResult().Succeeded);
+            storage.NextWrite = SaveCommitStatus.Committed;
+            Assert.IsTrue(progress.CompleteLevelAsync(new LevelOutcomeArgs(true, 80, "B")).GetAwaiter().GetResult().Succeeded);
+            Assert.IsTrue(rewards.ClaimAdAsync("B").GetAwaiter().GetResult().Succeeded);
+            Assert.AreEqual(390, root.Resolve<InventoryModel>().Get(ItemIds.Coin));
+            Assert.AreEqual(2, ads.Shows);
+            Assert.AreEqual(2, root.Resolve<QuestTrackerModel>().Quests[0].progress);
+            Assert.IsTrue(rewards.HasAdReward("B"));
+            Assert.IsTrue(root.Resolve<MonetizationModel>().HasRewardedOperation("result:A"));
+        }
+
         [Test]
         public void Result_LateAdForPreviousOutcomeStillCommitsOnceWithoutBlockingNextReward()
         {

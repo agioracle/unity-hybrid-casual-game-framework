@@ -116,6 +116,22 @@ class VerificationTests(unittest.TestCase):
         (self.project/'Assets/Game').symlink_to(self.root,target_is_directory=True)
         with self.assertRaises(v.Blocked):v.preflight(self.root,'wechat',False)
 
+    def test_editor_timings_preserve_missing_allocation_counter_and_do_not_mask_failures(self):
+        p = self.root / 'results.xml'
+        p.write_text("""<test-run result="Failed" total="3" passed="2" failed="1" skipped="0">
+            <test-case><output><![CDATA[
+snapshot_kib=64 backend=memory samples=100 p50_ms=1.002 p95_ms=2.000 p99_ms=3.004 median_bytes=unavailable
+]]></output></test-case>
+            <test-case><output>snapshot_kib=256 backend=file samples=100 p50_ms=10.0 p95_ms=20.0 p99_ms=30.0 median_bytes=700</output></test-case>
+            </test-run>""")
+        check = v.test_result(p, 0)
+        self.assertEqual('Failed', check['status'])
+        memory, disk = check['snapshotTimings']
+        self.assertIsNone(memory['medianAllocatedBytes'])
+        self.assertEqual(3.004, memory['p99Ms'])
+        self.assertEqual('file', disk['backend'])
+        self.assertEqual(700, disk['medianAllocatedBytes'])
+
     def test_missing_zero_skipped_failed_results_never_pass(self):
         p=self.root/'results.xml'
         self.assertEqual('NotRun',v.test_result(p,0)['status'])

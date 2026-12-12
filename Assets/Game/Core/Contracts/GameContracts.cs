@@ -58,6 +58,12 @@ namespace Game.Core
         int BestWinStreak { get; }
     }
 
+    /// <summary>Optional run identity for a local, single-active-run game. Capture once when entering gameplay.</summary>
+    public interface ILevelAttemptSource
+    {
+        string BeginAttempt();
+    }
+
     /// <summary>Game-specific level completion domain service.</summary>
     public interface IProgressionService
     {

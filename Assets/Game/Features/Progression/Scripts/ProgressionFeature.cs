@@ -1,8 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using HCGF.Core;
-using System.Collections.Generic;
 using Game.Core;
 using HCGF.Core.Events;
 using HCGF.Platform;
@@ -19,7 +19,7 @@ namespace Game.Features.Progression
     [Serializable]
     public sealed class ProgressionSaveDto
     {
-        public int version = 3;
+        public int version = 4;
         public int currentLevel = 1;
         public int highestUnlockedLevel = 1;
         public int winStreak;
@@ -29,14 +29,17 @@ namespace Game.Features.Progression
         public long lastOutcomeCoins;
         public bool adRewardClaimed;
         public bool shareRewardClaimed;
+        public string runSeries;
+        public long settledRun;
+        public List<string> externalOutcomes = new List<string>();
     }
 
     /// <summary>
     /// Concrete game linear stage progression &amp; win-streak model (Tier 3).
-    /// Demonstrates <see cref="SaveableModel{TData}.Migrate"/> for backward-compatible schema upgrades (v1 -&gt; v2).
+    /// Migrates legacy streaks and claim IDs while retaining a compact sequence for new runs.
     /// </summary>
     [UnityEngine.Scripting.Preserve]
-    public sealed class ProgressionModel : SaveableModel<ProgressionSaveDto>, IPlayerProgression, IDisposable
+    public sealed class ProgressionModel : SaveableModel<ProgressionSaveDto>, IPlayerProgression, ILevelAttemptSource, IDisposable
     {
         private readonly ReactiveProperty<int> _currentLevel = new ReactiveProperty<int>(1);
         private readonly ReactiveProperty<int> _winStreak = new ReactiveProperty<int>(0);
@@ -52,6 +55,29 @@ namespace Game.Features.Progression
         public int HighestUnlockedLevel => Data.highestUnlockedLevel;
         public int BestWinStreak => Data.bestWinStreak;
 
+        private const string RunPrefix = "hcgf-run/";
+        private string _issuedId;
+        private long _issuedNumber;
+        private string _issuedSeries;
+
+        // Only an issued run can settle. Closing a result window cannot issue another ID.
+        public string BeginAttempt()
+        {
+            // Issuance is transient. Only the domain commit may change persisted progress.
+            if (HasSnapshot && !CanMutate) throw new InvalidOperationException("Progress is not writable.");
+            _issuedSeries = string.IsNullOrEmpty(Data.runSeries) ? Guid.NewGuid().ToString("N") : Data.runSeries;
+            _issuedNumber = checked(Math.Max(_issuedNumber, Data.settledRun) + 1);
+            _issuedId = RunPrefix + _issuedSeries + "/" + _issuedNumber.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return _issuedId;
+        }
+
+        internal bool CanSettle(string id)
+        {
+            if (id.StartsWith(RunPrefix, StringComparison.Ordinal))
+                return id == _issuedId && _issuedNumber > Data.settledRun;
+            return !Data.externalOutcomes.Contains(id);
+        }
+
         internal string LastOutcomeId => Data.lastOutcomeId;
         internal bool LastOutcomeWon => Data.lastOutcomeWon;
         internal long LastOutcomeCoins => Data.lastOutcomeCoins;
@@ -60,6 +86,12 @@ namespace Game.Features.Progression
         internal void PrepareLevelResult(SaveBatch batch, LevelOutcomeArgs outcome)
         {
             var data = batch.Edit(this);
+            if (outcome.OutcomeId == _issuedId)
+            {
+                data.runSeries = _issuedSeries;
+                data.settledRun = _issuedNumber;
+            }
+            else data.externalOutcomes.Add(outcome.OutcomeId);
             data.lastOutcomeId = outcome.OutcomeId; data.lastOutcomeWon = outcome.Won; data.lastOutcomeCoins = outcome.BaseCoins;
             data.adRewardClaimed = false; data.shareRewardClaimed = false;
             if (outcome.Won)
@@ -71,20 +103,28 @@ namespace Game.Features.Progression
             }
             else data.winStreak = 0;
         }
-        public override int SchemaVersion => 3;
+        public override int SchemaVersion => 4;
         protected override void Migrate(ProgressionSaveDto loaded)
         {
             if (loaded.version > SchemaVersion) throw new NotSupportedException("Future progression schema.");
             if (loaded.version < 2) { loaded.bestWinStreak = Math.Max(loaded.bestWinStreak, loaded.winStreak); loaded.version = 2; }
-            loaded.version = 3;
+            loaded.externalOutcomes ??= new List<string>();
+            if (loaded.version < 4 && !string.IsNullOrEmpty(loaded.lastOutcomeId) && !loaded.externalOutcomes.Contains(loaded.lastOutcomeId))
+                loaded.externalOutcomes.Add(loaded.lastOutcomeId);
+            loaded.version = SchemaVersion;
         }
         protected override void Validate(ProgressionSaveDto data)
         {
+            if (data.settledRun < 0 || (data.settledRun > 0 && !Guid.TryParseExact(data.runSeries, "N", out _)))
+                throw new InvalidOperationException("Invalid run sequence.");
             if (data.currentLevel < 1 || data.highestUnlockedLevel < data.currentLevel || data.winStreak < 0 || data.bestWinStreak < data.winStreak || data.lastOutcomeCoins < 0)
                 throw new InvalidOperationException("Invalid progression state.");
         }
         protected override void OnLoaded()
         {
+            // Installing a reset, account or cloud snapshot invalidates any ticket from the previous state.
+            if (_issuedId != null && (_issuedSeries != Data.runSeries || Data.settledRun >= _issuedNumber))
+                _issuedId = null;
             _currentLevel.Value = Data.currentLevel;
             _winStreak.Value = Data.winStreak;
         }
@@ -123,7 +163,7 @@ namespace Game.Features.Progression
 
         public void CompleteLevel(bool won, long rewardCoins)
         {
-            var result = CompleteLevel(new LevelOutcomeArgs(won, rewardCoins), default);
+            var result = CompleteLevel(new LevelOutcomeArgs(won, rewardCoins, _progression.BeginAttempt()), default);
             if (!result.Succeeded) throw new InvalidOperationException("Level completion unresolved: " + result.Receipt);
         }
         public UniTask<OperationResult> CompleteLevelAsync(LevelOutcomeArgs outcome, CancellationToken ct = default)
@@ -137,6 +177,8 @@ namespace Game.Features.Progression
             if (_progression.LastOutcomeId == outcome.OutcomeId)
                 return new OperationResult(_progression.LastOutcomeWon == outcome.Won && _progression.LastOutcomeCoins == outcome.BaseCoins
                     ? OperationStatus.Completed : OperationStatus.Rejected, "outcome_replay");
+            if (!_progression.CanSettle(outcome.OutcomeId))
+                return new OperationResult(OperationStatus.Rejected, "stale_outcome");
             var finishedLevel = _progression.CurrentLevel.CurrentValue;
             var batch = _save.BeginBatch();
             _progression.PrepareLevelResult(batch, outcome);

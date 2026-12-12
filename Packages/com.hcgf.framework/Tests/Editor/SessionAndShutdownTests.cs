@@ -59,6 +59,28 @@ namespace HCGF.Tests
             Assert.AreEqual(PlayerSessionState.RecoveryRequired, session.Current.State);
         }
         [Test]
+        public void ShutdownFreezesTransitionsAndPreservesIdentityUntilConsumersDrain()
+        {
+            var builder = new ContainerBuilder();
+            new HCGF.Core.CoreInstaller().Install(builder);
+            builder.RegisterInstance<IKeyValueStorage>(new Storage());
+            new SessionInstaller(new SessionSettings("game", "wechat")).Install(builder);
+            var gate = new UniTaskCompletionSource();
+            builder.Register(_ => new ShutdownStep("consumer", 1001, () => { }, () => gate.Task), Lifetime.Transient);
+            using var root = builder.Build();
+            var session = root.Resolve<PlayerSession>();
+            session.InitializeLocal();
+            var owner = session.Current;
+            var task = root.Resolve<IShutdownCoordinator>().ShutdownAsync();
+            Assert.IsTrue(session.IsCurrent(owner));
+            Assert.Throws<InvalidOperationException>(() => session.BeginTransition());
+            gate.TrySetResult();
+            task.GetAwaiter().GetResult();
+            Assert.IsFalse(session.IsCurrent(owner));
+            Assert.AreEqual(PlayerSessionState.Stopped, session.Current.State);
+        }
+
+        [Test]
         public void ShutdownStopsAllBeforeDrainingInDependencyOrderAndRetriesFailure()
         {
             var trace = new List<string>(); var fail = true;

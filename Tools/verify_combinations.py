@@ -17,6 +17,7 @@ CASES = {
     'merge': (['Core', 'Bootstrap', 'Session', 'Save'], [], ['SaveFixture', 'MergeTests']),
     'iap': (['Core', 'Bootstrap', 'Session', 'Save', 'Purchases'], ['Monetization/Entitlements'], ['SaveFixture', 'IapTests']),
     'liveops': (['Core', 'Bootstrap', 'Session', 'Save'], ['LiveOps'], ['SaveFixture', 'LiveOpsTests']),
+    'online': (['Core', 'Bootstrap', 'Session', 'Save', 'Network', 'Cloud'], [], ['SaveFixture', 'OnlineTests']),
     'hybrid': (['Core', 'Bootstrap', 'Session', 'Save', 'Platform', 'RemoteConfig', 'Purchases', 'Cloud', 'Network'], ['Monetization', 'Economy'], ['SaveFixture', 'IaaTests', 'IapTests', 'HybridTests', 'IdleTests']),
 }
 BASE_PACKAGES = {'com.cysharp.unitask': '2.5.10', 'jp.hadashikick.vcontainer': '1.17.0', 'com.unity.test-framework': '1.1.33', 'com.unity.ext.nunit': '1.0.6'}
@@ -74,11 +75,21 @@ def prepare(name, stamp, modules, kits, fixtures):
 
 
 def main():
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--case', dest='cases', action='append', choices=CASES, help='Repeat for a subset. Omit for the full matrix.')
+    parser.add_argument('--list', action='store_true', help='List compositions without starting Unity.')
+    args = parser.parse_args()
+    selected = list(dict.fromkeys(args.cases or CASES))
+    if args.list:
+        for name in selected:
+            modules, kits, _ = CASES[name]
+            print(name, ' + '.join(modules + kits), sep=': ')
+        return 0
     stamp = str(time.time_ns()); evidence = ROOT / 'IsolatedProjects/VerificationLogs' / ('combinations-' + stamp); evidence.mkdir(parents=True)
     results = []
     try:
-        for name, (modules, kits, fixtures) in CASES.items():
+        for name in selected:
+            modules, kits, fixtures = CASES[name]
             project = prepare(name, stamp, modules, kits, fixtures)
             print('Running physical composition:', name, flush=True)
             output = evidence / (name + '.xml')
@@ -89,8 +100,8 @@ def main():
             print(json.dumps(result), flush=True)
     except (Exception, KeyboardInterrupt) as error:
         results.append({'status': 'Failed', 'error': str(error)})
-    passed = len(results) == len(CASES) and all(r['status'] == 'Passed' for r in results)
-    (evidence / 'report.json').write_text(json.dumps({'status': 'Passed' if passed else 'Failed', 'checks': results}, indent=2) + '\n')
+    passed = len(results) == len(selected) and all(r['status'] == 'Passed' for r in results)
+    (evidence / 'report.json').write_text(json.dumps({'status': 'Passed' if passed else 'Failed', 'fullMatrix': set(selected) == set(CASES), 'selected': selected, 'checks': results}, indent=2) + '\n')
     print('Evidence:', evidence, flush=True)
     return 0 if passed else 1
 

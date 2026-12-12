@@ -77,7 +77,7 @@ namespace Game.Features.Result
         protected override UniTask OnOpenAsync(LevelOutcomeArgs args, CancellationToken cancellationToken)
         {
             _args = args;
-            _bus.Subscribe<LocalSaveRecoveredEvent>(_ =>
+            void RefreshClaims()
             {
                 var earned = _rewards.HasAdReward(args.OutcomeId);
                 View.ClaimX3AdButton.interactable = !earned;
@@ -86,6 +86,11 @@ namespace Game.Features.Result
                 var shared = _rewards.HasShareReward(args.OutcomeId);
                 View.ShareVideoButton.interactable = !shared;
                 if (shared) SetButtonText(View.ShareVideoButton, _loc.Get("result.shared"));
+            }
+            _bus.Subscribe<LocalSaveRecoveredEvent>(_ => RefreshClaims()).AddTo(OpenBindings);
+            _bus.Subscribe<RewardedAdCompletedEvent>(e =>
+            {
+                if (e.Placement == "result_x3" && _rewards.HasAdReward(args.OutcomeId)) RefreshClaims();
             }).AddTo(OpenBindings);
             var mult = AdBonusMultiplier;
 
@@ -104,6 +109,7 @@ namespace Game.Features.Result
                 SetButtonText(View.ShareVideoButton, _loc.Format("result.share_video", _rewards.ShareCoins));
             }
 
+            if (_rewards.HasAdReward(args.OutcomeId) || _rewards.HasShareReward(args.OutcomeId)) RefreshClaims();
             if (args.Won)
             {
                 _audio.PlaySfx("Audio/Sfx/reward", 0.75f);

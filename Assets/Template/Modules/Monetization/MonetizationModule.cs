@@ -6,6 +6,7 @@ using HCGF.Config;
 using HCGF.Core;
 using HCGF.Core.Events;
 using HCGF.Core.Identity;
+using HCGF.Core.Storage;
 using HCGF.Platform;
 using HCGF.Save;
 using R3;
@@ -67,10 +68,16 @@ namespace HCGF.Template.Monetization
         private bool _rewardBusy;
         private bool _stopping;
         private UniTaskCompletionSource _rewardIdle;
-        private string _observedReward;
-        private PlayerSessionSnapshot _rewardOwner;
-        private long _rewardEpoch;
-        private Func<SaveBatch, bool> _rewardPlan;
+        // A successful SDK callback belongs to the original session even after its presenter closes.
+        private sealed class ObservedReward
+        {
+            public string Id;
+            public PlayerSessionSnapshot Owner;
+            public long Epoch;
+            public Func<OperationResult> Commit;
+        }
+        private ObservedReward _observed;
+        private readonly CancellationTokenSource _lifetime = new CancellationTokenSource();
         private readonly IDisposable _entitlementSubscription;
         private readonly MonetizationModel _model;
         private readonly MonetizationSettings _settings;
@@ -115,42 +122,100 @@ namespace HCGF.Template.Monetization
                 return new OperationResult(OperationStatus.Rejected, "reward_plan_required");
             if (ct.IsCancellationRequested) return new OperationResult(OperationStatus.Cancelled);
             if (_stopping || _rewardBusy || !_save.IsLoaded || !_session.Current.IsReady) return new OperationResult(OperationStatus.Unavailable);
-            if (_observedReward != null && _model.HasRewardedOperation(_observedReward)) { _observedReward = null; _rewardPlan = null; }
             if (_model.HasRewardedOperation(operationId)) return new OperationResult(OperationStatus.Completed, receipt: operationId);
             if (_save.RecoveryRequired) return new OperationResult(OperationStatus.PendingRecovery, receipt: operationId);
-            if (_observedReward != null && (!_session.IsCurrent(_rewardOwner) || _save.CommittedSnapshot.epoch != _rewardEpoch)) _observedReward = null;
-            if (_observedReward != null && _observedReward != operationId) return new OperationResult(OperationStatus.PendingRecovery, "retry_observed_reward", _observedReward);
-            _rewardBusy = true; _rewardIdle = new UniTaskCompletionSource();
+            var owner = _session.Current;
+            var epoch = _save.CommittedSnapshot.epoch;
+            _rewardBusy = true;
+            _rewardIdle = new UniTaskCompletionSource();
             try
             {
-                if (_observedReward == null)
+                if (_observed != null)
                 {
-                    _rewardOwner = _session.Current; _rewardEpoch = _save.CommittedSnapshot.epoch; _rewardPlan = prepareReward;
-                    var result = await _ads.ShowRewardedAsync(placement, ct);
-                    if (_stopping || !_session.IsCurrent(_rewardOwner) || _save.CommittedSnapshot.epoch != _rewardEpoch)
-                        return new OperationResult(OperationStatus.Cancelled, "owner_changed");
-                    if (result != AdResult.Rewarded) return new OperationResult(OperationStatus.Rejected, "ad_not_rewarded");
-                    _observedReward = operationId;
+                    var previous = _observed;
+                    if (!Owns(previous) || _model.HasRewardedOperation(previous.Id)) _observed = null;
+                    else
+                    {
+                        var recovered = Settle(previous);
+                        if (previous.Id == operationId) return recovered;
+                        if (!recovered.Succeeded)
+                            return new OperationResult(OperationStatus.Unavailable, "retry_observed_reward", previous.Id);
+                        // Commit notifications may have switched owners, closed the UI or changed eligibility.
+                        if (_stopping || ct.IsCancellationRequested || !_session.IsCurrent(owner) || _save.CommittedSnapshot.epoch != epoch)
+                            return new OperationResult(OperationStatus.Cancelled);
+                        if (_save.RecoveryRequired) return new OperationResult(OperationStatus.Unavailable);
+                    }
                 }
-                // A different write can become ambiguous while the SDK is presenting the ad.
-                if (_save.RecoveryRequired) return new OperationResult(OperationStatus.PendingRecovery, receipt: operationId);
-                // UI cancellation after the SDK reward never cancels this synchronous durable commit.
-                var batch = _save.BeginBatch();
-                if (!_rewardPlan(batch)) return new OperationResult(OperationStatus.Rejected, "reward_plan_rejected");
-                _model.PrepareRewarded(batch, operationId);
-                batch.NotifyAfterCommit(() =>
+
+                var reward = new ObservedReward { Id = operationId, Owner = owner, Epoch = epoch };
+                bool Prepare(SaveBatch batch)
                 {
-                    if (_settings.resetInterstitialCooldownOnRewarded) _lastInterstitialAnchorUtc = _time.UtcNowSeconds;
-                    _bus.Publish(new RewardedAdCompletedEvent(placement));
-                    _analytics.Track("ad_reward_claimed", new Dictionary<string, object> { ["placement"] = placement ?? string.Empty, ["total_watched"] = _model.RewardedAdsWatched.CurrentValue });
-                });
-                var committed = _save.Commit(batch).ToOperationResult();
-                if (committed.Succeeded) _observedReward = null;
-                return committed;
+                    if (!prepareReward(batch)) return false;
+                    _model.PrepareRewarded(batch, operationId);
+                    batch.NotifyAfterCommit(() =>
+                    {
+                        if (_settings.resetInterstitialCooldownOnRewarded) _lastInterstitialAnchorUtc = _time.UtcNowSeconds;
+                        _bus.Publish(new RewardedAdCompletedEvent(placement));
+                        _analytics.Track("ad_reward_claimed", new Dictionary<string, object> { ["placement"] = placement ?? string.Empty, ["total_watched"] = _model.RewardedAdsWatched.CurrentValue });
+                    });
+                    return true;
+                }
+                reward.Commit = _save is SaveService local ? local.DeferLocalCommit(Prepare) : () => CommitCustom(Prepare);
+                var result = await _ads.ShowRewardedAsync(placement, ct);
+                if (!Owns(reward))
+                    return new OperationResult(OperationStatus.Cancelled, "owner_changed");
+                if (result != AdResult.Rewarded) return new OperationResult(OperationStatus.Rejected, "ad_not_rewarded");
+                _observed = reward;
+                var settlement = Settle(reward);
+                if (!_stopping && settlement.Status == OperationStatus.PendingRecovery)
+                    RetryObservedAsync(reward, _lifetime.Token).Forget();
+                return settlement;
             }
             catch (OperationCanceledException) { return new OperationResult(OperationStatus.Cancelled); }
             finally { _rewardBusy = false; _rewardIdle.TrySetResult(); }
         }
+
+        private bool Owns(ObservedReward reward) => _session.IsCurrent(reward.Owner) && _save.CommittedSnapshot.epoch == reward.Epoch;
+
+        private OperationResult CommitCustom(Func<SaveBatch, bool> prepare)
+        {
+            if (_save.RecoveryRequired) return new OperationResult(OperationStatus.PendingRecovery);
+            var batch = _save.BeginBatch();
+            return prepare(batch) ? _save.Commit(batch).ToOperationResult() : new OperationResult(OperationStatus.Rejected, "plan_rejected");
+        }
+
+        private OperationResult Settle(ObservedReward reward)
+        {
+            var result = reward.Commit();
+            if (result.Succeeded) _observed = null;
+            if (result.Reason == "plan_rejected") return new OperationResult(OperationStatus.Rejected, "reward_plan_rejected");
+            // A definite storage rejection leaves no candidate. Retry the original plan, never the SDK.
+            if (result.Status == OperationStatus.Rejected)
+                return new OperationResult(OperationStatus.PendingRecovery, "reward_not_persisted", reward.Id);
+            if (result.Status == OperationStatus.PendingRecovery && result.Receipt == null)
+                return new OperationResult(OperationStatus.PendingRecovery, receipt: reward.Id);
+            return result;
+        }
+
+        private async UniTask RetryObservedAsync(ObservedReward reward, CancellationToken ct)
+        {
+            for (var delay = 1; ; delay = Math.Min(30, delay * 2))
+            {
+                if (await UniTask.Delay(TimeSpan.FromSeconds(delay), ignoreTimeScale: true, cancellationToken: ct).SuppressCancellationThrow()) return;
+                if (_stopping || _observed != reward) return;
+                if (!Owns(reward) || _model.HasRewardedOperation(reward.Id)) { _observed = null; return; }
+                if (_rewardBusy || _save.RecoveryRequired) continue;
+                _rewardBusy = true;
+                _rewardIdle = new UniTaskCompletionSource();
+                try
+                {
+                    if (Settle(reward).Status != OperationStatus.PendingRecovery) return;
+                }
+                catch (Exception error) { Log.Exception(error); return; }
+                finally { _rewardBusy = false; _rewardIdle.TrySetResult(); }
+            }
+        }
+
         public UniTask<OperationResult> PurchaseProductAsync(string productId, CancellationToken ct = default)
             => _purchases?.PurchaseAsync(productId, ct) ?? UniTask.FromResult(new OperationResult(OperationStatus.Unavailable, "purchases_not_installed"));
         public UniTask<OperationResult> RecoverPendingPurchasesAsync(CancellationToken ct = default)
@@ -194,9 +259,16 @@ namespace HCGF.Template.Monetization
             return result;
         }
 
-        public void StopAccepting() => _stopping = true;
-        public UniTask DrainAsync() => _rewardBusy ? _rewardIdle.Task : UniTask.CompletedTask;
-        public void Dispose() { StopAccepting(); _entitlementSubscription.Dispose(); }
+        public void StopAccepting() { if (_stopping) return; _stopping = true; _lifetime.Cancel(); }
+        public async UniTask DrainAsync()
+        {
+            if (_rewardBusy) await _rewardIdle.Task;
+            var reward = _observed;
+            if (reward == null || !Owns(reward) || _model.HasRewardedOperation(reward.Id)) { _observed = null; return; }
+            if (!Settle(reward).Succeeded)
+                throw new InvalidOperationException("An observed reward still requires local settlement.");
+        }
+        public void Dispose() { StopAccepting(); _lifetime.Dispose(); _entitlementSubscription.Dispose(); }
 
         public void ResetInterstitialCooldown() => _lastInterstitialAnchorUtc = _time.UtcNowSeconds;
 

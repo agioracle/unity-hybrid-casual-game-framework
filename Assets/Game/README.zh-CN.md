@@ -20,3 +20,11 @@
 1. 在 Unity `2022.3.62f3` 中打开 `Assets/Game/Scenes/Boot.unity`。
 2. 点击 **Play** 即可体验完整 `Home -> Shop -> Gameplay -> Result` 混合休闲闭环（配置表驱动关卡、中英文实时切换、养成升级、每日签到与任务红点、对象池飘字、可撤销战斗、激励广告三倍奖励、GM 调试浮窗）。
 3. 接入 `Assets/Game/Shared/Prefabs/` 与 `Assets/Game/Features/<Name>/Prefabs/` 下的真实 YooAsset 资源包后，删除 `Bootstrap/GameLifetimeScope.cs` 中的 `RegisterCustomAssetBackend` 覆写即可自动切换至 `YooAssetService`。
+
+## 对局身份
+
+进入玩法时只调用一次 `ILevelAttemptSource.BeginAttempt()`。进度 schema 4 把序列和已结算编号与奖励一起提交。仅当前对局或与最近结果完全相同的重放可成功，已放弃、被替代或重置前的编号不能结算。`hcgf-run/` 为保留前缀。外部 ID 在当前进度周期内逐条保存，长期游玩建议使用编号对局。迁移保留 schema 3 已记录的最后一个 ID，无法还原更早未记录的历史。
+
+## 编辑器示例
+
+打开 Boot 后，通过 **HCGF → Samples** 可单次启动 Counter、Merge、Runner 或 Idle。参见[快速开始](../../Docs/QUICKSTART.zh-CN.md)和 `Bootstrap/EditorSampleInstaller.cs`。各示例使用独立的游戏 ID，只有 Runner 和 Idle 安装模拟广告。三个棋盘示例共用 `Features/Samples/Scripts` 下的被动视图，各自的 Presenter 管理交互、订阅和窗口生命周期。打包时会排除这些分支。

@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using HCGF.Core.Events;
 using HCGF.Core.Storage;
@@ -18,6 +19,80 @@ namespace HCGF.Tests
             public BenchModel(int id) => SaveKey = "bench_" + id;
             public override string SaveKey { get; }
             public int Length => Data.text.Length;
+        }
+
+        // Editor only. File cases include Flush(true) on both A/B slots. Measure target devices separately.
+        [TestCase(64, false)]
+        [TestCase(256, false)]
+        [TestCase(64, true)]
+        [TestCase(256, true)]
+        public void Snapshot_EditAndCommitDistribution(int kib, bool file)
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "hcgf-bench-" + Guid.NewGuid().ToString("N"));
+            var memory = new MemoryKeyValueStorage();
+            try
+            {
+                ISaveSnapshotStore store = file ? (ISaveSnapshotStore)new FileSnapshotStore(directory) : memory;
+                MeasureCommits(kib, memory, store, file ? "file" : "memory");
+            }
+            finally { if (file && Directory.Exists(directory)) Directory.Delete(directory, true); }
+        }
+
+        private void MeasureCommits(int kib, MemoryKeyValueStorage memory, ISaveSnapshotStore store, string backend)
+        {
+            using var save = new SaveService(memory, new JsonUtilitySerializer(), new EventBus(),
+                new SaveSettings { autoSaveInterval = 0 }, store, new TestPlayerSession());
+            var model = new BenchModel(0);
+            save.Register(model);
+            save.LoadAll();
+            var payloads = new[] { new string('a', kib * 1024), new string('b', kib * 1024) };
+            var ms = new double[100];
+            var allocations = new long[ms.Length];
+            var timer = new System.Diagnostics.Stopwatch();
+            for (var i = -4; i < ms.Length; i++)
+            {
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                timer.Restart();
+                var batch = save.BeginBatch();
+                batch.Edit(model).text = payloads[i & 1];
+                var result = save.Commit(batch);
+                timer.Stop();
+                var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.AreEqual(SaveCommitStatus.Committed, result.Status);
+                if (i < 0) continue;
+                ms[i] = timer.Elapsed.TotalMilliseconds;
+                allocations[i] = bytes;
+            }
+            Array.Sort(ms);
+            Array.Sort(allocations);
+            TestContext.WriteLine(FormattableString.Invariant($"snapshot_kib={kib} backend={backend} samples={ms.Length} p50_ms={ms[49]:F3} p95_ms={ms[94]:F3} p99_ms={ms[98]:F3} median_bytes={(allocations[49] > 0 ? allocations[49].ToString() : "unavailable")}"));
+            Assert.AreEqual(kib * 1024, model.Length);
+        }
+
+        [Test]
+        public void DeferredCommit_IsBoundToEpochAndRunsOnceBeforeDrain()
+        {
+            var memory = new MemoryKeyValueStorage();
+            using var save = SnapshotService(memory);
+            var model = new BenchModel(0);
+            save.Register(model);
+            save.LoadAll();
+            var old = save.DeferLocalCommit(_ => throw new Exception("stale plan"));
+            var scope = new TestPlayerSession().Current.Scope;
+            Assert.AreEqual(SaveCommitStatus.Committed, save.ResetProgress(scope, save.CommittedSnapshot.epoch).Status);
+            Assert.AreEqual(HCGF.Core.OperationStatus.Cancelled, old().Status);
+            var settle = save.DeferLocalCommit(batch => { batch.Edit(model).text += "a"; return true; });
+            var late = save.DeferLocalCommit(_ => throw new Exception("already drained"));
+            var between = save.BeginBatch();
+            between.Edit(model).text = "b";
+            Assert.AreEqual(SaveCommitStatus.Committed, save.Commit(between).Status);
+            save.StopAccepting();
+            Assert.Throws<InvalidOperationException>(() => save.DeferLocalCommit(_ => true));
+            Assert.IsTrue(settle().Succeeded);
+            Assert.IsTrue(settle().Succeeded);
+            Assert.AreEqual(2, model.Length);
+            save.DrainAsync().GetAwaiter().GetResult();
+            Assert.AreEqual(HCGF.Core.OperationStatus.Cancelled, late().Status);
         }
 
         [TestCase(5, 10)]

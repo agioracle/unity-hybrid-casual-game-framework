@@ -18,4 +18,12 @@ IAA 不需要 Purchases 程序集或在线后端。IAP-only 可仅安装权益�
 
 广告领奖 ID 由功能的持久业务身份决定，不能在每次开窗或点击时重新生成。示例 `IResultRewardService` 将结算领取、金币与任务进度合并；Presenter 等待 `OperationResult` 并处理 `PendingRecovery`，通知与动画不负责发奖。没有可查询奖励凭据的 SDK，不能保证本地候选落盘前进程死亡后的补领。
 
-商业权益使用 schema 5，`SyncEligible = false`。升级保留 schema 4 数据和历史交易 ID，但普通云存档不能复活已撤销权益；改变数据策略必须显式升级 schema。未核对的旧购买历史通过 `IPurchaseHistoryGuard` 阻止新购、重放和匿名绑定；权威核对完成前保留拥有这些历史数据的模块。
+商业权益使用 schema 6，`SyncEligible = false`。升级保留 schema 4 数据和历史交易 ID，但普通云存档不能复活已撤销权益；改变数据策略必须显式升级 schema。未核对的旧购买历史通过 `IPurchaseHistoryGuard` 阻止新购、重放和匿名绑定；权威核对完成前保留拥有这些历史数据的模块。
+
+## 广告补发与存储
+
+广告回调成功后，如果本地明确未写入，服务返回 `PendingRecovery` 和原因 `reward_not_persisted`。在当前玩家会话内，服务按退避间隔重试原奖励计划，间隔最长 30 秒，关窗不影响补发。写入结果不明时，先由存档服务重试原始字节。下一次激励请求会先结算上一次已观看的广告。原计划尚不能执行时，不会再次播放。奖励计划只能对独立草稿做确定性修改，奖励金额应在调用 SDK 前确定。打开窗口或收到 `RewardedAdCompletedEvent` 时重新读取领取状态。待恢复回执可能是业务 ID，只有明确拿到本地提交 ID 才应等待 `LocalSaveRecoveredEvent`。
+
+schema 6 完整保留旧 ID。新 ID 若以 `/正十进制整数` 结尾，按前缀和序号存入每组 64 位的位图。每条序列应有独立且稳定的前缀，如 `revive/<series-guid>/71`。跳过的序号仍可领取。带前导零的编号和其他自定义 ID 按原文保存。请用 `HasRewardedOperation` 查询，直接读取旧列表无法覆盖新记录。不同前缀和自定义 ID 持续增长时仍需监控容量，不能删除付费交易凭据腾出空间。
+
+正常退出时，内置 Save 服务只允许提前登记的本地操作继续结算。奖励结算失败时依赖仍保留，存储恢复后重试 `ShutdownAsync`。进程被强制终止且本地没有证据时，仍需渠道提供可查询的奖励凭证。

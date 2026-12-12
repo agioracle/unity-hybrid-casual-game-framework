@@ -45,6 +45,32 @@ namespace HCGF.Tests
         }
 
         [Test]
+        public void ReservationsSurviveRestartAndLimitCompetingWritesUntilReleased()
+        {
+            var store = new Store { Capabilities = new SnapshotStoreCapabilities(16384, true, true) };
+            var first = NewJournal(store);
+            first.Load();
+            var candidate = WithValue(first, "initial");
+            candidate.recovery.Add(new ProtectedSaveRecord { id = "1", kind = "test", payload = "original", reservationBytes = 8192 });
+            Assert.AreEqual(SaveCommitStatus.Committed, first.Commit(candidate).Status);
+            var restarted = NewJournal(store);
+            restarted.Load();
+            var competing = WithValue(restarted, new string('x', 9000));
+            var rejected = restarted.Commit(competing);
+            Assert.IsTrue(rejected.CapacityExceeded);
+            Assert.AreEqual(SaveCommitStatus.NotCommitted, rejected.Status);
+            Assert.IsFalse(restarted.RecoveryRequired);
+            Assert.AreEqual("initial", restarted.Committed.entries[0].payload);
+            var owned = WithValue(restarted, new string('x', 6500));
+            owned.recovery[0].payload = new string('y', 7200);
+            Assert.AreEqual(SaveCommitStatus.Committed, restarted.Commit(owned).Status);
+            var done = WithValue(restarted, new string('x', 9000));
+            done.recovery[0].payload = "verified";
+            done.recovery[0].reservationBytes = 0;
+            Assert.AreEqual(SaveCommitStatus.Committed, restarted.Commit(done).Status);
+        }
+
+        [Test]
         public void CommitsWholeSnapshotAndRestartsAtHighestGeneration()
         {
             var store = new Store(); var journal = NewJournal(store); journal.Load();

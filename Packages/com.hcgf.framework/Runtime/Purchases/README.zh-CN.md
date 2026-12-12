@@ -20,3 +20,11 @@
 `AuthoritativeOperationsInstaller` 使用 `IAuthoritativeTransport` 和现有发货规划器安装 `AuthoritativeOperations`。`ExecuteAsync` 在请求前持久化不可变操作 ID/载荷；`RecoverAsync` 重放原请求，`GetResult` 读取持久结果。后端必须将扣款、业务效果和结果放在同一事务。`RefreshAsync` 应用包含撤销结果的完整新版权威镜像。购买与业务操作共享权威版本水位；规划器在同批次完整替换权益投影（可选 kit 的 `MonetizationModel.PrepareReplaceEntitlements`），不得重复累加回执奖励。
 
 `IPurchaseReadiness` 分别返回新购与恢复的状态/原因；停售不关闭恢复。所有已安装的 `IPurchaseHistoryGuard` 都在渠道调用前检查。权益 kit 对旧交易 ID 提供防呆闸门。旧 ID 不能证明原归属，也不能补回已被 FIFO 淘汰的历史；项目须经认证后端核对并重建支持的账本/镜像，再于同批次退役旧标记，不能清空标记绕过检查。渠道尚未选定时，无法提供真实历史凭据映射。
+
+## 发起购买前的容量检查
+
+默认在签名快照中为每笔待处理订单预留 64 KiB。商品目录可实现可选接口 `IPurchaseStorageBudget`，按商品返回正数的字节预算。应测量编码后的最大增量，包括嵌套 JSON 转义、回执、权威快照、两项账本记录、确认及模型变更，并为渠道变化留出余量。预算依赖适配器对最大回执的约束。此检查只覆盖单条记录，不能保证设备剩余空间或宿主总配额充足。
+
+发单意图和预留空间一起持久化。容量不足时，在调用渠道前返回 `Unavailable` 和原因 `purchase_capacity`。重启后，其他提交仍需保留未使用的预算。履约时，在同一提交内写入已验证的意图索引、完整交易凭据和奖励状态，并释放预留。旧记录保持原样。写入结果不明时，`RecoverAsync` 可为原玩家重试该笔购买的原始候选快照，不会代替其他模块重试。停止销售后仍应保留恢复能力。
+
+服务端权威操作的意图写入不确定时，保存 `OperationResult.Receipt` 中的业务操作 ID。调用同一实例的 `AuthoritativeOperations.RecoverAsync`，再通过 `GetResult(id)` 核对业务结果。恢复成功表示队列处理完毕，业务结果仍可能是拒绝。

@@ -23,6 +23,13 @@ namespace HCGF.Purchases
             ProductId = productId; StoreSku = storeSku; CatalogVersion = catalogVersion; Mode = mode;
         }
     }
+    /// <summary>Optional catalog policy. Bound the largest signed UTF-8 snapshot growth per order,
+    /// including escaped evidence, fulfillment, model growth and confirmation. Default is 64 KiB.</summary>
+    public interface IPurchaseStorageBudget
+    {
+        int GetReservationBytes(PurchaseProduct product);
+    }
+
     /// <summary>Historical catalog mappings remain available while channel transactions can be replayed.</summary>
     public interface IPurchaseCatalog
     {

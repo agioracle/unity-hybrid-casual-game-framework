@@ -26,6 +26,7 @@ namespace Game.Gameplay
         private readonly IAudioService _audio;
         private readonly IGameFlowNavigator _navigator;
         private bool _finished;
+        private string _outcomeId;
         private bool _preloadPaused, _poolUsed, _audioUsed, _musicStarted, _recordingStarted, _hudRequested;
 
         [UnityEngine.Scripting.Preserve]
@@ -54,6 +55,7 @@ namespace Game.Gameplay
         public async UniTask EnterAsync(CancellationToken cancellationToken)
         {
             _finished = false;
+            _outcomeId = (_progression as ILevelAttemptSource)?.BeginAttempt() ?? Guid.NewGuid().ToString("N");
             _preloadPaused = true;
             _preload.Pause();
 
@@ -128,7 +130,7 @@ namespace Game.Gameplay
         {
             _finished = true;
             var reward = won ? _session.RewardCoins : 0L;
-            _navigator.ShowResultAsync(new LevelOutcomeArgs(won, reward)).Forget();
+            _navigator.ShowResultAsync(new LevelOutcomeArgs(won, reward, _outcomeId)).Forget();
         }
     }
 }

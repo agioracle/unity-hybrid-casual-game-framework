@@ -22,7 +22,7 @@ namespace HCGF.Session
                 Lifetime.Singleton).AsSelf().As<HCGF.Core.Identity.IPlayerSession>().As<HCGF.Core.Identity.IPlayerSessionController>();
             builder.Register<SessionBootStep>(Lifetime.Singleton).As<IBootStep>();
             builder.Register(r => new HCGF.Core.Lifecycle.ShutdownStep("hcgf.session", 600,
-                r.Resolve<PlayerSession>().Stop, () => Cysharp.Threading.Tasks.UniTask.CompletedTask), Lifetime.Transient);
+                r.Resolve<PlayerSession>().StopTransitions, () => { r.Resolve<PlayerSession>().Stop(); return UniTask.CompletedTask; }), Lifetime.Transient);
         }
     }
     public sealed class SessionBootStep : IBootStep

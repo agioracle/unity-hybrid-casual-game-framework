@@ -66,20 +66,20 @@ namespace Game.Bootstrap
         }
 
 #if UNITY_EDITOR
-        private bool _counter;
+        private string _sample;
 
         protected override void InstallFrameworkModules(IContainerBuilder builder)
         {
-            _counter = UnityEditor.SessionState.GetBool("HCGF.PlayCounterOnce", false);
-            if (!_counter)
+            _sample = UnityEditor.SessionState.GetString("HCGF.SampleOnce", "");
+            if (UnityEditor.SessionState.GetBool("HCGF.PlayCounterOnce", false)) _sample = "counter";
+            if (string.IsNullOrEmpty(_sample))
             {
                 base.InstallFrameworkModules(builder);
                 return;
             }
             UnityEditor.SessionState.EraseBool("HCGF.PlayCounterOnce");
-            builder.Register<HCGF.Core.Storage.PlayerPrefsStorage>(Lifetime.Singleton).As<HCGF.Core.Storage.IKeyValueStorage>();
-            new HCGF.Session.SessionInstaller(new HCGF.Session.SessionSettings("hcgf.counter", "Editor")).Install(builder);
-            new SaveInstaller(new SaveSettings()).Install(builder);
+            UnityEditor.SessionState.EraseString("HCGF.SampleOnce");
+            EditorSampleInstaller.InstallServices(builder, _sample);
             InstallAssets(builder, new AssetSettings());
             new UIInstaller(new UISettings()).Install(builder);
             builder.Register(_ => new SafeAreaBootStep(() => Screen.safeArea), Lifetime.Singleton)
@@ -90,12 +90,9 @@ namespace Game.Bootstrap
         protected override void ConfigureGame(IContainerBuilder builder)
         {
 #if UNITY_EDITOR
-            if (_counter)
+            if (!string.IsNullOrEmpty(_sample))
             {
-                builder.RegisterSaveable<Game.Features.Counter.CounterModel>();
-                builder.RegisterWindow<Game.Features.Counter.CounterPresenter>(
-                    new UIWindowConfig("UI/Counter", UILayer.Screen) { Fullscreen = true, CloseOnBack = false });
-                builder.Register<CounterEntry>(Lifetime.Singleton).As<IGameEntry>();
+                EditorSampleInstaller.InstallGame(builder, _sample);
                 return;
             }
 #endif
