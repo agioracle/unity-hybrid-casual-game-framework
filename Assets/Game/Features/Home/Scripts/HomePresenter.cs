@@ -2,6 +2,8 @@ using System.Threading;
 using Cysharp.Threading.Tasks;
 using Game.Core;
 using HCGF.Audio;
+using HCGF.Core;
+using HCGF.Save;
 using HCGF.Config;
 using HCGF.Core.Events;
 using HCGF.Platform;
@@ -102,7 +104,7 @@ namespace Game.Features.Home
 
         protected override void OnBind()
         {
-            View.PlayButton.OnClickAsObservable().Subscribe(_ => OnPlayClicked()).AddTo(Bindings);
+            View.PlayButton.OnClickAsObservable().Subscribe(_ => PlayAsync().Forget()).AddTo(Bindings);
             View.UpgradeButton.OnClickAsObservable().Subscribe(_ => UpgradeAsync(false).Forget()).AddTo(Bindings);
             if (View.BreakthroughButton != null)
                 View.BreakthroughButton.OnClickAsObservable().Subscribe(_ => UpgradeAsync(true).Forget()).AddTo(Bindings);
@@ -306,17 +308,37 @@ namespace Game.Features.Home
             }
         }
 
-        private void OnPlayClicked()
+        private bool _starting;
+
+        private async UniTaskVoid PlayAsync()
         {
-            if (!_economy.TrySpend(ItemIds.Energy, LevelEnergyCost, "start_level"))
+            if (_starting) return;
+            var token = OpenToken;
+            _starting = true;
+            try
             {
-                _haptics.Play(HapticStyle.Warning);
-                _toast.Show(_loc.Get("home.toast_no_energy"));
-                return;
+                var cost = new[] { new ItemStack(ItemIds.Energy, LevelEnergyCost) };
+                var result = await _economy.SpendAsync(cost, "start_level", token);
+                if (token.IsCancellationRequested) return;
+                if (result.Status == OperationStatus.PendingRecovery)
+                {
+                    _toast.Show(_loc.Get("operation.pending"));
+                    await LocalSaveRecoveredEvent.WaitAsync(_bus, result.Receipt, token);
+                }
+                else if (!result.Succeeded)
+                {
+                    _haptics.Play(HapticStyle.Warning);
+                    _toast.Show(_loc.Get(result.Reason == "insufficient_balance" ? "home.toast_no_energy" : "operation.unavailable"));
+                    return;
+                }
+                token.ThrowIfCancellationRequested();
+                _haptics.Play(HapticStyle.Medium);
+                _audio.PlaySfx("Audio/Sfx/click", 0.5f);
+                // Navigation owns the transition, including closing this presenter.
+                await _navigator.StartGameplayAsync();
             }
-            _haptics.Play(HapticStyle.Medium);
-            _audio.PlaySfx("Audio/Sfx/click", 0.5f);
-            _navigator.StartGameplayAsync().Forget();
+            catch (System.OperationCanceledException) when (token.IsCancellationRequested) { }
+            finally { _starting = false; }
         }
 
         private static void SetButtonText(Button button, string text)

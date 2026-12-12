@@ -118,12 +118,12 @@ namespace HCGF.Save
         internal SaveBatch BeginBatch()
         {
             EnsureWritable();
-            return new SaveBatch(this, _journal.Committed?.commitId, _serializer, _models.Contains);
+            return new SaveBatch(this, _journal.CommittedId, _serializer, _models.Contains);
         }
         internal SaveCommitResult Commit(SaveBatch batch, bool all = false, bool resetProgress = false)
         {
             EnsureWritable();
-            if (batch != null && (batch.Owner != this || batch.Consumed || batch.BaseCommitId != _journal.Committed?.commitId))
+            if (batch != null && (batch.Owner != this || batch.Consumed || batch.BaseCommitId != _journal.CommittedId))
                 throw new InvalidOperationException("Stale, foreign or already consumed save batch.");
             _busy = true;
             try

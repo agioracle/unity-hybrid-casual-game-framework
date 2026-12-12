@@ -222,6 +222,7 @@ namespace HCGF.Template.LiveOps
         private readonly ITimeService _time;
         private readonly QuestSettings _settings;
         private readonly IDisposable _resumeSub;
+        private readonly IDisposable _recoveredSub;
         private readonly ReactiveProperty<int> _claimableCount = new ReactiveProperty<int>(0);
         private bool _loaded;
 
@@ -237,6 +238,7 @@ namespace HCGF.Template.LiveOps
                 {
                     if (!e.IsPaused && _loaded) EnsureDailyReset();
                 });
+                _recoveredSub = bus.Subscribe<LocalSaveRecoveredEvent>(_ => EnsureDailyReset());
             }
         }
 
@@ -269,7 +271,7 @@ namespace HCGF.Template.LiveOps
         }
         public void EnsureDailyReset()
         {
-            if (!HasSnapshot || Data.dayKey == Today) return;
+            if (!CanMutate || Data.dayKey == Today) return;
             Mutate(ResetDay);
         }
         internal void AdvanceInternal(string questId, int delta)
@@ -330,6 +332,7 @@ namespace HCGF.Template.LiveOps
         public void Dispose()
         {
             _resumeSub?.Dispose();
+            _recoveredSub?.Dispose();
             _claimableCount.Dispose();
         }
     }

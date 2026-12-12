@@ -137,7 +137,22 @@ namespace HCGF.Template.Economy
 
         public ReadOnlyReactiveProperty<int> ObserveSecondsToNextRegen(string itemId) => GetOrCreateRegenCountdown(itemId);
         public ReadOnlyReactiveProperty<long> Observe(string itemId) => GetOrCreate(itemId);
-        public long Get(string itemId) => Amount(Data, itemId);
+        private InventorySaveDto _indexed;
+        private readonly Dictionary<string, long> _balances = new Dictionary<string, long>(StringComparer.Ordinal);
+
+        // Install replaces the DTO before the first projection is published. An observer of
+        // another model may query our balance before our own OnLoaded runs.
+        public long Get(string itemId)
+        {
+            if (string.IsNullOrWhiteSpace(itemId)) throw new ArgumentException("Item ID is required.", nameof(itemId));
+            if (!ReferenceEquals(_indexed, Data))
+            {
+                _balances.Clear();
+                foreach (var item in Data.items) _balances.Add(item.id, item.amount);
+                _indexed = Data;
+            }
+            return _balances.TryGetValue(itemId, out var amount) ? amount : 0;
+        }
         public bool CanAfford(string itemId, long cost) => !string.IsNullOrWhiteSpace(itemId) && cost >= 0 && Get(itemId) >= cost;
         public bool CanAffordBundle(ItemStack[] costs)
         {
@@ -157,37 +172,36 @@ namespace HCGF.Template.Economy
             }
             return totals;
         }
-        internal bool PrepareSpend(SaveBatch batch, ItemStack[] costs)
+        // Index only the detached draft. Never use the published balance for a second
+        // operation on the same batch. Check the entire bundle before applying it.
+        internal bool Prepare(SaveBatch batch, Dictionary<string, long> totals, int sign,
+            out Dictionary<string, InventoryItemDto> items)
         {
-            var totals = Aggregate(costs);
             var data = batch.Edit(this);
-            foreach (var pair in totals) if (Amount(data, pair.Key) < pair.Value) return false;
-            foreach (var pair in totals) Change(data, pair.Key, -pair.Value);
+            items = new Dictionary<string, InventoryItemDto>(data.items.Count, StringComparer.Ordinal);
+            foreach (var item in data.items) items.Add(item.id, item);
+            foreach (var pair in totals)
+            {
+                items.TryGetValue(pair.Key, out var item);
+                if (checked((item?.amount ?? 0) + sign * pair.Value) < 0) return false;
+            }
+            foreach (var pair in totals)
+            {
+                var id = pair.Key;
+                if (!items.TryGetValue(id, out var item))
+                {
+                    item = new InventoryItemDto { id = id };
+                    items.Add(id, item);
+                    data.items.Add(item);
+                }
+                var before = item.amount;
+                item.amount = checked(before + sign * pair.Value);
+                var cap = GetMaxCapacity(id);
+                if (cap <= 0) continue;
+                if (item.amount >= cap) SetAnchor(data, id, 0);
+                else if (before >= cap) SetAnchor(data, id, _time.UtcNowSeconds);
+            }
             return true;
-        }
-        internal void PrepareGrant(SaveBatch batch, ItemStack[] items)
-        {
-            var totals = Aggregate(items);
-            var data = batch.Edit(this);
-            // Validate every balance before editing the draft, including overflow.
-            foreach (var pair in totals) checked { _ = Amount(data, pair.Key) + pair.Value; }
-            foreach (var pair in totals) Change(data, pair.Key, pair.Value);
-        }
-        private static long Amount(InventorySaveDto data, string id)
-        {
-            if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("Item ID is required.", nameof(id));
-            return data.items.Find(x => x.id == id)?.amount ?? 0;
-        }
-        private void Change(InventorySaveDto data, string id, long delta)
-        {
-            var item = data.items.Find(x => x.id == id);
-            if (item == null) { item = new InventoryItemDto { id = id }; data.items.Add(item); }
-            var before = item.amount;
-            item.amount = checked(before + delta);
-            var cap = GetMaxCapacity(id);
-            if (cap <= 0) return;
-            if (item.amount >= cap) SetAnchor(data, id, 0);
-            else if (before >= cap) SetAnchor(data, id, _time.UtcNowSeconds);
         }
         private static void SetAnchor(InventorySaveDto data, string id, long time)
         {
@@ -197,7 +211,7 @@ namespace HCGF.Template.Economy
         }
         public void TickAllRegens()
         {
-            if (!HasSnapshot) return;
+            if (!CanMutate) return;
             foreach (var pair in _regenRules)
             {
                 var id = pair.Key;
@@ -248,7 +262,7 @@ namespace HCGF.Template.Economy
         protected override void OnLoaded()
         {
             foreach (var pair in _items) pair.Value.Value = Get(pair.Key);
-            foreach (var item in Data.items) GetOrCreate(item.id).Value = item.amount;
+            // Observe creates properties lazily. Unobserved inventory needs no R3 binding.
         }
 
         public void Dispose()

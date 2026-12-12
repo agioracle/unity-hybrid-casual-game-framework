@@ -132,6 +132,8 @@ namespace HCGF.Template.Monetization
                     if (result != AdResult.Rewarded) return new OperationResult(OperationStatus.Rejected, "ad_not_rewarded");
                     _observedReward = operationId;
                 }
+                // A different write can become ambiguous while the SDK is presenting the ad.
+                if (_save.RecoveryRequired) return new OperationResult(OperationStatus.PendingRecovery, receipt: operationId);
                 // UI cancellation after the SDK reward never cancels this synchronous durable commit.
                 var batch = _save.BeginBatch();
                 if (!_rewardPlan(batch)) return new OperationResult(OperationStatus.Rejected, "reward_plan_rejected");

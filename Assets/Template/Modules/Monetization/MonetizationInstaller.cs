@@ -20,7 +20,9 @@ namespace HCGF.Template.Monetization
 
         public void Install(IContainerBuilder builder)
         {
-            builder.RegisterModule("hcgf.template.monetization", new[] { typeof(IMonetizationService) }, new[] { typeof(HCGF.Save.ISaveService), typeof(HCGF.Platform.IAdsService), typeof(HCGF.Core.Identity.IPlayerSession) });
+            builder.RegisterModule("hcgf.template.monetization", new[] { typeof(IMonetizationService) },
+                new[] { typeof(ISaveService), typeof(IAdsService), typeof(IPlayerSession), typeof(MonetizationModel),
+                    typeof(IRemoteConfigService), typeof(IEventBus), typeof(IAnalyticsService), typeof(ITimeService) });
             builder.RegisterInstance(_settings);
             new EntitlementInstaller(new EntitlementSettings { noAdsEntitlementId = _settings.noAdsEntitlementId }).Install(builder);
             builder.Register(r => new MonetizationService(r.Resolve<IAdsService>(),

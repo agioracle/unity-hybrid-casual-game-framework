@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using HCGF.Core.Storage;
 using System.Text;
 using HCGF.Core.Identity;
@@ -22,8 +23,25 @@ namespace HCGF.Save
         private readonly ISaveSnapshotStore _store;
         private readonly SaveScope _scope;
         private readonly ISerializer _codec;
-        private readonly JsonUtilitySerializer _clone = new JsonUtilitySerializer();
+        private readonly JsonUtilitySerializer _json = new JsonUtilitySerializer();
         private SaveSnapshot _committed;
+        // Never expose the mutable committed DTO to callers. Rebuild only when the journal advances.
+        private readonly HashSet<string> _keys = new HashSet<string>(StringComparer.Ordinal);
+        internal string CommittedId => _committed?.commitId;
+        internal long CommittedEpoch => _committed.epoch;
+        internal bool BlocksWrites { get; private set; }
+        internal bool ContainsEntry(string key) => _keys.Contains(key);
+
+        private void InstallCommitted(SaveSnapshot snapshot)
+        {
+            _committed = snapshot;
+            _keys.Clear();
+            BlocksWrites = false;
+            if (snapshot == null) return;
+            foreach (var entry in snapshot.entries) _keys.Add(entry.saveKey);
+            BlocksWrites = snapshot.recovery.Exists(record => record.blocksWrites);
+        }
+
         private SaveSnapshot _pending;
         private string _pendingRaw;
         private int _slot = -1;
@@ -43,7 +61,7 @@ namespace HCGF.Save
                 throw new NotSupportedException("Snapshot store must isolate records and confirm host persistence.");
             if (string.IsNullOrWhiteSpace(integrityKey)) throw new ArgumentException("Integrity key is required.", nameof(integrityKey));
             _scope = scope;
-            _codec = new IntegritySerializer(_clone, integrityKey, false, false);
+            _codec = new IntegritySerializer(_json, integrityKey, false, false);
         }
 
         public void Load()
@@ -56,14 +74,14 @@ namespace HCGF.Save
                 if (a == null && b == null && (badA || badB)) throw new InvalidOperationException("No valid snapshot; recovery is required, not defaults.");
                 if (a != null && b != null)
                 {
-                    if (a.generation == b.generation && _clone.Serialize(a) != _clone.Serialize(b))
+                    if (a.generation == b.generation && _json.Serialize(a) != _json.Serialize(b))
                         throw new InvalidOperationException("Conflicting snapshots at the same generation.");
                     var newer = a.generation >= b.generation ? a : b;
                     var older = ReferenceEquals(newer, a) ? b : a;
                     if (newer.epoch < older.epoch) throw new InvalidOperationException("Snapshot crosses a known reset watermark.");
                 }
                 _slot = b != null && (a == null || b.generation > a.generation) ? 1 : a != null ? 0 : -1;
-                _committed = _slot == 0 ? a : _slot == 1 ? b : null;
+                InstallCommitted(_slot == 0 ? a : _slot == 1 ? b : null);
                 RecoveredOlderSlot = badA || badB;
                 RecoveryRequired = RecoveredOlderSlot; // Do not silently overwrite evidence or replay paid operations.
                 _loaded = true;
@@ -89,8 +107,7 @@ namespace HCGF.Save
                 throw new InvalidOperationException("Stale or foreign snapshot candidate.");
             next.generation = checked(next.generation + 1);
             next.commitId = Guid.NewGuid().ToString("N");
-            next.syncContentId = next.ComputeContentId();
-            next.Validate(_scope);
+            next.Seal(_scope);
             var raw = _codec.Serialize(next);
             if (Encoding.UTF8.GetByteCount(raw) > _store.Capabilities.MaxRecordBytes)
                 return new SaveCommitResult(SaveCommitStatus.NotCommitted, next.commitId);
@@ -116,7 +133,7 @@ namespace HCGF.Save
                 throw new InvalidOperationException("Invalid initial import candidate.");
             var a = ReadSlot(0, out _);
             var b = ReadSlot(1, out var badB);
-            if (b != null || badB || (a != null && _clone.Serialize(a) != _clone.Serialize(prepared)))
+            if (b != null || badB || (a != null && _json.Serialize(a) != _json.Serialize(prepared)))
                 throw new InvalidOperationException("Import candidate conflicts with existing snapshot evidence.");
             _pending = Clone(prepared); _pendingRaw = _codec.Serialize(_pending); _pendingSlot = 0; _loaded = true;
             // Even a valid cached read cannot acknowledge a prior ambiguous write; repeat the same bytes.
@@ -137,7 +154,7 @@ namespace HCGF.Save
                 var result = new SaveCommitResult(status, _pending.commitId);
                 if (status == SaveCommitStatus.Committed)
                 {
-                    _committed = _pending;
+                    InstallCommitted(_pending);
                     _slot = _pendingSlot;
                     RecoveryRequired = false;
                     _pending = null; _pendingRaw = null;
@@ -173,6 +190,15 @@ namespace HCGF.Save
                 throw new InvalidOperationException("Snapshot journal is not writable; load or recover first.");
         }
         private string Key(int slot) => "hcgf.snapshot." + _scope.StorageId + "." + slot;
-        private SaveSnapshot Clone(SaveSnapshot value) => _clone.Deserialize<SaveSnapshot>(_clone.Serialize(value));
+#if UNITY_EDITOR
+        internal int CloneCount { get; private set; }
+#endif
+        private SaveSnapshot Clone(SaveSnapshot value)
+        {
+#if UNITY_EDITOR
+            CloneCount++;
+#endif
+            return value.Copy();
+        }
     }
 }

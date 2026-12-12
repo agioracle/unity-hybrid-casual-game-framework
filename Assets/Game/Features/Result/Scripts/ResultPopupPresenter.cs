@@ -3,6 +3,8 @@ using System.Threading;
 using Cysharp.Threading.Tasks;
 using Game.Core;
 using HCGF.Audio;
+using HCGF.Core.Events;
+using HCGF.Save;
 using HCGF.Config;
 using HCGF.Core.Commands;
 using HCGF.Core;
@@ -19,6 +21,7 @@ namespace Game.Features.Result
     public sealed class ResultPopupPresenter : Presenter<ResultPopupView, LevelOutcomeArgs>
     {
         private readonly IResultRewardService _rewards;
+        private readonly IEventBus _bus;
         private readonly IMonetizationService _monetization;
         private readonly IPlayerProgression _progression;
         private readonly ILocalizationService _loc;
@@ -34,6 +37,7 @@ namespace Game.Features.Result
 
         [UnityEngine.Scripting.Preserve]
         public ResultPopupPresenter(
+            IEventBus bus,
             IResultRewardService rewards,
             IMonetizationService monetization,
             IPlayerProgression progression,
@@ -45,6 +49,7 @@ namespace Game.Features.Result
             IToastService toast,
             IGameFlowNavigator navigator)
         {
+            _bus = bus;
             _rewards = rewards;
             _monetization = monetization;
             _progression = progression;
@@ -72,6 +77,16 @@ namespace Game.Features.Result
         protected override UniTask OnOpenAsync(LevelOutcomeArgs args, CancellationToken cancellationToken)
         {
             _args = args;
+            _bus.Subscribe<LocalSaveRecoveredEvent>(_ =>
+            {
+                var earned = _rewards.HasAdReward(args.OutcomeId);
+                View.ClaimX3AdButton.interactable = !earned;
+                if (earned) View.RewardText.text = _loc.Format("result.reward_mult", args.BaseCoins * AdBonusMultiplier, AdBonusMultiplier);
+                if (View.ShareVideoButton == null) return;
+                var shared = _rewards.HasShareReward(args.OutcomeId);
+                View.ShareVideoButton.interactable = !shared;
+                if (shared) SetButtonText(View.ShareVideoButton, _loc.Get("result.shared"));
+            }).AddTo(OpenBindings);
             var mult = AdBonusMultiplier;
 
             View.OutcomeText.text = args.Won ? _loc.Get("result.victory") : _loc.Get("result.defeat");

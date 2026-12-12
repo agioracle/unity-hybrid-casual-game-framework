@@ -14,11 +14,12 @@ namespace Game.Tests.PlayMode
     public abstract class IsolatedGameTest
     {
         private IDisposable _installation;
+        protected TestMemoryStorage Storage { get; private set; }
 
         [SetUp]
         public void InstallTestStorage()
         {
-            var storage = new TestMemoryStorage();
+            var storage = Storage = new TestMemoryStorage();
             _installation = LifetimeScope.Enqueue(builder =>
                 { builder.RegisterInstance<IKeyValueStorage>(storage); builder.RegisterInstance<ISaveSnapshotStore>(storage); });
         }
@@ -43,7 +44,14 @@ namespace Game.Tests.PlayMode
     {
         public SnapshotStoreCapabilities Capabilities => new SnapshotStoreCapabilities(850 * 1024, true, true);
         public string Read(string key) => HasKey(key) ? GetString(key) : null;
-        public SaveCommitStatus Write(string key, string value) { SetString(key, value); return SaveCommitStatus.Committed; }
+        public SaveCommitStatus Status = SaveCommitStatus.Committed;
+        public readonly List<string> Writes = new List<string>();
+        public SaveCommitStatus Write(string key, string value)
+        {
+            Writes.Add(value);
+            if (Status != SaveCommitStatus.NotCommitted) SetString(key, value);
+            return Status;
+        }
 
         private readonly Dictionary<string, string> _values = new Dictionary<string, string>();
         public bool HasKey(string key) => _values.ContainsKey(key);

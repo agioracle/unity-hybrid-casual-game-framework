@@ -20,6 +20,31 @@ namespace HCGF.Tests
             return candidate;
         }
         [Test]
+        public void Copy_DetachesAllMutableStateAndSharesOnlyImmutablePayloads()
+        {
+            var store = new Store();
+            var journal = NewJournal(store);
+            journal.Load();
+            var candidate = WithValue(journal, new string('x', 1024));
+            candidate.recovery.Add(new ProtectedSaveRecord { id = "1", kind = "test", payload = "proof" });
+            candidate.sync.pendingRequest = "request";
+            Assert.AreEqual(SaveCommitStatus.Committed, journal.Commit(candidate).Status);
+            var copy = journal.Committed;
+            Assert.AreSame(candidate.entries[0].payload, copy.entries[0].payload);
+            candidate.entries[0].payload = "changed";
+            copy.recovery[0].payload = "changed";
+            copy.sync.pendingRequest = "changed";
+            var fresh = journal.CreateCandidate();
+            Assert.AreEqual(1024, fresh.entries[0].payload.Length);
+            Assert.AreEqual("proof", fresh.recovery[0].payload);
+            Assert.AreEqual("request", fresh.sync.pendingRequest);
+            foreach (var leaf in new[] { typeof(SnapshotEntry), typeof(ProtectedSaveRecord), typeof(SnapshotSyncMetadata) })
+                foreach (var field in leaf.GetFields())
+                    Assert.IsTrue(field.FieldType.IsPrimitive || field.FieldType.IsEnum || field.FieldType == typeof(string),
+                        "Extend Copy for mutable field " + field.Name);
+        }
+
+        [Test]
         public void CommitsWholeSnapshotAndRestartsAtHighestGeneration()
         {
             var store = new Store(); var journal = NewJournal(store); journal.Load();
@@ -42,19 +67,32 @@ namespace HCGF.Tests
             Assert.IsTrue(journal.RecoveryRequired);
             Assert.Throws<InvalidOperationException>(() => journal.CreateCandidate());
             Assert.IsNull(journal.Committed);
+            Assert.IsFalse(journal.ContainsEntry("wallet"));
             store.Result = SaveCommitStatus.NotCommitted;
             Assert.AreEqual(SaveCommitStatus.Indeterminate, journal.RecoverPending().Status);
             store.Result = SaveCommitStatus.Committed;
             var recovered = journal.RecoverPending();
             Assert.AreEqual(result.CommitId, recovered.CommitId); Assert.AreEqual(bytes, store.LastRaw);
             Assert.IsFalse(journal.RecoveryRequired); Assert.AreEqual(1, journal.Committed.generation);
+            Assert.IsTrue(journal.ContainsEntry("wallet"));
+            Assert.AreEqual(result.CommitId, journal.CommittedId);
+            var next = journal.CreateCandidate();
+            next.recovery.Add(new ProtectedSaveRecord { kind = "test", id = "1", payload = "x", blocksWrites = true });
+            Assert.AreEqual(SaveCommitStatus.Committed, journal.Commit(next).Status);
+            journal.Committed.recovery.Clear();
+            Assert.IsTrue(journal.BlocksWrites);
+            var reopened = NewJournal(store);
+            reopened.Load();
+            Assert.IsTrue(reopened.BlocksWrites);
+            Assert.IsTrue(reopened.ContainsEntry("wallet"));
         }
         [Test]
         public void ConfirmedFailureDoesNotAcknowledgeOrConsumeGeneration()
         {
             var store = new Store { Result = SaveCommitStatus.NotCommitted }; var journal = NewJournal(store); journal.Load();
             Assert.AreEqual(SaveCommitStatus.NotCommitted, journal.Commit(WithValue(journal, "1")).Status);
-            Assert.IsNull(journal.Committed); Assert.IsFalse(journal.RecoveryRequired);
+            Assert.IsNull(journal.Committed);
+            Assert.IsFalse(journal.ContainsEntry("wallet")); Assert.IsFalse(journal.RecoveryRequired);
             store.Result = SaveCommitStatus.Committed;
             journal.Commit(WithValue(journal, "2")); Assert.AreEqual(1, journal.Committed.generation);
         }

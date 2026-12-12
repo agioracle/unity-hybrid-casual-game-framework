@@ -25,6 +25,25 @@ namespace HCGF.Save
         public string integritySalt = DefaultIntegritySalt;
     }
 
+    /// <summary>Local snapshot confirmed after an ambiguous write. No remote settlement is implied.</summary>
+    public readonly struct LocalSaveRecoveredEvent
+    {
+        public readonly string CommitId;
+        public LocalSaveRecoveredEvent(string commitId) => CommitId = commitId;
+
+        /// <summary>Subscribe immediately on PendingRecovery for a local commit. Cancellation only stops this observer.</summary>
+        public static async UniTask WaitAsync(IEventBus bus, string commitId, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(commitId)) throw new ArgumentException("Missing commit ID.", nameof(commitId));
+            var signal = new UniTaskCompletionSource();
+            using var subscription = bus.Subscribe<LocalSaveRecoveredEvent>(e =>
+            {
+                if (e.CommitId == commitId) signal.TrySetResult();
+            });
+            await signal.Task.AttachExternalCancellation(ct);
+        }
+    }
+
     public interface ISaveService
     {
         bool IsLoaded { get; }
@@ -45,6 +64,7 @@ namespace HCGF.Save
     [UnityEngine.Scripting.Preserve]
     public sealed class SaveService : ISaveService, IDisposable
     {
+        private readonly IEventBus _bus;
         private readonly IKeyValueStorage _legacy;
         private readonly ISerializer _serializer;
         private readonly SaveSettings _settings;
@@ -67,6 +87,11 @@ namespace HCGF.Save
         public bool IsLoaded { get; private set; }
         public bool RecoveryRequired => _loadFailed || (_commits?.RecoveryRequired ?? false);
         public SaveSnapshot CommittedSnapshot => _journal?.Committed;
+#if UNITY_EDITOR
+        internal int SnapshotCloneCount => _journal.CloneCount;
+#endif
+        internal bool CanWrite => IsLoaded && !_loading && !_stopping && !RecoveryRequired &&
+            !_journal.BlocksWrites && !_commits.IsBusy && _session.IsCurrent(_owner);
 
         [UnityEngine.Scripting.Preserve]
         public SaveService(IKeyValueStorage storage, ISerializer serializer, IEventBus bus, SaveSettings settings,
@@ -79,6 +104,7 @@ namespace HCGF.Save
             _session = session ?? throw new ArgumentNullException(nameof(session));
             if (cloudSync != null && !(cloudSync is NullCloudSaveSync))
                 throw new NotSupportedException("Legacy ICloudSaveSync writes raw KV and cannot run with snapshot saves. Upgrade the cloud adapter.");
+            _bus = bus;
             _pauseSubscription = bus.Subscribe<AppPauseEvent>(e => { if (e.IsPaused) TryAutoSave(); });
             _quitSubscription = bus.Subscribe<AppQuitEvent>(_ => TryAutoSave());
         }
@@ -191,28 +217,69 @@ namespace HCGF.Save
         {
             RequireCurrent();
             if (batch == null) throw new ArgumentNullException(nameof(batch));
-            return _commits.Commit(batch);
+            if (batch.RecoveryRecord != null || batch.RecoveryRecords.Count != 0 ||
+                batch.Sync != null || batch.RemoteEntries != null)
+                return _commits.Commit(batch); // Coordinators own their recovery and reconciliation.
+            return CommitLocal(batch);
         }
+
+        private SaveCommitResult CommitLocal(SaveBatch batch, bool all = false, bool reset = false)
+        {
+            var result = _commits.Commit(batch, all, reset);
+            if (result.Status == SaveCommitStatus.Indeterminate && !_stopping)
+                RetryLocalAsync(_journal, result.CommitId, _cts.Token).Forget();
+            return result;
+        }
+
+        private async UniTask RetryLocalAsync(SnapshotJournal journal, string id, CancellationToken ct)
+        {
+            for (var seconds = 1; ; seconds = Math.Min(30, seconds * 2))
+            {
+                if (await UniTask.Delay(TimeSpan.FromSeconds(seconds), ignoreTimeScale: true,
+                    cancellationToken: ct).SuppressCancellationThrow()) return;
+                if (!CanRetryLocal(journal, id)) return;
+                SaveCommitResult result;
+                try { result = RecoverPending(); }
+                catch (Exception ex)
+                {
+                    Log.Exception(ex);
+                    return; // An installation failure needs reload, never a new transaction.
+                }
+                if (result.Status == SaveCommitStatus.Committed) return;
+            }
+        }
+
+        private bool CanRetryLocal(SnapshotJournal journal, string id)
+            => !_stopping && !_disposed && !_loadFailed && IsLoaded && journal == _journal &&
+               id != null && journal.PendingCommitId == id && _session.IsCurrent(_owner);
+
         public SaveCommitResult RecoverPending()
         {
             RequireCurrent(allowRecovery: true);
-            return _commits.Recover();
+            var result = _commits.Recover();
+            if (result.Status == SaveCommitStatus.Committed)
+                _bus.Publish(new LocalSaveRecoveredEvent(result.CommitId));
+            return result;
         }
         public void SaveDirty()
         {
             RequireCurrent();
-            if (_models.Exists(m => m.IsDirty) || _models.Exists(m => !_journal.Committed.entries.Exists(e => e.saveKey == m.SaveKey)))
-                RequireCommitted(_commits.Commit(null));
+            foreach (var model in _models)
+            {
+                if (!model.IsDirty && _journal.ContainsEntry(model.SaveKey)) continue;
+                RequireCommitted(CommitLocal(null));
+                break;
+            }
         }
-        public void SaveAll() { RequireCurrent(); RequireCommitted(_commits.Commit(null, true)); }
+        public void SaveAll() { RequireCurrent(); RequireCommitted(CommitLocal(null, all: true)); }
         public SaveCommitResult ResetProgress(SaveScope scope, long epoch)
         {
             RequireCurrent();
-            if (scope != _owner.Scope || epoch != _journal.Committed.epoch) throw new InvalidOperationException("Stale or foreign reset request.");
-            return _commits.Commit(null, resetProgress: true);
+            if (scope != _owner.Scope || epoch != _journal.CommittedEpoch) throw new InvalidOperationException("Stale or foreign reset request.");
+            return CommitLocal(null, reset: true);
         }
         [Obsolete("Use ResetProgress with captured scope/epoch. Protected and paid records are preserved.")]
-        public void DeleteAll() { RequireCurrent(); RequireCommitted(ResetProgress(_owner.Scope, _journal.Committed.epoch)); }
+        public void DeleteAll() { RequireCurrent(); RequireCommitted(ResetProgress(_owner.Scope, _journal.CommittedEpoch)); }
         // Narrow friend-assembly SPI for the account coordinator; never exposed on ISaveService.
         internal SaveCommitResult CommitRecoveryRecord(SaveScope scope, ProtectedSaveRecord record)
         {
@@ -316,7 +383,7 @@ namespace HCGF.Save
         private void RequireCurrent(bool allowRecovery = false)
         {
             EnsureAlive();
-            if (!IsLoaded || _loading || _stopping || !_session.IsCurrent(_owner) || (!allowRecovery && (RecoveryRequired || (_journal?.Committed?.recovery.Exists(r => r.blocksWrites) ?? false))))
+            if (!IsLoaded || _loading || _stopping || !_session.IsCurrent(_owner) || (!allowRecovery && (RecoveryRequired || (_journal?.BlocksWrites ?? false))))
                 throw new InvalidOperationException("Save scope is not ready/current or requires recovery.");
         }
         private static void ValidateModelPolicy(SnapshotEntry entry, ISnapshotSaveable model)
@@ -340,7 +407,7 @@ namespace HCGF.Save
         }
         private void TryAutoSave()
         {
-            if (!IsLoaded || _stopping || RecoveryRequired || (_journal?.Committed?.recovery.Exists(r => r.blocksWrites) ?? false)) return;
+            if (!IsLoaded || _stopping || RecoveryRequired || (_journal?.BlocksWrites ?? false)) return;
             try { SaveDirty(); } catch (Exception ex) { Log.Warning("Save", "Autosave deferred: " + ex.Message); }
         }
         private async UniTaskVoid AutoSaveLoopAsync(CancellationToken ct)

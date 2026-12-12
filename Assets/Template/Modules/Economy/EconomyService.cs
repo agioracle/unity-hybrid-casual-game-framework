@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using HCGF.Core;
@@ -58,22 +59,26 @@ namespace HCGF.Template.Economy
 
         public void PrepareGrant(SaveBatch batch, ItemStack[] items, string source = "reward")
         {
-            _inventory.PrepareGrant(batch, items);
-            Notify(batch, items, 1, source);
+            var totals = InventoryModel.Aggregate(items);
+            if (!_inventory.Prepare(batch, totals, 1, out var balances))
+                throw new InvalidOperationException("Invalid inventory balance.");
+            Notify(batch, totals, balances, 1, source);
         }
         public bool PrepareSpend(SaveBatch batch, ItemStack[] costs, string sink = "spend")
         {
-            if (!_inventory.PrepareSpend(batch, costs)) return false;
-            Notify(batch, costs, -1, sink);
+            var totals = InventoryModel.Aggregate(costs);
+            if (!_inventory.Prepare(batch, totals, -1, out var balances)) return false;
+            Notify(batch, totals, balances, -1, sink);
             return true;
         }
-        private void Notify(SaveBatch batch, ItemStack[] changes, int sign, string source)
+        private void Notify(SaveBatch batch, Dictionary<string, long> changes,
+            Dictionary<string, InventoryItemDto> balances, int sign, string source)
         {
-            foreach (var pair in InventoryModel.Aggregate(changes))
+            foreach (var pair in changes)
             {
                 if (pair.Value == 0) continue;
                 var id = pair.Key; var delta = sign * pair.Value;
-                var balance = batch.Edit(_inventory).items.Find(x => x.id == id)?.amount ?? 0;
+                var balance = balances[id].amount;
                 batch.NotifyAfterCommit(() => _bus.Publish(new ItemChangedEvent(id, delta, balance, source)));
             }
         }

@@ -38,6 +38,28 @@ namespace Game.Tests
         }
 
         [Test]
+        public void DefaultAssetBackend_ComposesWithStarterConfigWithoutProceduralAssets()
+        {
+            var builder = new ContainerBuilder();
+            new CoreInstaller().Install(builder);
+            builder.RegisterInstance<IKeyValueStorage>(new InMemoryKeyValueStorage());
+            new AssetsInstaller(new AssetSettings()).Install(builder);
+            new ConfigInstaller().Install(builder);
+            GameConfigBootStep.Register(builder, AssetDatabase.LoadAssetAtPath<ConfigManifest>("Assets/Game/Data/ConfigManifest.asset"));
+            using var root = builder.Build();
+            Assert.IsInstanceOf<YooAssetService>(root.Resolve<IAssetService>());
+            Assert.IsInstanceOf<YooSceneService>(root.Resolve<ISceneService>());
+            foreach (var step in root.Resolve<IEnumerable<HCGF.Core.Lifecycle.IBootStep>>())
+            {
+                if (!(step is GameConfigBootStep config)) continue;
+                config.ExecuteAsync(null, default).GetAwaiter().GetResult();
+                Assert.AreNotEqual("result.victory", root.Resolve<ILocalizationService>().Get("result.victory"));
+                return;
+            }
+            Assert.Fail("Missing game config registration.");
+        }
+
+        [Test]
         public void HeroUpgradeModel_UpgradesAndPersistsAcrossReload()
         {
             var storage = new InMemoryKeyValueStorage();

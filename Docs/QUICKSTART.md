@@ -15,6 +15,12 @@ Get the HCGF framework, Feature Kits, and starter game running in **Unity 2022.3
 
 ---
 
+### Start with a counter
+
+Open `Assets/Game/Scenes/Boot.unity` and choose **HCGF → Samples → Play Counter**. Click +1, stop and launch the menu again to verify persistence. This Editor-only path uses separate saves. Normal Play starts the full game.
+
+Read `CounterEntry`, `CounterView`, `CounterPresenter` and `CounterModel`, then the counter branch in [GameLifetimeScope](../Assets/Game/Bootstrap/GameLifetimeScope.cs).
+
 ## 2. Run the Built-in Hybrid-Casual Starter Game (2 Minutes)
 
 1. Open `Assets/Game/Scenes/Boot.unity` (the **only** scene in `Build Settings`, containing `Main Camera` + `Game.Bootstrap.GameLifetimeScope` — see [Assets/Game/README.md](../Assets/Game/README.md)).
@@ -77,7 +83,7 @@ public sealed class MyGameLifetimeScope : FrameworkLifetimeScope
 
 ### Step B: Add Features Using Passive MVP + Domain Service + R3
 
-1. **Model (`SaveableModel<TDto>`)**: Hold `[Serializable]` state + `R3.ReactiveProperty<T>`, expose `ReadOnlyReactiveProperty<T>` publicly, keep mutators `internal`, call `MarkDirty()` after changes, and declare a unique `SaveKey`.
+1. **Model (`SaveableModel<TDto>`)**: Hold `[Serializable]` state + `R3.ReactiveProperty<T>`, expose `ReadOnlyReactiveProperty<T>` publicly, keep mutators `internal`, use `Mutate(data => ...)` for ordinary changes and one `SaveBatch` for related costs, claims and rewards, and declare a unique `SaveKey`.
 2. **Domain Service**: Write plain C# methods (e.g., `bool TryUpgrade()`) for standard business logic—**do NOT create boilerplate `Command + Handler` pairs for normal UI actions**. Reserve `IUndoableCommand` for Undo/Redo and `AsyncCommandQueue` for serialized presentation sequences.
 3. **View (`ViewBase`)**: Attach to a prefab root with `Canvas + GraphicRaycaster + CanvasGroup` and place interactive children inside a `SafeAreaFitter` container. Hold serialized widget references only—zero game logic.
 4. **Presenter (`Presenter<TView>` / `Presenter<TView, TArgs>`)**: Annotate its constructor with `[UnityEngine.Scripting.Preserve]`, wire clicks in `OnBind()` (`.AddTo(Bindings)`), subscribe to model properties in `OnOpenAsync(...)` (`.AddTo(OpenBindings)`), and pass `OpenToken` to async calls.

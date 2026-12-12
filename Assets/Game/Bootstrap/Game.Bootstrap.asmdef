@@ -8,6 +8,7 @@
     "HCGF.Core",
     "HCGF.Assets",
     "HCGF.Save",
+    "HCGF.Session",
     "HCGF.Config",
     "HCGF.Audio",
     "HCGF.UI",

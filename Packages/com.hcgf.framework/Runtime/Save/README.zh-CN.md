@@ -4,7 +4,7 @@
 
 `SaveInstaller` 安装按玩家作用域隔离的 A/B 快照服务。先注册 `IPlayerSession`，在存档启动步骤前恢复身份；小游戏还必须提供确认宿主持久化完成、记录相互独立的 `ISaveSnapshotStore`。Native/Editor 默认使用 `Application.persistentDataPath/hcgf-snapshots` 下的独立文件。测试必须同时替换 KV 和快照存储。
 
-使用 `RegisterSaveable<T>()` 注册 `SaveableModel<TData>`，声明稳定 `ModuleId`、唯一 `SaveKey`、`SchemaVersion` 和重置策略，默认 Preserve。`MarkDirty()` 递增模型 revision；持久化成功只确认捕获的版本。快照捕获时，兼容投影钩子 `OnBeforeSave` 操作脱离实时模型的 DTO，禁止事件、网络或服务变更；新的事务模型应以 DTO 为权威。全部事务数据安装后，`OnLoaded` 才刷新投影。
+使用 `RegisterSaveable<T>()` 注册 `SaveableModel<TData>`，声明稳定 `ModuleId`、唯一 `SaveKey`、`SchemaVersion` 和重置策略，默认 Preserve。普通修改调用 `Mutate`，它会校验草稿、递增版本并刷新投影。仅保留 `MarkDirty()` 兼容旧代码。持久化成功只确认捕获的版本。快照捕获时，兼容投影钩子 `OnBeforeSave` 操作脱离实时模型的 DTO，禁止事件、网络或服务变更；新的事务模型应以 DTO 为权威。全部事务数据安装后，`OnLoaded` 才刷新投影。
 
 当前会话已加载时，重复 `LoadAll()` 不重载、不丢 dirty 数据。未加载、关闭后、旧会话或持久化结果未确定时拒绝写入。晚注册只安装新增模型；缺席模块的数据仍保留在快照中。不支持的 schema 或损坏存档进入恢复，不能创建默认档覆盖。
 
@@ -25,3 +25,9 @@ A/B 保证以独立记录和可信的宿主完成结果为前提。文件/小游
 普通本地修改使用 `Mutate(data => ...)`，框架复制、验证并安装 DTO，自动递增 revision/dirty。注册前、加载前、关闭后、提交中或恢复中拒绝修改。注册后 `Load/Save/Reset` 旧入口拒绝绕过快照；同一实例不能绑定两个服务。默认 JsonUtility 在注册时拒绝字典、嵌套容器、仅属性及其他已知会丢失的数据形状；自定义 ISerializer 不套用此限制，应自行提供往返验证。`Validate` 验证数据，`Migrate` 只修改传入 DTO，禁止 MarkDirty/事件。schema 升级在开放模型前落盘，包括晚注册。
 
 `SaveBatch.NotifyAfterCommit` 仅用于可丢失的表现/分析通知；异常不撤销已落盘业务。通知不得承载奖励或其他必要状态变更。
+
+## 本地待确认提交
+
+`SaveService` 使用内部只读索引检查存档键、版本和写入限制，`CommittedSnapshot` 仍返回独立副本。定时恢复资源和跨日重置等可延后的操作先检查 `CanMutate`。普通本地批次、重置和保存遇到 Indeterminate 时，当前会话按 1、2、4、8、16、30 秒的间隔重试，之后每 30 秒一次。关闭作用域或切换身份会停止重试。自动保存间隔为零时仍会重试已有提交。
+
+本地操作返回 PendingRecovery 后立即调用 `await LocalSaveRecoveredEvent.WaitAsync(bus, result.Receipt, token)` 只等待匹配的确认事件。取消等待不会撤销写入。该事件没有历史回放，重新打开窗口时读取模型状态。账号、云同步、购买记录、损坏快照和安装失败需要各自的恢复流程，禁止把本地确认作为远端履约证据。

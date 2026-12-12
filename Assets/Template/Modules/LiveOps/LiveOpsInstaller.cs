@@ -16,7 +16,7 @@ namespace HCGF.Template.LiveOps
         {
             builder.RegisterInstance(_settings);
             builder.RegisterSaveable<DailyCheckInModel>();
-            builder.RegisterModule("hcgf.template.checkin", new[] { typeof(ICheckInService) }, new[] { typeof(HCGF.Save.ISaveService), typeof(HCGF.Core.ITimeService) });
+            builder.RegisterModule("hcgf.template.checkin", new[] { typeof(ICheckInService) }, new[] { typeof(HCGF.Save.ISaveService), typeof(HCGF.Core.ITimeService), typeof(HCGF.Core.Events.IEventBus) });
             builder.Register<CheckInService>(Lifetime.Singleton).As<ICheckInService>().AsSelf();
         }
     }
@@ -32,7 +32,7 @@ namespace HCGF.Template.LiveOps
         {
             builder.RegisterInstance(_settings);
             builder.RegisterSaveable<QuestTrackerModel>();
-            builder.RegisterModule("hcgf.template.quests", new[] { typeof(IQuestService) }, new[] { typeof(HCGF.Save.ISaveService), typeof(HCGF.Core.ITimeService) });
+            builder.RegisterModule("hcgf.template.quests", new[] { typeof(IQuestService) }, new[] { typeof(HCGF.Save.ISaveService), typeof(HCGF.Core.ITimeService), typeof(HCGF.Core.Events.IEventBus) });
             builder.Register<QuestService>(Lifetime.Singleton).As<IQuestService>().AsSelf();
         }
     }

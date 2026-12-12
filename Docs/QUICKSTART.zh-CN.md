@@ -15,6 +15,12 @@
 
 ---
 
+### 先跑一个计数器
+
+打开 `Assets/Game/Scenes/Boot.unity`，选择 **HCGF → Samples → Play Counter**。点击 +1，停止运行，再次选择同一菜单，确认数字保留。该入口仅在编辑器有效，使用独立的存档空间。普通 Play 仍进入完整游戏。
+
+依次阅读 `CounterEntry`、`CounterView`、`CounterPresenter` 和 `CounterModel`，再看 [GameLifetimeScope](../Assets/Game/Bootstrap/GameLifetimeScope.cs) 的计数器分支。
+
 ## 2. 运行内置混合休闲起步游戏（2 分钟）
 
 1. 打开 `Assets/Game/Scenes/Boot.unity`（`Build Settings` 唯一勾选场景，仅含 `Main Camera` 与 `Game.Bootstrap.GameLifetimeScope`，详见 [Assets/Game/README.zh-CN.md](../Assets/Game/README.zh-CN.md)）。
@@ -77,7 +83,7 @@ public sealed class MyGameLifetimeScope : FrameworkLifetimeScope
 
 ### 第二步：遵循「Passive MVP + Domain Service + R3」开发新特性
 
-1. **Model（`SaveableModel<TDto>`）**：持有 `[Serializable]` DTO 与 `R3.ReactiveProperty<T>`，对外只暴露 `ReadOnlyReactiveProperty<T>`，修改状态设为 `internal` 并调用 `MarkDirty()`，声明全局唯一的 `SaveKey`。
+1. **Model（`SaveableModel<TDto>`）**：持有 `[Serializable]` DTO 与 `R3.ReactiveProperty<T>`，对外只暴露 `ReadOnlyReactiveProperty<T>`，修改状态设为 `internal` ，普通修改使用 `Mutate(data => ...)`，关联扣费、领奖标记和奖励使用同一个 `SaveBatch`，声明全局唯一的 `SaveKey`。
 2. **Domain Service（普通业务方法）**：常规业务修改（扣费、升级、领奖）直接编写普通 C# 服务方法——**严禁为每个按钮创建冗余的 `XxxCommand + XxxCommandHandler`**；仅在需要撤销/重做（`IUndoableCommand`）或串行异步队列（`AsyncCommandQueue`）时使用命令模式。
 3. **View（`ViewBase`）**：预制体根节点挂载 `Canvas + GraphicRaycaster + CanvasGroup`，内部交互区放入 `SafeAreaFitter` 容器；只序列化引用 UI 控件，零业务逻辑。
 4. **Presenter（`Presenter<TView>` / `Presenter<TView, TArgs>`）**：有参构造函数**必须**标注 `[UnityEngine.Scripting.Preserve]`（防小游戏 IL2CPP 裁剪）；在 `OnBind()` 绑定按钮点击（`.AddTo(Bindings)`），在 `OnOpenAsync(...)` 订阅模型数据流（`.AddTo(OpenBindings)`），异步调用传入 `OpenToken`。

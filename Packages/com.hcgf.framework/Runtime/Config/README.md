@@ -21,3 +21,5 @@ float cd = _remoteConfig.GetFloat("ads.interstitial_cd", 45f);
 ```
 
 Registration rejects duplicate types and freezes when loading starts. Use concrete `ConfigService.Replace<T>` before that point for an intentional override. Loads are serialized and publish all tables atomically; failure retains the previous complete generation. Parsers must return immutable tables or expose defensive copies (the generated sample does so); arbitrary external parser objects are not reflectively cloned. Remote overrides stage a complete batch, and non-finite float values use the requested fallback.
+
+Trimmed projects can run `Tools/create_trimmed_module.py RemoteConfig <new-directory>` for the remote contract and implementation alone. Register `IRemoteConfigService` explicitly and initiate fetching. This subset omits local tables, localization and ConfigBootStep.

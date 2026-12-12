@@ -7,14 +7,17 @@ from pathlib import Path
 import shutil
 import sys
 import time
+from create_trimmed_module import create
 from verify_minigames import ROOT, UNITY, run_process, test_result, VERSION
 
 CASES = {
     'core': (['Core', 'Bootstrap'], [], []),
-    'iaa': (['Core', 'Bootstrap', 'Session', 'Save', 'Platform', 'Assets', 'Config'], ['Monetization'], ['SaveFixture', 'IaaTests']),
+    'iaa': (['Core', 'Bootstrap', 'Session', 'Save', 'Platform', 'RemoteConfig'], ['Monetization'], ['SaveFixture', 'IaaTests', 'RunnerTests']),
+    'custom-assets': (['Core', 'Bootstrap', 'CustomAssets'], [], ['CustomAssetsTests']),
+    'merge': (['Core', 'Bootstrap', 'Session', 'Save'], [], ['SaveFixture', 'MergeTests']),
     'iap': (['Core', 'Bootstrap', 'Session', 'Save', 'Purchases'], ['Monetization/Entitlements'], ['SaveFixture', 'IapTests']),
     'liveops': (['Core', 'Bootstrap', 'Session', 'Save'], ['LiveOps'], ['SaveFixture', 'LiveOpsTests']),
-    'hybrid': (['Core', 'Bootstrap', 'Session', 'Save', 'Platform', 'Assets', 'Config', 'Purchases', 'Cloud', 'Network'], ['Monetization'], ['SaveFixture', 'IaaTests', 'IapTests', 'HybridTests']),
+    'hybrid': (['Core', 'Bootstrap', 'Session', 'Save', 'Platform', 'RemoteConfig', 'Purchases', 'Cloud', 'Network'], ['Monetization', 'Economy'], ['SaveFixture', 'IaaTests', 'IapTests', 'HybridTests', 'IdleTests']),
 }
 BASE_PACKAGES = {'com.cysharp.unitask': '2.5.10', 'jp.hadashikick.vcontainer': '1.17.0', 'com.unity.test-framework': '1.1.33', 'com.unity.ext.nunit': '1.0.6'}
 MODULES = ['imgui', 'jsonserialize', 'ui', 'physics', 'physics2d', 'animation', 'audio', 'assetbundle', 'unitywebrequest', 'imageconversion']
@@ -51,6 +54,9 @@ def prepare(name, stamp, modules, kits, fixtures):
     if name != 'core':
         for package in DLL_PACKAGES: copy_tree(ROOT / 'Assets/Packages' / package, project / 'Assets/Packages' / package)
     for module in modules:
+        if module in ('RemoteConfig', 'CustomAssets'):
+            create(module, project / 'Assets/HCGF' / ('Config' if module == 'RemoteConfig' else 'Assets'))
+            continue
         source = ROOT / 'Packages/com.hcgf.framework/Runtime' / module
         copy_tree(source, project / 'Assets/HCGF' / module, shutil.ignore_patterns('Preset', 'Preset.meta') if module == 'Bootstrap' else None)
     for kit in kits: copy_tree(ROOT / 'Assets/Template/Modules' / kit, project / 'Assets/Template' / kit)

@@ -213,6 +213,27 @@ namespace HCGF.Template.Tests
             Assert.AreEqual(10, f.Inventory.Get(ItemIds.Coin)); Assert.AreEqual(1, f.Ads.Shows);
         }
         [Test]
+        public void Reward_AnotherCommitBecomesAmbiguousDuringAd_RetainsObservedPlan()
+        {
+            using var f = new Fixture();
+            f.Ads.Delayed = new UniTaskCompletionSource<AdResult>();
+            var showing = f.Service.ShowRewardedAsync("bonus", "reward-1", f.Reward);
+            f.Storage.Next = SaveCommitStatus.Indeterminate;
+            var other = f.Economy.GrantAsync(new[] { new ItemStack(ItemIds.Gem, 1) }).GetAwaiter().GetResult();
+            Assert.AreEqual(OperationStatus.PendingRecovery, other.Status);
+            f.Ads.Delayed.TrySetResult(AdResult.Rewarded);
+            Assert.AreEqual(OperationStatus.PendingRecovery, showing.GetAwaiter().GetResult().Status);
+            Assert.AreEqual(0, f.Inventory.Get(ItemIds.Coin));
+            f.Storage.Next = SaveCommitStatus.Committed;
+            Assert.AreEqual(SaveCommitStatus.Committed, f.Save.RecoverPending().Status);
+            var retry = f.Service.ShowRewardedAsync("bonus", "reward-1", _ => throw new Exception("Lost original plan"));
+            Assert.IsTrue(retry.GetAwaiter().GetResult().Succeeded);
+            Assert.AreEqual(1, f.Ads.Shows);
+            Assert.AreEqual(10, f.Inventory.Get(ItemIds.Coin));
+            Assert.AreEqual(1, f.Inventory.Get(ItemIds.Gem));
+        }
+
+        [Test]
         public void Reward_OldOwnerCompletionCannotGrantOrPublish()
         {
             using var f = new Fixture(); f.Ads.Delayed = new UniTaskCompletionSource<AdResult>();

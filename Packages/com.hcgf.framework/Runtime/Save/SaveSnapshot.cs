@@ -11,6 +11,8 @@ namespace HCGF.Save
     [Serializable]
     public sealed class SnapshotEntry
     {
+        internal SnapshotEntry Copy() => (SnapshotEntry)MemberwiseClone();
+
         public string moduleId;
         public string saveKey;
         public int schemaVersion = 1;
@@ -22,6 +24,8 @@ namespace HCGF.Save
     [Serializable]
     public sealed class ProtectedSaveRecord
     {
+        internal ProtectedSaveRecord Copy() => (ProtectedSaveRecord)MemberwiseClone();
+
         public string kind;
         public string id;
         public string payload;
@@ -32,6 +36,8 @@ namespace HCGF.Save
     [Serializable]
     public sealed class SnapshotSyncMetadata
     {
+        internal SnapshotSyncMetadata Copy() => (SnapshotSyncMetadata)MemberwiseClone();
+
         public string remoteVersion;
         public string baseContentId;
         public string acknowledgedContentId;
@@ -54,7 +60,21 @@ namespace HCGF.Save
         public List<ProtectedSaveRecord> recovery = new List<ProtectedSaveRecord>();
         public SnapshotSyncMetadata sync = new SnapshotSyncMetadata();
 
-        internal void Validate(SaveScope scope)
+        // Leaf DTOs contain only values and immutable strings. In particular, large payloads
+        // can be shared without round-tripping the whole snapshot through JsonUtility.
+        internal SaveSnapshot Copy()
+        {
+            var copy = (SaveSnapshot)MemberwiseClone();
+            copy.entries = entries?.ConvertAll(entry => entry?.Copy());
+            copy.recovery = recovery?.ConvertAll(record => record?.Copy());
+            copy.sync = sync?.Copy();
+            return copy;
+        }
+
+        internal void Validate(SaveScope scope) => ValidateContent(scope, false);
+        internal void Seal(SaveScope scope) => ValidateContent(scope, true);
+
+        private void ValidateContent(SaveScope scope, bool newCommit)
         {
             if (formatVersion != 1) throw new NotSupportedException("Unsupported snapshot format; preserve both slots.");
             if (scopeId != scope.StorageId || epoch < 0 || generation < 1 || !Guid.TryParseExact(commitId, "N", out _))
@@ -73,7 +93,9 @@ namespace HCGF.Save
                 if (record == null || string.IsNullOrWhiteSpace(record.kind) || string.IsNullOrWhiteSpace(record.id) ||
                     record.payload == null || !keys.Add(record.kind.Length + ":" + record.kind + record.id))
                     throw new InvalidOperationException("Invalid or duplicate protected recovery record.");
-            if (syncContentId != ComputeContentId()) throw new InvalidOperationException("Snapshot content identity mismatch.");
+            var contentId = ComputeContentId();
+            if (newCommit) syncContentId = contentId;
+            else if (syncContentId != contentId) throw new InvalidOperationException("Snapshot content identity mismatch.");
         }
 
         public string ComputeContentId()

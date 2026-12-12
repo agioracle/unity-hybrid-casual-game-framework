@@ -12,6 +12,50 @@ namespace HCGF.Tests
         private SaveService SnapshotService(MemoryKeyValueStorage storage)
             => new SaveService(storage, new JsonUtilitySerializer(), new EventBus(),
                 new SaveSettings { autoSaveInterval = 0 }, storage, new TestPlayerSession());
+        [Serializable] private sealed class BenchData { public string text = ""; }
+        private sealed class BenchModel : SaveableModel<BenchData>
+        {
+            public BenchModel(int id) => SaveKey = "bench_" + id;
+            public override string SaveKey { get; }
+            public int Length => Data.text.Length;
+        }
+
+        [TestCase(5, 10)]
+        [TestCase(20, 100)]
+        [TestCase(100, 1024)]
+        public void CleanChecks_AreIndependentOfSnapshotBytes(int count, int kib)
+        {
+            // A synthetic store permits the 1 MiB stress case independently of host quotas.
+            var storage = new MemoryKeyValueStorage { Limit = 4 * 1024 * 1024 };
+            using var save = SnapshotService(storage);
+            var models = new BenchModel[count];
+            for (var i = 0; i < count; i++) save.Register(models[i] = new BenchModel(i));
+            save.LoadAll();
+            var batch = save.BeginBatch();
+            var payload = new string('x', kib * 1024 / count);
+            foreach (var model in models) batch.Edit(model).text = payload;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var start = GC.GetAllocatedBytesForCurrentThread();
+            var result = save.Commit(batch);
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+            watch.Stop();
+            Assert.AreEqual(SaveCommitStatus.Committed, result.Status);
+            save.SaveDirty();
+            var clones = save.SnapshotCloneCount;
+            start = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 60; i++) save.SaveDirty();
+            var idle = GC.GetAllocatedBytesForCurrentThread() - start;
+            TestContext.WriteLine($"models={count} KiB={kib} commit_ms={watch.Elapsed.TotalMilliseconds:F2} allocated={(allocated > 0 ? allocated.ToString() : "unavailable")} cleanClones={save.SnapshotCloneCount - clones}");
+            Assert.AreEqual(clones, save.SnapshotCloneCount);
+            Assert.AreEqual(result.CommitId, save.CommittedSnapshot.commitId);
+            Assert.Less(idle, 16384L, "Clean checks must not serialize the snapshot.");
+            using var reopened = SnapshotService(storage);
+            var last = new BenchModel(count - 1);
+            reopened.Register(last);
+            reopened.LoadAll();
+            Assert.AreEqual(payload.Length, last.Length);
+        }
+
         private sealed class OtherSaveModel : SaveableModel<SampleDto>
         {
             public override string SaveKey => "other";

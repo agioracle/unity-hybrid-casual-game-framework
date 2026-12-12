@@ -49,6 +49,9 @@ namespace HCGF.Save
         public virtual bool SyncEligible => true;
         protected bool HasSnapshot { get; private set; }
 
+        /// <summary>For deferrable background work only. Mutate still validates ownership at the write boundary.</summary>
+        protected bool CanMutate => HasSnapshot && !_mutating && (_owner is SaveService save ? save.CanWrite : _requireMutation != null);
+
         private object _owner;
         private Action _requireMutation;
         private ISerializer _mutationSerializer;

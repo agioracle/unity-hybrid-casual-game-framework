@@ -157,10 +157,15 @@ namespace HCGF.Core
                 _stepDepth--;
                 if (_stepDepth == 0 && (anyDead || HasCancelledEntries()))
                 {
-                    for (var i = _entries.Count - 1; i >= 0; i--)
+                    // Stable compaction includes timers added by callbacks without stepping them.
+                    var write = 0;
+                    for (var read = 0; read < _entries.Count; read++)
                     {
-                        if (_entries[i].Cancelled) _entries.RemoveAt(i);
+                        if (_entries[read].Cancelled) continue;
+                        if (write != read) _entries[write] = _entries[read];
+                        write++;
                     }
+                    _entries.RemoveRange(write, _entries.Count - write);
                 }
             }
         }

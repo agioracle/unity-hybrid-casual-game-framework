@@ -12,6 +12,8 @@ using Game.Features.Settings;
 using Game.Features.Shop;
 using Game.Gameplay;
 using HCGF.Audio;
+using HCGF.Core.Events;
+using HCGF.Core.Storage;
 using HCGF.Config;
 using HCGF.Core.FSM;
 using HCGF.Platform;
@@ -34,6 +36,184 @@ namespace Game.Tests.PlayMode
     /// </summary>
     public sealed class GamePlayModeTests : IsolatedGameTest
     {
+#if UNITY_EDITOR
+        [UnityTest]
+        public IEnumerator CounterSample_ClickAndRestartRestoresProjection()
+        {
+            for (var pass = 0; pass < 2; pass++)
+            {
+                UnityEditor.SessionState.SetBool("HCGF.PlayCounterOnce", true);
+                yield return SceneManager.LoadSceneAsync("Boot", LoadSceneMode.Single);
+                var scope = Object.FindObjectOfType<GameLifetimeScope>();
+                var deadline = Time.realtimeSinceStartup + 8f;
+                while (!scope.Container.Resolve<IUIService>().IsOpen<Game.Features.Counter.CounterPresenter>() &&
+                    Time.realtimeSinceStartup < deadline) yield return null;
+                var view = Object.FindObjectOfType<Game.Features.Counter.CounterView>();
+                Assert.IsNotNull(view);
+                Assert.IsFalse(scope.Container.TryResolve<IEconomyService>(out _));
+                Assert.AreEqual(pass.ToString(), view.Count.text);
+                if (pass == 0) view.Add.onClick.Invoke();
+                Assert.AreEqual("1", view.Count.text);
+                var stop = scope.ShutdownAsync();
+                while (!stop.Status.IsCompleted()) yield return null;
+                stop.GetAwaiter().GetResult();
+                if (scope != null) Object.Destroy(scope.gameObject);
+                yield return null;
+            }
+        }
+#endif
+
+        [UnityTest, Timeout(900000)]
+        public IEnumerator IdleLobbyAndWindowCycles()
+        {
+            yield return SceneManager.LoadSceneAsync("Boot", LoadSceneMode.Single);
+            var root = Object.FindObjectOfType<GameLifetimeScope>().Container;
+            var ui = root.Resolve<IUIService>();
+            var deadline = Time.realtimeSinceStartup + 8f;
+            while (!ui.IsOpen<HomePresenter>() && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(ui.IsOpen<HomePresenter>());
+            var soak = System.Environment.GetEnvironmentVariable("HCGF_SOAK") == "1";
+            var duration = soak ? 600f : 1f;
+            var firstFrame = Time.frameCount;
+            var previousFrame = firstFrame;
+            var collections = System.GC.CollectionCount(0);
+            var peak = 0f;
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            var writes = Storage.Writes.Count;
+            var nextReport = 60;
+            while (elapsed.Elapsed.TotalSeconds < duration)
+            {
+                yield return null;
+                if (Time.frameCount == previousFrame) Assert.Fail("Test runner stopped advancing frames");
+                previousFrame = Time.frameCount;
+                peak = Mathf.Max(peak, Time.unscaledDeltaTime);
+                if (elapsed.Elapsed.TotalSeconds < nextReport) continue;
+                HCGF.Core.Log.Info("LobbyTest", $"seconds={nextReport} frames={Time.frameCount - firstFrame} writes={Storage.Writes.Count - writes}");
+                nextReport += 60;
+            }
+            TestContext.WriteLine($"lobby seconds={duration} frames={Time.frameCount - firstFrame} max_ms={peak * 1000:F2} gc0={System.GC.CollectionCount(0) - collections} writes={Storage.Writes.Count - writes}");
+            Assert.IsTrue(ui.IsOpen<HomePresenter>());
+            var cycles = soak || System.Environment.GetEnvironmentVariable("HCGF_WINDOW_STRESS") == "1" ? 100 : 3;
+            SettingsPopupPresenter cached = null;
+            var memory = UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong();
+            for (var i = 0; i < cycles; i++)
+            {
+                var open = ui.OpenAsync<SettingsPopupPresenter>();
+                while (!open.Status.IsCompleted()) yield return null;
+                var presenter = open.GetAwaiter().GetResult();
+                if (i == 0) cached = presenter;
+                Assert.AreSame(cached, presenter);
+                Assert.IsTrue(ui.IsOpen<SettingsPopupPresenter>());
+                var close = ui.CloseAsync<SettingsPopupPresenter>();
+                while (!close.Status.IsCompleted()) yield return null;
+                close.GetAwaiter().GetResult();
+                yield return null;
+                Assert.IsFalse(ui.IsOpen<SettingsPopupPresenter>());
+                Assert.IsFalse(((IPresenter)cached).View.IsVisible);
+                // This backend retains the cached instance and its inactive prefab template.
+                Assert.AreEqual(2, Object.FindObjectsOfType<SettingsPopupView>(true).Length);
+                var shop = ui.OpenAsync<ShopPopupPresenter>();
+                while (!shop.Status.IsCompleted()) yield return null;
+                shop.GetAwaiter().GetResult();
+                var closeShop = ui.CloseAsync<ShopPopupPresenter>();
+                while (!closeShop.Status.IsCompleted()) yield return null;
+                closeShop.GetAwaiter().GetResult();
+                yield return null;
+                yield return null;
+                Assert.AreEqual(0, Object.FindObjectsOfType<ShopPopupView>(true).Length);
+                if ((i + 1) % 25 == 0) HCGF.Core.Log.Info("LobbyTest", $"windowCycles={i + 1}");
+            }
+            TestContext.WriteLine($"windowCycles={cycles} monoUsedDelta={UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong() - memory}");
+            Assert.IsTrue(ui.IsOpen<HomePresenter>());
+        }
+
+        [UnityTest]
+        public IEnumerator StartLevel_RecoversOriginalDebitBeforeEnteringGameplay()
+        {
+            yield return SceneManager.LoadSceneAsync("Boot", LoadSceneMode.Single);
+            var root = Object.FindObjectOfType<GameLifetimeScope>().Container;
+            var ui = root.Resolve<IUIService>();
+            var deadline = Time.realtimeSinceStartup + 10f;
+            while (!ui.IsOpen<HomePresenter>() && Time.realtimeSinceStartup < deadline) yield return null;
+            var wallet = root.Resolve<InventoryModel>();
+            var before = wallet.Get(ItemIds.Energy);
+            var play = Object.FindObjectOfType<HomeView>().PlayButton;
+            Storage.Status = SaveCommitStatus.Indeterminate;
+            play.onClick.Invoke();
+            play.onClick.Invoke();
+            Assert.IsTrue(root.Resolve<ISaveService>().RecoveryRequired);
+            root.Resolve<IEventBus>().Publish(new LocalSaveRecoveredEvent("unrelated"));
+            Assert.AreEqual(before, wallet.Get(ItemIds.Energy));
+            Assert.IsTrue(ui.IsOpen<HomePresenter>());
+            Storage.Status = SaveCommitStatus.Committed;
+            while (!ui.IsOpen<GameplayHudPresenter>() && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(ui.IsOpen<GameplayHudPresenter>());
+            Assert.AreEqual(before - 5, wallet.Get(ItemIds.Energy));
+        }
+
+        [UnityTest]
+        public IEnumerator LevelResult_WaitsForOriginalCommit_WithoutReissuingRewards()
+        {
+            yield return SceneManager.LoadSceneAsync("Boot", LoadSceneMode.Single);
+            var root = Object.FindObjectOfType<GameLifetimeScope>().Container;
+            var ui = root.Resolve<IUIService>();
+            var deadline = Time.realtimeSinceStartup + 12f;
+            while (!ui.IsOpen<HomePresenter>() && Time.realtimeSinceStartup < deadline) yield return null;
+            var wallet = root.Resolve<InventoryModel>();
+            var before = wallet.Get(ItemIds.Coin);
+            Storage.Status = SaveCommitStatus.Indeterminate;
+            var flow = root.Resolve<IGameFlowNavigator>().ShowResultAsync(new LevelOutcomeArgs(true, 17, "recovered-victory"));
+            while (!root.Resolve<ISaveService>().RecoveryRequired && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(root.Resolve<ISaveService>().RecoveryRequired);
+            Assert.AreEqual(before, wallet.Get(ItemIds.Coin));
+            Assert.IsFalse(ui.IsOpen<ResultPopupPresenter>());
+            Storage.Status = SaveCommitStatus.Committed;
+            while (!flow.Status.IsCompleted() && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(flow.Status.IsCompleted());
+            flow.GetAwaiter().GetResult();
+            Assert.IsTrue(ui.IsOpen<ResultPopupPresenter>());
+            Assert.AreEqual(before + 17, wallet.Get(ItemIds.Coin));
+        }
+
+        [UnityTest]
+        public IEnumerator LocalCommit_AmbiguousThenRejected_RetriesSameBytesAndPublishesOnce()
+        {
+            yield return SceneManager.LoadSceneAsync("Boot", LoadSceneMode.Single);
+            var root = Object.FindObjectOfType<GameLifetimeScope>().Container;
+            var save = root.Resolve<ISaveService>();
+            var deadline = Time.realtimeSinceStartup + 8f;
+            while (!(root.Resolve<IGameStateMachine>().Current is HomeState) && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.IsTrue(save.IsLoaded);
+            var wallet = root.Resolve<InventoryModel>();
+            var before = wallet.Get(ItemIds.Coin);
+            var notices = 0;
+            string confirmed = null;
+            using var sub = root.Resolve<IEventBus>().Subscribe<LocalSaveRecoveredEvent>(e => { notices++; confirmed = e.CommitId; });
+            var batch = save.BeginBatch();
+            root.Resolve<IEconomyService>().PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, 7) });
+            Storage.Status = SaveCommitStatus.Indeterminate;
+            var result = save.Commit(batch);
+            Assert.AreEqual(SaveCommitStatus.Indeterminate, result.Status);
+            var count = Storage.Writes.Count;
+            Storage.Status = SaveCommitStatus.NotCommitted;
+            deadline = Time.realtimeSinceStartup + 8f;
+            while (Storage.Writes.Count == count && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.AreEqual(count + 1, Storage.Writes.Count);
+            Assert.IsTrue(save.RecoveryRequired);
+            Assert.AreEqual(before, wallet.Get(ItemIds.Coin));
+            Assert.AreEqual(0, notices);
+            Storage.Status = SaveCommitStatus.Committed;
+            while (save.RecoveryRequired && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsFalse(save.RecoveryRequired);
+            Assert.AreEqual(1, notices);
+            Assert.AreEqual(result.CommitId, confirmed);
+            Assert.AreEqual(Storage.Writes[count - 1], Storage.Writes[count]);
+            Assert.AreEqual(Storage.Writes[count], Storage.Writes[count + 1]);
+            Assert.AreEqual(before + 7, wallet.Get(ItemIds.Coin));
+            Assert.DoesNotThrow(() => save.BeginBatch());
+        }
+
         [UnityTest]
         public IEnumerator BootScene_EndToEnd_FullHybridCasualLoop()
         {

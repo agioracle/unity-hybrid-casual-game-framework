@@ -120,6 +120,47 @@ namespace HCGF.Tests
             Assert.AreEqual(50, advanced.SecondsToNext);
         }
 
+        [TestCase(100)]
+        [TestCase(1000)]
+        [TestCase(10000)]
+        public void Timers_InterleavedExpiryCompactsStablyAndDefersNewWork(int count)
+        {
+            var timers = new TimerService();
+            var fired = new List<int>(count);
+            var deferred = false;
+            timers.Schedule(0, () => timers.Schedule(0, () => deferred = true));
+            for (var i = 0; i < count; i++)
+            {
+                var id = i;
+                timers.Schedule(i % 2, () => fired.Add(id));
+            }
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            timers.Step(0, 0);
+            watch.Stop();
+            TestContext.WriteLine($"timers={count} compact_us={watch.Elapsed.TotalMilliseconds * 1000:F1}");
+            Assert.IsFalse(deferred);
+            timers.Step(1, 1);
+            Assert.IsTrue(deferred);
+            Assert.AreEqual(count, fired.Count);
+            for (var i = 0; i < count; i++)
+                if (fired[i] != (i % (count / 2)) * 2 + i / (count / 2)) Assert.Fail("Callback order changed.");
+        }
+
+        [Test]
+        public void Pool_TenThousandRentalsReuseOneObject()
+        {
+            var created = 0;
+            var pool = new Pool<object>(() => { created++; return new object(); });
+            pool.Rent().Dispose();
+            var start = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 10000; i++) pool.Rent().Dispose();
+            var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+            TestContext.WriteLine($"pool rentals=10000 created={created} inactive={pool.CountInactive}");
+            Assert.Less(bytes, 1024L);
+            Assert.AreEqual(1, created);
+            Assert.AreEqual(1, pool.CountInactive);
+        }
+
         [Test]
         public void TimerService_ScaledAndUnscaled_FiresAndCancelsDeterministically()
         {
@@ -1405,7 +1446,8 @@ namespace HCGF.Tests
 
         private sealed class MemoryKeyValueStorage : IKeyValueStorage, ISaveSnapshotStore
         {
-            public SnapshotStoreCapabilities Capabilities => new SnapshotStoreCapabilities(850 * 1024, true, true);
+            public int Limit = 850 * 1024;
+            public SnapshotStoreCapabilities Capabilities => new SnapshotStoreCapabilities(Limit, true, true);
             public string Read(string key) => HasKey(key) ? GetString(key) : null;
             public SaveCommitStatus Write(string key, string value) { SetString(key, value); Flush(); return SaveCommitStatus.Committed; }
 

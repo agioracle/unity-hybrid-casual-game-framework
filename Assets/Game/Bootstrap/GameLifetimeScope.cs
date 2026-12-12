@@ -1,12 +1,7 @@
 using Game.Core;
 using Game.Core.Configs;
-using Game.Features.HeroUpgrade;
 using Game.Features.Home;
-using Game.Features.LiveOps;
-using Game.Features.Progression;
 using Game.Features.Result;
-using Game.Features.Settings;
-using Game.Features.Shop;
 using Game.Gameplay;
 using HCGF.Assets;
 using HCGF.Bootstrap;
@@ -15,8 +10,6 @@ using HCGF.Core.Lifecycle;
 using HCGF.Save;
 using HCGF.Template.DebugTools;
 using HCGF.Template.Economy;
-using HCGF.Template.LiveOps;
-using HCGF.Template.Monetization;
 using HCGF.Template.UI;
 using HCGF.UI;
 using UnityEngine;
@@ -61,9 +54,6 @@ namespace Game.Bootstrap
 
         protected override bool RegisterCustomAssetBackend(IContainerBuilder builder, AssetSettings assetSettings)
         {
-            // Register ConfigManifest early so ProceduralSampleAssetService and GameConfigBootStep share it.
-            builder.RegisterInstance(Manifest);
-
             // Starter fallback so Boot.unity runs out-of-the-box without pre-authored binary prefabs or audio files.
             // Remove this override once real prefabs/audio under Assets/Game/Shared/Prefabs/ and Assets/Game/Features/<Name>/Prefabs/ are built with YooAsset.
             builder.Register(_ =>
@@ -75,112 +65,52 @@ namespace Game.Bootstrap
             return true;
         }
 
+#if UNITY_EDITOR
+        private bool _counter;
+
+        protected override void InstallFrameworkModules(IContainerBuilder builder)
+        {
+            _counter = UnityEditor.SessionState.GetBool("HCGF.PlayCounterOnce", false);
+            if (!_counter)
+            {
+                base.InstallFrameworkModules(builder);
+                return;
+            }
+            UnityEditor.SessionState.EraseBool("HCGF.PlayCounterOnce");
+            builder.Register<HCGF.Core.Storage.PlayerPrefsStorage>(Lifetime.Singleton).As<HCGF.Core.Storage.IKeyValueStorage>();
+            new HCGF.Session.SessionInstaller(new HCGF.Session.SessionSettings("hcgf.counter", "Editor")).Install(builder);
+            new SaveInstaller(new SaveSettings()).Install(builder);
+            InstallAssets(builder, new AssetSettings());
+            new UIInstaller(new UISettings()).Install(builder);
+            builder.Register(_ => new SafeAreaBootStep(() => Screen.safeArea), Lifetime.Singleton)
+                .As<IBootStep>().As<System.IDisposable>();
+        }
+#endif
+
         protected override void ConfigureGame(IContainerBuilder builder)
         {
-            // 1. Modular, Policy-Free Template Feature Kits (each independently installable)
-            var energyCapState = new DynamicEnergyCapState();
-            builder.RegisterInstance(energyCapState);
-            new EconomyInstaller(new EconomySettings
+#if UNITY_EDITOR
+            if (_counter)
             {
-                maxCapacityProvider = itemId => itemId == ItemIds.Energy && energyCapState.HasNoAdsBonus ? 50L : 0L,
-            }).Install(builder);
-            new MonetizationInstaller().Install(builder);
-            new CheckInInstaller(new CheckInSettings
-            {
-                cycleDays = 7,
-                loopAfterComplete = true,
-
-            }).Install(builder);
-            new QuestInstaller(new QuestSettings
-            {
-
-                dailyQuests = new[]
-                {
-                    new QuestDefinition { id = "win_levels", target = 2 },
-                    new QuestDefinition { id = "spend_coins", target = 40 },
-                    new QuestDefinition { id = "watch_ad", target = 1 },
-                },
-            }).Install(builder);
-            new TemplateUIInstaller(new TemplateUISettings
-            {
-                customFont = UIFont,
-            }).Install(builder);
+                builder.RegisterSaveable<Game.Features.Counter.CounterModel>();
+                builder.RegisterWindow<Game.Features.Counter.CounterPresenter>(
+                    new UIWindowConfig("UI/Counter", UILayer.Screen) { Fullscreen = true, CloseOnBack = false });
+                builder.Register<CounterEntry>(Lifetime.Singleton).As<IGameEntry>();
+                return;
+            }
+#endif
+            new GameEconomyInstaller().Install(builder);
+            new TemplateUIInstaller(new TemplateUISettings { customFont = UIFont }).Install(builder);
             new DebugToolsInstaller().Install(builder);
+            GameConfigBootStep.Register(builder, Manifest);
+            new GameFeatureInstaller().Install(builder);
+            new GameUIInstaller().Install(builder);
 
-            // 2. Game Config & Localization Boot Step (runs before ConfigBootStep)
-            builder.Register<GameConfigBootStep>(Lifetime.Singleton).As<IBootStep>();
-
-            // 3. Concrete Game Models & Feature Services
-            builder.RegisterSaveable<ProgressionModel>();
-            builder.Register<IPlayerProgression>(r => r.Resolve<ProgressionModel>(), Lifetime.Singleton);
-            builder.Register<ProgressionService>(Lifetime.Singleton).As<IProgressionService>();
-            builder.Register<ResultRewardService>(Lifetime.Singleton).As<IResultRewardService>();
-            builder.RegisterSaveable<SidebarRewardModel>();
-            builder.Register<GameLiveOpsCoordinator>(Lifetime.Singleton).AsSelf().As<IGameLiveOpsService>();
-
-            builder.RegisterSaveable<HeroUpgradeModel>();
-            builder.Register<IHeroCombatStats>(r => r.Resolve<HeroUpgradeModel>(), Lifetime.Singleton);
-            builder.Register<HeroUpgradeService>(Lifetime.Singleton).As<IHeroUpgradeService>();
-            builder.Register<CombatSession>(Lifetime.Singleton);
-            builder.Register<ShopService>(Lifetime.Singleton).As<IShopService>();
             builder.Register<GameFlowNavigator>(Lifetime.Singleton).As<IGameFlowNavigator>();
-
-            // 4. MVP UI Windows
-            builder.RegisterWindow<HomePresenter>(new UIWindowConfig("UI/HomeView", UILayer.Screen)
-            {
-                CacheOnClose = true,
-                Fullscreen = true,
-                CloseOnBack = false,
-            });
-            builder.RegisterWindow<GameplayHudPresenter>(new UIWindowConfig("UI/GameplayHudView", UILayer.Screen)
-            {
-                CacheOnClose = true,
-                Fullscreen = true,
-                CloseOnBack = false,
-            });
-            builder.RegisterWindow<GameplayPausePopupPresenter>(new UIWindowConfig("UI/GameplayPausePopupView", UILayer.Popup)
-            {
-                CacheOnClose = true,
-                Fullscreen = false,
-                CloseOnBack = true,
-            });
-            builder.RegisterWindow<ResultPopupPresenter>(new UIWindowConfig("UI/ResultPopupView", UILayer.Popup)
-            {
-                CacheOnClose = false,
-                Fullscreen = false,
-                CloseOnBack = false,
-            });
-            builder.RegisterWindow<ShopPopupPresenter>(new UIWindowConfig("UI/ShopPopupView", UILayer.Popup)
-            {
-                CacheOnClose = false,
-                Fullscreen = false,
-                CloseOnBack = true,
-            });
-            builder.RegisterWindow<SettingsPopupPresenter>(new UIWindowConfig("UI/SettingsPopupView", UILayer.Popup)
-            {
-                CacheOnClose = true,
-                Fullscreen = false,
-                CloseOnBack = true,
-            });
-            builder.RegisterWindow<CheckInPopupPresenter>(new UIWindowConfig("UI/CheckInPopupView", UILayer.Popup)
-            {
-                CacheOnClose = false,
-                Fullscreen = false,
-                CloseOnBack = true,
-            });
-            builder.RegisterWindow<QuestPopupPresenter>(new UIWindowConfig("UI/QuestPopupView", UILayer.Popup)
-            {
-                CacheOnClose = false,
-                Fullscreen = false,
-                CloseOnBack = true,
-            });
-
-            // 5. Macro Flow States
             builder.RegisterState<HomeState>();
             builder.RegisterState<GameplayState>();
             builder.RegisterState<ResultState>();
 
-            // 6. Boot Handoff
             builder.Register<GameEntry>(Lifetime.Singleton).As<IGameEntry>();
         }
     }

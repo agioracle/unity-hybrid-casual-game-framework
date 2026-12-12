@@ -26,3 +26,5 @@
 ## 自定义对象池所有权
 
 自定义池通过 `IGameObjectRentalOwner` 签发 `GameObjectRental`。持有者必须同时核对池、实例、活跃状态和租用代次，只有第一次归还成功；同一实例不可复用代次。延迟回调保存原租约。释放后读取 `AssetLease.Asset` 会抛错，重复释放仍幂等。
+
+自定义后端可使用 `Tools/create_trimmed_module.py CustomAssets <新目录>`。先注册 `IAssetService`，按需提供 `ISceneService`，再用 `AssetServicesInstaller` 安装对象池、预加载与内存管理。完整项目继续使用 `AssetsInstaller`。

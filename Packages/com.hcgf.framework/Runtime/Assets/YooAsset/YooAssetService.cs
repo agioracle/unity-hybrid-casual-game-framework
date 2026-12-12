@@ -28,7 +28,7 @@ namespace HCGF.Assets
         private ResourcePackage _package;
         private bool _packageReady;
 
-        [UnityEngine.Scripting.Preserve]
+        [VContainer.Inject]
         public YooAssetService(AssetSettings settings, IYooInitParametersFactory parametersFactory)
         {
             _settings = settings;

@@ -11,3 +11,5 @@
 - **`ILocalizationService` / `LocalizationService`**：轻量字典查表 `Get(key)` / `Format(key, args)`，内置 `"en"` 回退；调用 `SetLanguage(code)` 自动持久化并发布 `LanguageChangedEvent`。
 
 配置注册拒绝重复类型，首次加载开始后冻结；有意覆盖请在此前调用具体 `ConfigService.Replace<T>`。加载串行执行，全部表成功才一次发布；失败保留上一套完整配置。解析器须返回不可变表或提供防御性副本（生成的示例已实现），框架不会反射复制任意外部解析对象。远程覆盖整批暂存，非有限浮点值使用调用方的默认值。
+
+裁剪工程可通过 `Tools/create_trimmed_module.py RemoteConfig <新目录>` 仅保留远程参数契约与默认实现。显式注册 `IRemoteConfigService`，自行触发拉取。该组合不包含表加载、多语言和 ConfigBootStep。

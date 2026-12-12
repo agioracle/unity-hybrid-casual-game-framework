@@ -11,10 +11,7 @@
 起步工程在 `GameLifetimeScope.RegisterCustomAssetBackend` 中临时注册了 `ProceduralSampleAssetService`，以便新克隆仓库无需任何二进制 Prefab 即可直接运行。导入真实 UI Prefab 与音效后：
 
 1. 按下方第 2 节配置 YooAsset Collector 分组并完成首次构建（或开启 `EditorSimulate` 模式）。
-2. 打开 `Assets/Game/Bootstrap/GameLifetimeScope.cs`，删除 `RegisterCustomAssetBackend` 覆写（若仍使用随包 `ConfigManifest.asset`，将 `builder.RegisterInstance(Manifest);` 移入 `ConfigureGame` 即可）：
-   ```csharp
-   // 删除 RegisterCustomAssetBackend 覆写后，FrameworkLifetimeScope 将自动注册 YooAssetService + YooSceneService！
-   ```
+2. 在 `GameLifetimeScope.cs` 删除 `RegisterCustomAssetBackend` 覆写。保留 `ConfigureGame` 中的 `GameConfigBootStep.Register(builder, Manifest)`，它独立注册配置清单和启动步骤。计数器示例依赖原型 UI，移除原型后需提供对应资源或禁用示例菜单。
 3. 在 `Boot.unity` 的 `GameLifetimeScope` Inspector 中按目标端挂载 `Assets/Settings/FrameworkSettings_App.asset` 或 `FrameworkSettings_MiniGame.asset`。
 
 ---

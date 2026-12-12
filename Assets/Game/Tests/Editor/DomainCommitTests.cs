@@ -32,6 +32,70 @@ namespace Game.Tests
             builder.Register<HeroUpgradeService>(Lifetime.Singleton).As<IHeroUpgradeService>();
             var resolver = builder.Build(); resolver.Resolve<ISaveService>().LoadAll(); return resolver;
         }
+        [Test]
+        public void PendingCommit_DefersForegroundRolloverUntilConfirmed()
+        {
+            var storage = new InMemoryKeyValueStorage();
+            using var root = DomainScope(storage);
+            var save = root.Resolve<ISaveService>();
+            var clock = root.Resolve<ITimeService>();
+            var quests = root.Resolve<QuestTrackerModel>();
+            root.Resolve<IQuestService>().Advance("spend_coins", 10);
+            var batch = save.BeginBatch();
+            root.Resolve<IEconomyService>().PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, 1) });
+            storage.NextWrite = SaveCommitStatus.Indeterminate;
+            Assert.AreEqual(SaveCommitStatus.Indeterminate, save.Commit(batch).Status);
+            clock.SyncServerTime(clock.UtcNowSeconds + 86400);
+            root.Resolve<IEventBus>().Publish(new AppPauseEvent(false));
+            Assert.AreEqual(10, quests.Quests[0].progress);
+            storage.NextWrite = SaveCommitStatus.Committed;
+            Assert.AreEqual(SaveCommitStatus.Committed, save.RecoverPending().Status);
+            Assert.IsTrue(quests.IsDirty);
+            Assert.AreEqual(0, quests.Quests[0].progress);
+        }
+
+        [Test]
+        public void CancellingLocalObserver_DoesNotCancelTheOwnedWrite()
+        {
+            var storage = new InMemoryKeyValueStorage();
+            using var root = DomainScope(storage);
+            var save = root.Resolve<ISaveService>();
+            var bus = root.Resolve<IEventBus>();
+            var wallet = root.Resolve<InventoryModel>();
+            var batch = save.BeginBatch();
+            root.Resolve<IEconomyService>().PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, 1) });
+            storage.NextWrite = SaveCommitStatus.Indeterminate;
+            var result = save.Commit(batch);
+            Assert.AreEqual(SaveCommitStatus.Indeterminate, result.Status);
+            using var cts = new CancellationTokenSource();
+            var observer = LocalSaveRecoveredEvent.WaitAsync(bus, result.CommitId, cts.Token);
+            cts.Cancel();
+            Assert.Catch<OperationCanceledException>(() => observer.GetAwaiter().GetResult());
+            storage.NextWrite = SaveCommitStatus.Committed;
+            Assert.AreEqual(SaveCommitStatus.Committed, save.RecoverPending().Status);
+            Assert.AreEqual(101, wallet.Get(ItemIds.Coin));
+        }
+
+        [TestCase(10)]
+        [TestCase(100)]
+        [TestCase(1000)]
+        public void Inventory_BulkGrantRefreshesBalancesAndExistingObservers(int count)
+        {
+            using var root = DomainScope(new InMemoryKeyValueStorage());
+            var inventory = root.Resolve<InventoryModel>();
+            var observed = inventory.Observe("item0");
+            var items = new ItemStack[count * 2];
+            for (var i = 0; i < count; i++)
+                items[i] = items[count + i] = new ItemStack("item" + i, 2);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var result = root.Resolve<IEconomyService>().GrantAsync(items).GetAwaiter().GetResult();
+            watch.Stop();
+            TestContext.WriteLine($"inventory={count} grant_ms={watch.Elapsed.TotalMilliseconds:F2}");
+            Assert.IsTrue(result.Succeeded);
+            Assert.AreEqual(4, observed.CurrentValue);
+            for (var i = 0; i < count; i++) Assert.AreEqual(4, inventory.Get("item" + i));
+        }
+
         [TestCase(SaveCommitStatus.NotCommitted)]
         [TestCase(SaveCommitStatus.Indeterminate)]
         public void Domain_CheckInRewardAndFlagStayTogetherAcrossWriteFailure(SaveCommitStatus fault)

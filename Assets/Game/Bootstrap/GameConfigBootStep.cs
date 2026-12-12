@@ -3,6 +3,7 @@ using System.Threading;
 using Cysharp.Threading.Tasks;
 using Game.Core.Configs;
 using HCGF.Config;
+using VContainer;
 using HCGF.Core.Lifecycle;
 
 namespace Game.Bootstrap
@@ -24,6 +25,12 @@ namespace Game.Bootstrap
             _configs = configs;
             _loc = loc;
             _manifest = manifest;
+        }
+
+        public static void Register(IContainerBuilder builder, ConfigManifest manifest)
+        {
+            builder.RegisterInstance(manifest);
+            builder.Register<GameConfigBootStep>(Lifetime.Singleton).As<IBootStep>();
         }
 
         public int Order => BootOrder.Config - 1;

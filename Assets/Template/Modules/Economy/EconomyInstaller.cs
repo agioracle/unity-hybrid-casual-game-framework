@@ -14,7 +14,7 @@ namespace HCGF.Template.Economy
 
         public void Install(IContainerBuilder builder)
         {
-            builder.RegisterModule("hcgf.template.economy", new[] { typeof(IEconomyService) }, new[] { typeof(HCGF.Save.ISaveService), typeof(HCGF.Core.ITimeService) });
+            builder.RegisterModule("hcgf.template.economy", new[] { typeof(IEconomyService) }, new[] { typeof(HCGF.Save.ISaveService), typeof(HCGF.Core.ITimeService), typeof(HCGF.Core.Events.IEventBus) });
             builder.RegisterInstance(_settings);
             builder.RegisterSaveable<InventoryModel>();
             builder.Register<EconomyService>(Lifetime.Singleton).As<IEconomyService>().AsSelf();

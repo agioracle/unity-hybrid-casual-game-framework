@@ -15,7 +15,7 @@ namespace HCGF.Save
 
         public void Install(IContainerBuilder builder)
         {
-            builder.RegisterModule("hcgf.save", new[] { typeof(ISaveService) }, new[] { typeof(HCGF.Core.Identity.IPlayerSession), typeof(HCGF.Core.Storage.ISaveSnapshotStore), typeof(HCGF.Core.Storage.IKeyValueStorage) });
+            builder.RegisterModule("hcgf.save", new[] { typeof(ISaveService) }, new[] { typeof(HCGF.Core.Identity.IPlayerSession), typeof(HCGF.Core.Storage.ISaveSnapshotStore), typeof(HCGF.Core.Storage.IKeyValueStorage), typeof(HCGF.Core.Events.IEventBus) });
             builder.RegisterInstance(_settings);
             builder.Register<ISerializer>(_ => new JsonUtilitySerializer(), Lifetime.Singleton);
 #if !UNITY_WEBGL || UNITY_EDITOR

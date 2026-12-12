@@ -38,6 +38,9 @@ namespace Game.Bootstrap
         public ProceduralSampleAssetService(ConfigManifest manifest)
         {
             _manifest = manifest;
+#if UNITY_EDITOR
+            _builders["UI/Counter"] = () => ProceduralViewPrefabs.BuildCounter(ResolveFont());
+#endif
             _builders["UI/HomeView"] = () => ProceduralViewPrefabs.BuildHomeView(ResolveFont());
             _builders["UI/GameplayHudView"] = () => ProceduralViewPrefabs.BuildGameplayHudView(ResolveFont());
             _builders["UI/GameplayPausePopupView"] = () => ProceduralViewPrefabs.BuildGameplayPausePopupView(ResolveFont());
@@ -207,6 +210,19 @@ namespace Game.Bootstrap
     {
         private static Font ResolveFont(Font font) =>
             font != null ? font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+
+#if UNITY_EDITOR
+        public static GameObject BuildCounter(Font font)
+        {
+            var root = CreateWindowRoot("Counter", new Color(0.06f, 0.10f, 0.16f));
+            var content = UIRoot.CreateSafeAreaContainer(root.transform);
+            var view = root.AddComponent<Game.Features.Counter.CounterView>();
+            CreateLabel(content, "COUNTER", 32, new Vector2(0, 204), font);
+            view.Count = CreateLabel(content, "0", 88, new Vector2(0, 52), font);
+            view.Add = CreateButton(content, "+ 1", new Vector2(0, -130), new Color(0.1f, 0.54f, 0.46f), font, 360);
+            return root;
+        }
+#endif
 
         public static GameObject BuildHomeView(Font font = null)
         {

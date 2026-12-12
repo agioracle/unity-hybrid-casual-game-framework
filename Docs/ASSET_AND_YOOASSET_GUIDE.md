@@ -11,10 +11,7 @@ Step-by-step production guide for graduating a game from HCGF's zero-asset proce
 The starter project overrides `GameLifetimeScope.RegisterCustomAssetBackend` so `Boot.unity` runs immediately on a fresh clone without binary prefabs. Once your real prefabs and audio exist:
 
 1. Build or configure your YooAsset collector groups (Section 2 below).
-2. In `Assets/Game/Bootstrap/GameLifetimeScope.cs`, remove the `ProceduralSampleAssetService` registration (keep `builder.RegisterInstance(Manifest);` inside `ConfigureGame` if using in-package `ConfigManifest.asset`, or load configs directly from YooAsset locations):
-   ```csharp
-   // Delete RegisterCustomAssetBackend override -> FrameworkLifetimeScope automatically installs YooAssetService + YooSceneService!
-   ```
+2. Remove the `RegisterCustomAssetBackend` override in `GameLifetimeScope.cs`. Keep `GameConfigBootStep.Register(builder, Manifest)` in `ConfigureGame` to register the manifest and boot step independently. The counter uses procedural UI. Provide a matching asset or disable its menu when removing the prototype.
 3. Assign `Assets/Settings/FrameworkSettings_App.asset` (for iOS/Android) or `FrameworkSettings_MiniGame.asset` (for WebGL Mini-Games) on `GameLifetimeScope` in `Boot.unity`.
 
 ---

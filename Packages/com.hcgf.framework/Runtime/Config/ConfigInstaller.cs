@@ -11,7 +11,7 @@ namespace HCGF.Config
     {
         public void Install(IContainerBuilder builder)
         {
-            builder.RegisterModule("hcgf.config", new[] { typeof(IConfigService), typeof(IRemoteConfigService), typeof(ILocalizationService) }, new[] { typeof(HCGF.Assets.IAssetService) });
+            builder.RegisterModule("hcgf.config", new[] { typeof(IConfigService), typeof(IRemoteConfigService), typeof(ILocalizationService) }, new[] { typeof(HCGF.Assets.IAssetService), typeof(HCGF.Core.Events.IEventBus), typeof(HCGF.Core.Storage.IKeyValueStorage) });
             builder.Register<ConfigService>(Lifetime.Singleton).As<IConfigService>();
             builder.Register<RemoteConfigService>(Lifetime.Singleton).As<IRemoteConfigService>();
             builder.Register<LocalizationService>(Lifetime.Singleton).As<ILocalizationService>();
