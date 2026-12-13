@@ -243,6 +243,9 @@ namespace HCGF.Platform
         [Tooltip("Editor / mock ad simulation delay in seconds.")]
         [Range(0f, 3f)] public float mockAdDelaySeconds = 0.4f;
 
+        [Tooltip("Mock rewarded outcome in Editor and development players. Dismissed simulates a skip, NotReady simulates no fill.")]
+        public AdResult mockRewardedResult = AdResult.Rewarded;
+
         [Header("Default Ad Unit IDs")]
         public string rewardedAdUnitId = "";
         public string interstitialAdUnitId = "";

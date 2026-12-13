@@ -17,3 +17,5 @@
 | `ISidebarService` | 小游戏复访入口（抖音侧边栏复访 / 快捷方式）。 |
 
 `PlatformSettings` 支持按逻辑广告位覆盖独立 `adUnitId`（`rewardedPlacements` / `interstitialPlacements`），未配置时自动回退至默认广告位 ID。
+
+激励广告展示后，取消观察不会释放正在使用的广告位。宿主返回终态后才能开始下一次展示。可用 `PlatformSettings.mockRewardedResult` 和 `mockAdDelaySeconds` 测试模拟结果。

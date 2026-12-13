@@ -1,0 +1,7 @@
+using HCGF.UI;
+
+namespace Game.Features.Empty
+{
+    public sealed class EmptyView : ViewBase { }
+    public sealed class EmptyPresenter : Presenter<EmptyView> { }
+}

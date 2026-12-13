@@ -35,14 +35,8 @@ namespace HCGF.Bootstrap
             // 2. Platform defaults + conditional mini-game adapter overrides
             new PlatformInstaller(cfg.platform).Install(builder);
             InstallPlatformOverrides(builder, cfg.platform);
-            builder.RegisterModule("hcgf.session", new[] { typeof(HCGF.Core.Identity.IPlayerSession) }, new[] { typeof(HCGF.Core.Storage.IKeyValueStorage) });
             builder.Register(r => new SessionSettings(cfg.gameId, SessionPlatformId(r.Resolve<IPlatformService>().Kind)), Lifetime.Singleton);
-            builder.Register(r => new PlayerSession(r.Resolve<HCGF.Core.Storage.IKeyValueStorage>(),
-                r.Resolve<SessionSettings>(), r.TryResolve<HCGF.Core.Storage.ISaveSnapshotStore>(out var store) ? store : null),
-                Lifetime.Singleton).AsSelf().As<HCGF.Core.Identity.IPlayerSession>().As<HCGF.Core.Identity.IPlayerSessionController>();
-            builder.Register<SessionBootStep>(Lifetime.Singleton).As<HCGF.Core.Lifecycle.IBootStep>();
-            builder.Register(r => new HCGF.Core.Lifecycle.ShutdownStep("hcgf.session", 600,
-                r.Resolve<PlayerSession>().Stop, () => Cysharp.Threading.Tasks.UniTask.CompletedTask), Lifetime.Transient);
+            SessionInstaller.InstallWithRegisteredSettings(builder);
 
             // 3. Network, Assets (+MemoryPressure/Preload/Pool), Config (+RemoteConfig/Loc), Save, Audio, UI (+RedDot/PopupQueue)
             new NetworkInstaller(cfg.network).Install(builder);
@@ -67,7 +61,7 @@ namespace HCGF.Bootstrap
 
         }
 
-        private static string SessionPlatformId(PlatformKind kind)
+        protected static string SessionPlatformId(PlatformKind kind)
         {
             // Stored namespace literals must survive future enum/display-name refactors.
             switch (kind)

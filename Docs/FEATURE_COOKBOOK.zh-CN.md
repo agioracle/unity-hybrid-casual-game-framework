@@ -10,6 +10,8 @@
 
 目标：在 `Assets/Game/Features/SpinWheel/` 下新增转盘系统，并从大厅 `HomePresenter` 打开它，同时保证删除 `SpinWheel/` 目录时大厅无需大改且同级零直接引用。
 
+**先用菜单跑通**　选择 **HCGF → Create Game → Levels**，选择 Ads 并勾选 **Spin Wheel tutorial**。生成器会在新工程中加入下方脚本、独立的大厅按钮和测试，原商店保留。打开新工程的 Boot，选择 **HCGF → Starter → Create Spin Wheel Prefab** 并保存场景。再次执行只会选中已有资源。点击 Play 后在大厅点击 SPIN WHEEL。需要手动接入现有完整游戏时，再按以下步骤操作。
+
 ### 第 1 步：在 `Assets/Game/Core/` 下沉跨特性契约（`Game.Core`）
 ```csharp
 // Assets/Game/Core/Contracts/ISpinWheelService.cs
@@ -23,7 +25,7 @@ namespace Game.Core
     public interface ISpinWheelService
     {
         ReadOnlyReactiveProperty<int> FreeSpinsRemaining { get; }
-        bool TrySpin(out long wonCoins);
+        OperationResult Spin();
         UniTask<OperationResult> ClaimAdBonusAsync(CancellationToken ct = default);
     }
 }
@@ -104,24 +106,23 @@ namespace Game.Features.SpinWheel
                 return true;
             }, ct);
 
-        public bool TrySpin(out long wonCoins)
+        public OperationResult Spin()
         {
-            wonCoins = 0;
+            if (!_save.IsLoaded || _save.RecoveryRequired)
+                return new OperationResult(OperationStatus.Unavailable, "save_not_ready");
             var batch = _save.BeginBatch();
-            if (!_model.PrepareSpin(batch)) return false;
-            wonCoins = 150;
-            _economy.PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, wonCoins) }, "spin_wheel");
-            var commit = _save.Commit(batch);
-            if (commit.Status != HCGF.Core.Storage.SaveCommitStatus.Committed)
-                throw new InvalidOperationException("Spin requires recovery: " + commit.CommitId);
-            _redDots.SetLeafCount(RedDotPath, _model.FreeSpins.CurrentValue);
-            return true;
+            if (!_model.PrepareSpin(batch))
+                return new OperationResult(OperationStatus.Rejected, "no_spins");
+            _economy.PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, 150) }, "spin_wheel");
+            var result = _save.Commit(batch).ToOperationResult();
+            if (result.Succeeded) _redDots.SetLeafCount(RedDotPath, _model.FreeSpins.CurrentValue);
+            return result;
         }
     }
 }
 ```
 
-### 第 3 步：编写被动 `ViewBase` 与 `Presenter`（`Features/SpinWheel/Scripts/SpinWheelUI.cs`）
+### 第 3 步：编写被动 `ViewBase` 与 `Presenter`（`Features/SpinWheel/Scripts/SpinWheelPopupView.cs`）
 - 预制体根节点（`Features/SpinWheel/Prefabs/SpinWheelPopupView.prefab`）**必须挂载**：`RectTransform` + `Canvas` + `GraphicRaycaster` + `CanvasGroup`（可选挂 `FadeScaleTransition`），交互内容放在挂载了 `SafeAreaFitter` 的子节点下。
 
 ```csharp
@@ -149,28 +150,43 @@ namespace Game.Features.SpinWheel
     public sealed class SpinWheelPopupPresenter : Presenter<SpinWheelPopupView>
     {
         private readonly ISpinWheelService _spin;
+        private readonly HCGF.Core.Events.IEventBus _bus;
         private readonly IFlyingRewardService _flying;
 
         [UnityEngine.Scripting.Preserve]
         public SpinWheelPopupPresenter(
             ISpinWheelService spin,
-            IFlyingRewardService flying)
+            IFlyingRewardService flying, HCGF.Core.Events.IEventBus bus)
         {
+            _bus = bus;
             _spin = spin;
             _flying = flying;
         }
 
         protected override void OnBind()
         {
-            View.SpinButton.OnClickAsObservable().Subscribe(_ =>
-            {
-                if (_spin.TrySpin(out var coins))
-                    _flying.PlayBurst(Vector2.zero, new Vector2(0, 420), Color.yellow, 8);
-            }).AddTo(Bindings);
-
+            View.SpinButton.OnClickAsObservable().Subscribe(_ => SpinAsync(OpenToken).Forget()).AddTo(Bindings);
             View.AdSpinButton.OnClickAsObservable().Subscribe(_ => ClaimAdAsync(OpenToken).Forget()).AddTo(Bindings);
 
             View.CloseButton.OnClickAsObservable().Subscribe(_ => CloseSelfAsync().Forget()).AddTo(Bindings);
+        }
+
+        private async UniTask SpinAsync(CancellationToken token)
+        {
+            var result = _spin.Spin();
+            if (result.Status == HCGF.Core.OperationStatus.PendingRecovery)
+            {
+                View.SpinButton.interactable = false;
+                View.SpinsText.text = "Saving…";
+                await HCGF.Save.LocalSaveRecoveredEvent.WaitAsync(_bus, result.Receipt, token);
+            }
+            else if (!result.Succeeded)
+            {
+                View.SpinsText.text = result.Reason;
+                return;
+            }
+            if (!token.IsCancellationRequested)
+                _flying.PlayBurst(Vector2.zero, new Vector2(0, 420), Color.yellow, 8);
         }
 
         private async UniTask ClaimAdAsync(CancellationToken token)
@@ -201,6 +217,8 @@ namespace Game.Features.SpinWheel
 ```
 
 ### 第 4 步：在 `GameLifetimeScope.ConfigureGame` 注册装配
+在文件顶部添加 `using Game.Features.SpinWheel;`。在 `ConfigureGame` 的完整游戏路径中加入以下代码。
+
 ```csharp
 builder.RegisterSaveable<SpinWheelModel>();
 builder.Register<SpinWheelService>(Lifetime.Singleton).As<ISpinWheelService>();
@@ -211,6 +229,12 @@ builder.RegisterWindow<SpinWheelPopupPresenter>(new UIWindowConfig("UI/SpinWheel
     CloseOnBack = true,
 });
 ```
+
+### 第 5 步　保存并重开窗口
+
+给根节点挂上同名的 `SpinWheelPopupView` 脚本。在安全区内创建一个 Text 和三个 Button，拖入对应字段。保存为 `SpinWheelPopupView.prefab`。打开 Boot 场景，选中 Project 中的 Prefab，执行 **HCGF → Starter → Bind Selected Prefab**，再执行 **Check Prefabs**，保存场景。若有漏绑，双击 Console 中的提示，修正字段再检查。正式切换 YooAsset 时沿用 `UI/SpinWheelPopupView`。
+
+首次练习可暂时把 `HomePresenter` 商店按钮回调中的 `_navigator.OpenShopAsync(OpenToken)` 换成 `_navigator.OpenSpinWheelAsync(OpenToken)`，保留 `.Forget()`。首次打开有 3 次机会，点击一次后关闭再打开，应剩 2 次且只增加 150 金币。本地提交未决时等待原回执。关窗只取消观察，重开从已提交的模型读取次数。用 `python3 Tools/verify_starters.py --case cookbook` 在新工程中验证整条路径。
 
 ---
 

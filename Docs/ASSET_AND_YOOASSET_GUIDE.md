@@ -23,12 +23,13 @@ Align YooAsset's **AssetBundle Collector** window with [PROJECT_STRUCTURE.md](PR
 | Directory | `CollectorType` | `PackRule` | `AddressRule` | Tags | Purpose |
 |---|---|---|---|---|---|
 | `Assets/Game/Shared/Prefabs` | `MainAssetCollector` | `PackDirectory` | `UI/<FileName>` or `AddressByFileName` | `boot;common` | Common popups, Toast, FlyingIcon prefab (`<4 MB` budget) |
+| `Assets/Game/Data/Configs/Tables` | `MainAssetCollector` | `PackDirectory` | `Configs/Tables/<FileName>` | `boot` | `Configs/Tables/levels`, `Configs/Tables/shop` |
 | `Assets/Game/Features/Home/Prefabs` | `MainAssetCollector` | `PackDirectory` | `UI/<FileName>` | `boot` | First-screen Lobby UI (`UI/HomeView`) |
 | `Assets/Game/Features/<Meta>/Prefabs` | `MainAssetCollector` | `PackDirectory` | `UI/<FileName>` | `feature_<name>` | On-demand meta popups (`UI/ShopPopupView`, `UI/ResultPopupView`) |
-| `Assets/Game/Features/Gameplay/Prefabs` | `MainAssetCollector` | `PackDirectory` | `VFX/<FileName>` / `Gameplay/<FileName>` | `feature_gameplay` | Combat HUD & pooled entities |
+| `Assets/Game/Features/Gameplay/Prefabs` | `MainAssetCollector` | `PackDirectory` | `UI/GameplayHudView` / `UI/GameplayPausePopupView` / `VFX/<FileName>` | `feature_gameplay` | Combat HUD & pooled entities |
 | `Assets/Game/Features/Gameplay/Levels` | `MainAssetCollector` | `PackSeparately` | `Levels/<FileName>` | `level_01`..`level_NN` | Per-stage prefab bundles |
 | `Assets/Game/Features/Gameplay/Scenes` | `MainAssetCollector` | `PackTopDirectory` | `Scenes/<FileName>` | `level_01`..`level_NN` | Per-stage `.unity` scenes (**never check in Build Settings!**) |
-| `Assets/Game/Art/Audio/BGM` | `MainAssetCollector` | `PackSeparately` | `Audio/Bgm/<FileName>` | `audio_bgm` | Streamed Vorbis music tracks |
+| `Assets/Game/Art/Audio/BGM` | `MainAssetCollector` | `PackSeparately` | `Audio/Music/<FileName>` | `audio_bgm` | Streamed Vorbis music tracks |
 | `Assets/Game/Art/Audio/SFX` | `MainAssetCollector` | `PackDirectory` | `Audio/Sfx/<FileName>` | `boot` or `feature_gameplay` | Short ADPCM sound effects |
 | `Assets/Game/Art/Shaders` | `StaticAssetCollector` | `PackDirectory` | — | `boot` | Shared shader bundle preventing duplicate shader compilation across bundles |
 | `Assets/Game/Art/Textures/Atlases` | `StaticAssetCollector` | `PackSeparately` | — | `boot` / `common` | Shared `SpriteAtlas` bundles |

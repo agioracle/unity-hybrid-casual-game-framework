@@ -1,0 +1,17 @@
+using HCGF.UI;
+using UnityEngine;
+
+namespace Game.Bootstrap
+{
+    internal static partial class ProceduralViewPrefabs
+    {
+        public static GameObject BuildEmpty(Font font)
+        {
+            var root = CreateWindowRoot("First screen", new Color32(18, 27, 44, 255));
+            root.AddComponent<Game.Features.Empty.EmptyView>();
+            var content = UIRoot.CreateSafeAreaContainer(root.transform);
+            CreateLabel(content, "Hello, Unity!", 54, Vector2.zero, font);
+            return root;
+        }
+    }
+}

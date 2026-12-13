@@ -15,8 +15,14 @@ namespace HCGF.Session
         public SessionInstaller(SessionSettings settings) => _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         public void Install(IContainerBuilder builder)
         {
-            builder.RegisterModule("hcgf.session", new[] { typeof(HCGF.Core.Identity.IPlayerSession) }, new[] { typeof(HCGF.Core.Storage.IKeyValueStorage) });
             builder.RegisterInstance(_settings);
+            InstallWithRegisteredSettings(builder);
+        }
+
+        /// <summary>Use when the game resolves SessionSettings from the selected platform.</summary>
+        public static void InstallWithRegisteredSettings(IContainerBuilder builder)
+        {
+            builder.RegisterModule("hcgf.session", new[] { typeof(HCGF.Core.Identity.IPlayerSession) }, new[] { typeof(HCGF.Core.Storage.IKeyValueStorage) });
             builder.Register(r => new PlayerSession(r.Resolve<HCGF.Core.Storage.IKeyValueStorage>(),
                 r.Resolve<SessionSettings>(), r.TryResolve<HCGF.Core.Storage.ISaveSnapshotStore>(out var store) ? store : null),
                 Lifetime.Singleton).AsSelf().As<HCGF.Core.Identity.IPlayerSession>().As<HCGF.Core.Identity.IPlayerSessionController>();

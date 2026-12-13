@@ -50,6 +50,17 @@ namespace Game.Features.Samples
             Lane = 1;
         }
 
+        public void Abandon()
+        {
+            if (!CanMutate || !Crashed) return;
+            Mutate(data =>
+            {
+                data.runId = Guid.NewGuid().ToString("N");
+                data.checkpoint = 0;
+                data.crashed = data.revived = false;
+            });
+        }
+
         public void Toggle()
         {
             if (!CanMutate || (Crashed && !Revived)) return;
@@ -113,7 +124,14 @@ namespace Game.Features.Samples
                 var lane = i % 3;
                 View.Cells[i].OnClickAsObservable().Subscribe(_ => Move(lane)).AddTo(Bindings);
             }
-            View.Actions[0].OnClickAsObservable().Subscribe(_ => Move(_run.Lane - 1)).AddTo(Bindings);
+            View.Actions[0].OnClickAsObservable().Subscribe(_ =>
+            {
+                if (_waiting) return;
+                if (!_run.Crashed) { Move(_run.Lane - 1); return; }
+                _run.Abandon();
+                _message = null;
+                Render();
+            }).AddTo(Bindings);
             View.Actions[1].OnClickAsObservable().Subscribe(_ => PlayAsync().Forget()).AddTo(Bindings);
             View.Actions[2].OnClickAsObservable().Subscribe(_ => Move(_run.Lane + 1)).AddTo(Bindings);
         }
@@ -168,7 +186,7 @@ namespace Game.Features.Samples
                 View.SetCell(i, player ? "YOU" : hazard ? "X" : "", player ? new Color32(15, 136, 124, 255) :
                     hazard ? new Color32(180, 57, 58, 255) : new Color32(37, 51, 76, 255));
             }
-            View.SetAction(0, "Left", !_run.Crashed && _run.Lane > 0);
+            View.SetAction(0, _run.Crashed ? "Restart" : "Left", !_waiting && (_run.Crashed || _run.Lane > 0));
             View.SetAction(1, _waiting ? "Wait…" : _run.Crashed ? _run.Revived ? "New run" : "Ad · Revive" :
                 won ? "New run" : _run.Running ? "Pause" : "Run", !_waiting);
             View.SetAction(2, "Right", !_run.Crashed && _run.Lane < 2);

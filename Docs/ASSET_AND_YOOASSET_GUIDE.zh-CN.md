@@ -23,12 +23,13 @@
 | 收集目录 | `CollectorType` | `PackRule` | 地址规则示例 | 推荐 Tag | 用途说明 |
 |---|---|---|---|---|---|
 | `Assets/Game/Shared/Prefabs` | `MainAssetCollector` | `PackDirectory` | `UI/<FileName>` | `boot;common` | 通用确认框、Toast、飞币图标 Prefab（严控首包体积） |
+| `Assets/Game/Data/Configs/Tables` | `MainAssetCollector` | `PackDirectory` | `Configs/Tables/<FileName>` | `boot` | `Configs/Tables/levels`, `Configs/Tables/shop` |
 | `Assets/Game/Features/Home/Prefabs` | `MainAssetCollector` | `PackDirectory` | `UI/<FileName>` | `boot` | 首屏必需的大厅主界面（`UI/HomeView`） |
 | `Assets/Game/Features/<Meta>/Prefabs` | `MainAssetCollector` | `PackDirectory` | `UI/<FileName>` | `feature_<name>` | 局外按需弹窗（`UI/ShopPopupView`、`UI/ResultPopupView`） |
-| `Assets/Game/Features/Gameplay/Prefabs` | `MainAssetCollector` | `PackDirectory` | `VFX/<FileName>` / `Gameplay/<FileName>` | `feature_gameplay` | 战斗 HUD 与高频池化实体 Prefab |
+| `Assets/Game/Features/Gameplay/Prefabs` | `MainAssetCollector` | `PackDirectory` | `UI/GameplayHudView` / `UI/GameplayPausePopupView` / `VFX/<FileName>` | `feature_gameplay` | 战斗 HUD 与高频池化实体 Prefab |
 | `Assets/Game/Features/Gameplay/Levels` | `MainAssetCollector` | `PackSeparately` | `Levels/<FileName>` | `level_01`..`level_NN` | 方式 B：按关卡 Prefab 独立打小包 |
 | `Assets/Game/Features/Gameplay/Scenes` | `MainAssetCollector` | `PackTopDirectory` | `Scenes/<FileName>` | `level_01`..`level_NN` | 方式 A：按关卡场景打分包（**严禁勾选进 Build Settings！**） |
-| `Assets/Game/Art/Audio/BGM` | `MainAssetCollector` | `PackSeparately` | `Audio/Bgm/<FileName>` | `audio_bgm` | Vorbis 压缩长背景音乐独立分包 |
+| `Assets/Game/Art/Audio/BGM` | `MainAssetCollector` | `PackSeparately` | `Audio/Music/<FileName>` | `audio_bgm` | Vorbis 压缩长背景音乐独立分包 |
 | `Assets/Game/Art/Audio/SFX` | `MainAssetCollector` | `PackDirectory` | `Audio/Sfx/<FileName>` | `boot` / `feature_gameplay` | ADPCM 短音效合包 |
 | `Assets/Game/Art/Shaders` | `StaticAssetCollector` | `PackDirectory` | — | `boot` | 公共 Shader 依赖包，防止多 Bundle 重复编译 Shader |
 | `Assets/Game/Art/Textures/Atlases` | `StaticAssetCollector` | `PackSeparately` | — | `boot` / `common` | 共享 `SpriteAtlas` 图集包，消除跨界面碎图冗余 |

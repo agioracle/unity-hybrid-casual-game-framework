@@ -22,3 +22,5 @@ High-performance **Passive View MVP** UI framework built on uGUI, R3, UniTask, a
 `IPresenter.BeginClose()` cancels the open scope before the hide transition; `OnCloseAsync` remains after hiding. `OpenToken` is canceled before opening and after closing. Capture it before starting async work. Failed factory/binding initialization disposes the presenter and instance. Disposed UI services reject new loading. Custom `IPresenter` implementations must implement `BeginClose` before adopting this pre-release revision.
 
 `UIRegistry` rejects duplicate registrations. Explicit `Replace` is allowed before first resolution/`Freeze`; later mutation fails. Registered configuration is copied. Windows implementing `IPresenter<TArgs>` require the typed `OpenAsync<TPresenter,TArgs>` overload: missing arguments fail before asset loading; semantic rule HCGF007 diagnoses known call sites.
+
+Calls opening the same window with equal arguments share the opening result. Conflicting arguments during opening are rejected. A cancelled follower only stops waiting. Closing an obsolete presenter cannot dismiss a newer instance.

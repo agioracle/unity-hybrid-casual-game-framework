@@ -19,7 +19,9 @@ namespace Game.Features.Progression
     [Serializable]
     public sealed class ProgressionSaveDto
     {
-        public int version = 4;
+        public int version = 5;
+        public string entryTicket;
+        public int entryEnergy;
         public int currentLevel = 1;
         public int highestUnlockedLevel = 1;
         public int winStreak;
@@ -78,6 +80,7 @@ namespace Game.Features.Progression
             return !Data.externalOutcomes.Contains(id);
         }
 
+        internal string PendingEntry => Data.entryTicket;
         internal string LastOutcomeId => Data.lastOutcomeId;
         internal bool LastOutcomeWon => Data.lastOutcomeWon;
         internal long LastOutcomeCoins => Data.lastOutcomeCoins;
@@ -92,6 +95,8 @@ namespace Game.Features.Progression
                 data.settledRun = _issuedNumber;
             }
             else data.externalOutcomes.Add(outcome.OutcomeId);
+            data.entryTicket = null;
+            data.entryEnergy = 0;
             data.lastOutcomeId = outcome.OutcomeId; data.lastOutcomeWon = outcome.Won; data.lastOutcomeCoins = outcome.BaseCoins;
             data.adRewardClaimed = false; data.shareRewardClaimed = false;
             if (outcome.Won)
@@ -103,7 +108,7 @@ namespace Game.Features.Progression
             }
             else data.winStreak = 0;
         }
-        public override int SchemaVersion => 4;
+        public override int SchemaVersion => 5;
         protected override void Migrate(ProgressionSaveDto loaded)
         {
             if (loaded.version > SchemaVersion) throw new NotSupportedException("Future progression schema.");
@@ -111,10 +116,14 @@ namespace Game.Features.Progression
             loaded.externalOutcomes ??= new List<string>();
             if (loaded.version < 4 && !string.IsNullOrEmpty(loaded.lastOutcomeId) && !loaded.externalOutcomes.Contains(loaded.lastOutcomeId))
                 loaded.externalOutcomes.Add(loaded.lastOutcomeId);
+            if (loaded.version < 5) { loaded.entryTicket = null; loaded.entryEnergy = 0; }
             loaded.version = SchemaVersion;
         }
         protected override void Validate(ProgressionSaveDto data)
         {
+            if (string.IsNullOrEmpty(data.entryTicket) ? data.entryEnergy != 0 :
+                data.entryEnergy <= 0 || !Guid.TryParseExact(data.entryTicket, "N", out _))
+                throw new InvalidOperationException("Invalid pending level admission.");
             if (data.settledRun < 0 || (data.settledRun > 0 && !Guid.TryParseExact(data.runSeries, "N", out _)))
                 throw new InvalidOperationException("Invalid run sequence.");
             if (data.currentLevel < 1 || data.highestUnlockedLevel < data.currentLevel || data.winStreak < 0 || data.bestWinStreak < data.winStreak || data.lastOutcomeCoins < 0)
@@ -137,7 +146,7 @@ namespace Game.Features.Progression
     }
 
     [UnityEngine.Scripting.Preserve]
-    public sealed class ProgressionService : IProgressionService
+    public sealed class ProgressionService : IProgressionService, ILevelAdmission
     {
         private readonly ProgressionModel _progression;
         private readonly IEconomyService _economy;
@@ -159,6 +168,35 @@ namespace Game.Features.Progression
             _bus = bus;
             _analytics = analytics;
             _save = save; _levelQuests = quests;
+        }
+
+        public string PendingEntry => _progression.PendingEntry;
+
+        public OperationResult Reserve(int energy)
+        {
+            if (!_save.IsLoaded || _save.RecoveryRequired) return new OperationResult(OperationStatus.Unavailable);
+            if (!string.IsNullOrEmpty(PendingEntry)) return new OperationResult(OperationStatus.Completed, receipt: PendingEntry);
+            if (energy <= 0) return new OperationResult(OperationStatus.Rejected, "invalid_quote");
+            var batch = _save.BeginBatch();
+            if (!_economy.PrepareSpend(batch, new[] { new ItemStack(ItemIds.Energy, energy) }, "start_level"))
+                return new OperationResult(OperationStatus.Rejected, "insufficient_balance");
+            var draft = batch.Edit(_progression);
+            if (string.IsNullOrEmpty(draft.runSeries)) draft.runSeries = Guid.NewGuid().ToString("N");
+            draft.entryTicket = Guid.NewGuid().ToString("N");
+            draft.entryEnergy = energy;
+            return _save.Commit(batch).ToOperationResult();
+        }
+
+        public OperationResult Consume(string ticket)
+        {
+            if (!_save.IsLoaded || _save.RecoveryRequired) return new OperationResult(OperationStatus.Unavailable);
+            if (string.IsNullOrEmpty(ticket) || ticket != PendingEntry)
+                return new OperationResult(OperationStatus.Rejected, "stale_entry");
+            var batch = _save.BeginBatch();
+            var draft = batch.Edit(_progression);
+            draft.entryTicket = null;
+            draft.entryEnergy = 0;
+            return _save.Commit(batch).ToOperationResult();
         }
 
         public void CompleteLevel(bool won, long rewardCoins)

@@ -1,0 +1,37 @@
+#if DEVELOPMENT_BUILD && !UNITY_EDITOR
+using System;
+using Cysharp.Threading.Tasks;
+using HCGF.Cloud;
+using HCGF.Core.Identity;
+using HCGF.Purchases;
+using HCGF.Template.Monetization;
+using VContainer;
+
+namespace Game.Bootstrap
+{
+    internal static class HybridSmoke
+    {
+        internal static async UniTask Check(GameLifetimeScope scope)
+        {
+            var root = scope.Container;
+            if (root.Resolve<IPlayerSession>().Current.Scope.OwnerId != "account:local-test")
+                throw new InvalidOperationException("Guest progress has not migrated.");
+            var orders = root.Resolve<PurchaseService>();
+            var mirror = root.Resolve<MonetizationModel>();
+            bool restart = Array.IndexOf(Environment.GetCommandLineArgs(), "-verifyOwned") >= 0;
+            if (!restart)
+            {
+                if (mirror.HasNoAds.CurrentValue || !(await orders.PurchaseAsync("remove_ads")).Succeeded)
+                    throw new InvalidOperationException("Test purchase failed.");
+            }
+            orders.AcceptNewPurchases = false;
+            if (!(await orders.RecoverAsync()).Succeeded || !mirror.HasNoAds.CurrentValue || mirror.TotalPurchases != 1)
+                throw new InvalidOperationException("Order recovery lost or duplicated entitlement.");
+            var sync = await root.Resolve<ICloudSaveCoordinator>().SyncAsync(root.Resolve<AccountSessionCoordinator>().CaptureRequest());
+            if (sync.Status != CloudSyncStatus.Synchronized || !mirror.HasNoAds.CurrentValue)
+                throw new InvalidOperationException("Progress sync failed.");
+            HCGF.Core.Log.Info("PlayerSmoke", "entitlement verified");
+        }
+    }
+}
+#endif

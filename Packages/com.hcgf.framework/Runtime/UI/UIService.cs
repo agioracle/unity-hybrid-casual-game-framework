@@ -70,10 +70,8 @@ namespace HCGF.UI
             if (OpenContract<TPresenter>.RequiresArgs)
                 throw new InvalidOperationException($"{typeof(TPresenter).Name} requires window arguments. Use OpenAsync<TPresenter, TArgs>.");
             var window = await PrepareWindowForOpenAsync(typeof(TPresenter), cancellationToken);
-            if (window.IsOpen) return (TPresenter)window.Presenter;
-
-            await ShowPreparedWindowAsync(
-                window,
+            await OpenWindowAsync(
+                window, null,
                 static (w, ct) => w.Presenter.OpenAsync(ct),
                 cancellationToken);
             return (TPresenter)window.Presenter;
@@ -89,10 +87,8 @@ namespace HCGF.UI
             where TPresenter : class, IPresenter<TArgs>
         {
             var window = await PrepareWindowForOpenAsync(typeof(TPresenter), cancellationToken);
-            if (window.IsOpen) return (TPresenter)window.Presenter;
-
-            await ShowPreparedWindowAsync(
-                window,
+            await OpenWindowAsync(
+                window, args,
                 (w, ct) => ((IPresenter<TArgs>)w.Presenter).OpenAsync(args, ct),
                 cancellationToken);
             return (TPresenter)window.Presenter;
@@ -113,6 +109,36 @@ namespace HCGF.UI
             return window;
         }
 
+        private async UniTask OpenWindowAsync(Window window, object args, Func<Window, CancellationToken, UniTask> open, CancellationToken ct)
+        {
+            if (window.Opening != null)
+            {
+                if (!Equals(args, window.Arguments))
+                    throw new InvalidOperationException($"Conflicting arguments while opening {window.Type.Name}.");
+                await window.Opening.Task.AttachExternalCancellation(ct);
+                return;
+            }
+            if (window.IsOpen) return;
+            var ready = new UniTaskCompletionSource();
+            window.Opening = ready;
+            window.Arguments = args;
+            CompleteOpenAsync(window, ready, open, ct).Forget();
+            await ready.Task;
+        }
+
+        private async UniTask CompleteOpenAsync(Window window, UniTaskCompletionSource ready,
+            Func<Window, CancellationToken, UniTask> open, CancellationToken ct)
+        {
+            Exception failure = null;
+            try { await ShowPreparedWindowAsync(window, open, ct); }
+            catch (Exception error) { failure = error; }
+            window.Opening = null;
+            window.Arguments = null;
+            if (failure is OperationCanceledException cancelled) ready.TrySetCanceled(cancelled.CancellationToken);
+            else if (failure != null) ready.TrySetException(failure);
+            else ready.TrySetResult();
+        }
+
         private async UniTask ShowPreparedWindowAsync(Window window, Func<Window, CancellationToken, UniTask> openPresenter, CancellationToken ct)
         {
             window.IsOpen = true;
@@ -127,12 +153,14 @@ namespace HCGF.UI
             try
             {
                 await openPresenter(window, token);
+                token.ThrowIfCancellationRequested();
                 await window.View.ShowAsync(token);
+                token.ThrowIfCancellationRequested();
                 RefreshCoverage();
             }
-            catch (OperationCanceledException) when (window.IsClosing || _disposed || _stopping)
+            catch (OperationCanceledException) when (window.IsClosing || !window.IsOpen || _disposed || _stopping)
             {
-                // Preempted by CloseWindowAsync or UIService.Dispose; CloseWindowAsync owns state cleanup.
+                throw; // CloseWindowAsync owns state cleanup.
             }
             catch
             {
@@ -174,7 +202,7 @@ namespace HCGF.UI
 
         public UniTask CloseAsync(IPresenter presenter, CancellationToken cancellationToken = default)
         {
-            return presenter != null && _windows.TryGetValue(presenter.GetType(), out var window)
+            return presenter != null && _windows.TryGetValue(presenter.GetType(), out var window) && ReferenceEquals(presenter, window.Presenter)
                 ? CloseWindowAsync(window, cancellationToken)
                 : UniTask.CompletedTask;
         }
@@ -451,6 +479,8 @@ namespace HCGF.UI
             public bool IsOpen;
             public bool IsClosing;
             public UniTaskCompletionSource CloseTask;
+            public UniTaskCompletionSource Opening;
+            public object Arguments;
             private CancellationTokenSource _transitionCts;
 
             public Window(Type type, UIWindowConfig config, IPresenter presenter, IView view)

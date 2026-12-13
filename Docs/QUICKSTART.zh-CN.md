@@ -2,7 +2,7 @@
 
 [English](QUICKSTART.md) | 简体中文
 
-5 分钟内在 **Unity 2022.3.62f3** 中跑通 HCGF 框架、模板套件与混合休闲起步游戏，并掌握符合规范的业务模块开发流程与 App / 微信小游戏 / 抖音小游戏多端配置切换。
+在 **Unity 2022.3.62f3** 中跑通 HCGF 框架、模板套件与混合休闲起步游戏，并掌握符合规范的业务模块开发流程与 App / 微信小游戏 / 抖音小游戏多端配置切换。
 
 ---
 
@@ -14,6 +14,24 @@
    - `R3 1.3.1` 核心 NuGet DLL 已预置在 `Assets/Packages/`，首次克隆打开即可零报错进入编辑器，不会触发 Safe Mode。
 
 ---
+
+### 创建自己的第一个合成游戏
+
+1. 安装 Python 3.9 或更高版本，让编辑器能找到 `python3`。在仓库工程选择 **HCGF → Create Game**。先用 **Merge**、**None** 和本地存档。输入独立游戏 ID，例如 `com.example.orchard`，选择仓库外的父目录。核对预览中的模块和目标文件夹后点 **Create Game**。已有目录不会被覆盖。
+2. 用 Unity Hub 打开新目录，打开 `Assets/Game/Scenes/Boot.unity`，点 Play。依次点第一行的两个 4，右边应变为 8。停止后再点 Play，检查 8 是否保留。
+3. 停止运行，选中层级中的 GameLifetimeScope，把 **Goal** 从 **Thirty Two** 调为 **Sixteen**，保存 Boot。再次运行，目标提示和胜利条件都变为 16。旧棋盘保留，已合成的 32 也算完成。点击 Restart 可以重玩。
+4. 用 Test Runner 的 PlayMode 运行 `StarterPlayTests`。如果启动失败，打开 **HCGF → Starter → Startup Diagnostics**。检查失败步骤和资源地址，停止运行后通过 **Bind Selected Prefab** 和 **Check Prefabs** 修正本地窗口绑定。完整的真实窗口练习见[转盘教程](FEATURE_COOKBOOK.zh-CN.md)。
+
+**其他起点**　Blank 只有一个空窗口。Counter 保存计数。Runner 和 Idle 需要广告，Idle 还需要背包。Levels 保留完整关卡、商店与活动。Inventory、Daily check-in、Quests 安装领域服务，具体奖励和界面由游戏提供。生成器保留完整框架包，按组合安装服务并选择模板目录。选择平台只创建对应菜单。安装构建模块后再用 **HCGF → Apply … Profile**，微信和抖音各用独立工程安装 SDK。
+
+**模拟与升级**　在 Boot 引用的 FrameworkSettings 中调整 Mock Rewarded Result 和 Mock Ad Delay Seconds。Rewarded、Dismissed、NotReady、Failed 分别模拟成功、跳过、无填充和错误。存储故障通过 `Starter_RewardSurvivesPresetShutdownAfterRejectedWrite` 测试注入。Purchases 或 Hybrid 会安装本地测试账号和模拟商店，云进度可单独选装。GM → Simulation 可测试购买、停售、恢复和可选同步。正式发布前须替换开发适配器并完成[平台验收](PLATFORM_SDK_AND_RELEASE.zh-CN.md)。
+
+关闭原广告工程。以下命令先预览，再复制到新目录并接入模拟内购。去掉两行中的 `--cloud` 即可保持本地进度。仅支持本工具生成的离线广告工程。复制范围为 Assets、Packages、ProjectSettings、Sources 和起步说明文件。检查版本控制中的其他自定义目录。遇到已改写的装配代码时，按提示手工合并。已有玩家必须保留游戏 ID、平台、存档校验盐、脚本 GUID 和历史订单。
+
+```sh
+python3 Tools/upgrade_game.py ../MyAdGame --cloud
+python3 Tools/upgrade_game.py ../MyAdGame --cloud --output ../MyHybridGame
+```
 
 ### 先跑一个计数器
 
@@ -87,7 +105,7 @@ public sealed class MyGameLifetimeScope : FrameworkLifetimeScope
 {
     protected override void ConfigureGame(IContainerBuilder builder)
     {
-        // 1. 按需选装零耦合模板套件（不需要的直接删除安装行与目录）
+        // 1. 按需选装零耦合模板套件（检查注册、依赖与程序集引用后再裁剪）
         new EconomyInstaller().Install(builder);
         new MonetizationInstaller().Install(builder);
         new CheckInInstaller(new CheckInSettings { cycleDays = 7 }).Install(builder);

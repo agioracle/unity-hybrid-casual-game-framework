@@ -62,7 +62,7 @@ namespace Game.Features.Result
             _navigator = navigator;
         }
 
-        private int AdBonusMultiplier => _rewards.AdMultiplier;
+        private int AdBonusMultiplier;
 
         protected override void OnBind()
         {
@@ -77,6 +77,7 @@ namespace Game.Features.Result
         protected override UniTask OnOpenAsync(LevelOutcomeArgs args, CancellationToken cancellationToken)
         {
             _args = args;
+            AdBonusMultiplier = _rewards.AdMultiplier;
             void RefreshClaims()
             {
                 var earned = _rewards.HasAdReward(args.OutcomeId);
@@ -98,7 +99,10 @@ namespace Game.Features.Result
             View.RewardText.text = args.Won ? _loc.Format("result.reward_win", args.BaseCoins) : _loc.Get("result.reward_lose");
             SetButtonText(View.ClaimX3AdButton, _loc.Format("result.watch_ad_mult", mult));
             SetButtonText(View.ContinueButton, _loc.Get("result.continue"));
-            View.ClaimX3AdButton.gameObject.SetActive(args.Won && _monetization.IsRewardedReady("result_x3"));
+            var ready = args.Won && _monetization.IsRewardedReady("result_x3");
+            View.ClaimX3AdButton.gameObject.SetActive(ready);
+            if (args.Won && !ready && !_rewards.HasAdReward(args.OutcomeId))
+                WaitForAdAsync(OpenToken).Forget();
             View.ClaimX3AdButton.interactable = !_rewards.HasAdReward(args.OutcomeId);
 
             if (View.ShareVideoButton != null)
@@ -156,8 +160,24 @@ namespace Game.Features.Result
             }
         }
 
+        private async UniTask WaitForAdAsync(CancellationToken ct)
+        {
+            while (!await UniTask.Delay(500, ignoreTimeScale: true, cancellationToken: ct).SuppressCancellationThrow())
+            {
+                if (!_monetization.IsRewardedReady("result_x3")) continue;
+                View.ClaimX3AdButton.gameObject.SetActive(true);
+                return;
+            }
+        }
+
         private async UniTaskVoid ClaimBonusAdAsync()
         {
+            if (AdBonusMultiplier != _rewards.AdMultiplier)
+            {
+                AdBonusMultiplier = _rewards.AdMultiplier;
+                SetButtonText(View.ClaimX3AdButton, _loc.Format("result.watch_ad_mult", AdBonusMultiplier));
+                return; // The player must accept the updated offer before dispatch.
+            }
             View.ClaimX3AdButton.interactable = false;
             var mult = AdBonusMultiplier;
             var token = OpenToken;

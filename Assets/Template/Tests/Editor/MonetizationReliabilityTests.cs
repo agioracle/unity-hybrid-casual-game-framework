@@ -45,7 +45,7 @@ namespace HCGF.Template.Tests
             public UniTaskCompletionSource<AdResult> Delayed;
             public bool IsRewardedReady(string p = "default") => true;
             public UniTask<AdResult> ShowRewardedAsync(string p = "default", CancellationToken cancellationToken = default)
-            { Shows++; return Delayed?.Task ?? UniTask.FromResult(AdResult.Rewarded); }
+            { Shows++; return Delayed?.Task.AttachExternalCancellation(cancellationToken) ?? UniTask.FromResult(AdResult.Rewarded); }
             public UniTask<AdResult> ShowInterstitialAsync(string p = "default", CancellationToken cancellationToken = default) => UniTask.FromResult(AdResult.Dismissed);
             public UniTask<AdResult> TryShowInterstitialAsync(string p = "default", CancellationToken cancellationToken = default) => ShowInterstitialAsync(p, cancellationToken);
             public void ShowBanner(string p = "default") { }

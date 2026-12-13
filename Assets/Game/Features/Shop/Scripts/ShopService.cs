@@ -16,6 +16,22 @@ namespace Game.Features.Shop
         UniTask<OperationResult> TryPurchaseOfferAsync(string offerId, CancellationToken cancellationToken = default);
     }
 
+    public static class ShopQuotes
+    {
+        // The config service can atomically install a new generation while a shop is open.
+        public static UniTask<OperationResult> PurchaseQuotedAsync(this IShopService shop, ShopOfferConfig quote, CancellationToken ct = default)
+        {
+            if (ct.IsCancellationRequested) return UniTask.FromResult(new OperationResult(OperationStatus.Cancelled));
+            var current = quote == null ? null : System.Array.Find(shop.GetOffers(), item => item.id == quote.id);
+            if (current == null || current.costItemId != quote.costItemId || current.costAmount != quote.costAmount ||
+                current.rewardItemId != quote.rewardItemId || current.rewardAmount != quote.rewardAmount ||
+                current.isFree != quote.isFree || current.isNoAdsIap != quote.isNoAdsIap || current.titleKey != quote.titleKey)
+                return UniTask.FromResult(new OperationResult(OperationStatus.Rejected, "quote_changed"));
+            // No yield between validation and the service's authoritative lookup.
+            return shop.TryPurchaseOfferAsync(current.id, ct);
+        }
+    }
+
     [UnityEngine.Scripting.Preserve]
     public sealed class ShopService : IShopService
     {

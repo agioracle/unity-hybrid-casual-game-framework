@@ -279,6 +279,213 @@ namespace Game.Tests.PlayMode
             public void HideBanner() { }
         }
 
+
+        private static async UniTask<GameLifetimeScope> BootStarterAsync()
+        {
+            await SceneManager.LoadSceneAsync("Boot", LoadSceneMode.Single);
+            var scope = Object.FindObjectOfType<GameLifetimeScope>();
+            var fsm = scope.Container.Resolve<IGameStateMachine>();
+            var end = Time.realtimeSinceStartup + 10f;
+            while (!(fsm.Current is HomeState) && Time.realtimeSinceStartup < end) await UniTask.Yield();
+            Assert.IsInstanceOf<HomeState>(fsm.Current);
+            return scope;
+        }
+
+        [UnityTest]
+        public IEnumerator Starter_ShopMatchesQuote() => UniTask.ToCoroutine(async () =>
+        {
+            var root = (await BootStarterAsync()).Container;
+            root.Resolve<IEconomyService>().Grant(ItemIds.Gem, 20, "shop_test");
+            var wallet = root.Resolve<InventoryModel>();
+            var before = wallet.Get(ItemIds.Gem);
+            var offer = root.Resolve<IConfigService>().Get<ShopConfigTable>().FindById("coin_pack_small");
+            Assert.GreaterOrEqual(offer.costAmount, 0);
+            await root.Resolve<IUIService>().OpenAsync<ShopPopupPresenter>();
+            var buy = Object.FindObjectOfType<ShopPopupView>().CoinPackButton;
+            var label = buy.GetComponentInChildren<UnityEngine.UI.Text>().text;
+            buy.onClick.Invoke();
+            await UniTask.NextFrame();
+            var charged = before - wallet.Get(ItemIds.Gem);
+            Assert.AreEqual(offer.costAmount, charged);
+            StringAssert.Contains(charged.ToString(), label, $"Displayed [{label}], actual cost {charged}, gems {before}->{wallet.Get(ItemIds.Gem)}");
+        });
+
+        [UnityTest]
+        public IEnumerator Starter_NoDeadIapButton() => UniTask.ToCoroutine(async () =>
+        {
+            var root = (await BootStarterAsync()).Container;
+            await root.Resolve<IUIService>().OpenAsync<ShopPopupPresenter>();
+            var button = Object.FindObjectOfType<ShopPopupView>().NoAdsButton;
+            var result = await root.Resolve<IShopService>().TryPurchaseOfferAsync("remove_ads");
+            Assert.AreEqual(HCGF.Core.OperationStatus.Unavailable, result.Status);
+            Assert.IsFalse(button.gameObject.activeInHierarchy && button.interactable, "Remove Ads enabled, service: " + result.Status + " / " + result.Reason);
+        });
+
+        [UnityTest]
+        public IEnumerator Starter_CloseOldShop() => UniTask.ToCoroutine(async () =>
+        {
+            var ui = (await BootStarterAsync()).Container.Resolve<IUIService>();
+            var first = await ui.OpenAsync<ShopPopupPresenter>();
+            await ui.CloseAsync(first);
+            var second = await ui.OpenAsync<ShopPopupPresenter>();
+            Assert.AreNotSame(first, second);
+            Assert.IsTrue(ui.IsOpen<ShopPopupPresenter>());
+            await ui.CloseAsync(first);
+            Assert.IsTrue(ui.IsOpen<ShopPopupPresenter>(), "Closing a stale presenter dismissed the new shop.");
+        });
+
+        [UnityTest]
+        public IEnumerator Starter_GameplayShutdown() => UniTask.ToCoroutine(async () =>
+        {
+            var scope = await BootStarterAsync();
+            await scope.Container.Resolve<IGameFlowNavigator>().StartGameplayAsync();
+            Assert.IsTrue(scope.Container.Resolve<IUIService>().IsOpen<GameplayHudPresenter>());
+            await scope.ShutdownAsync();
+            await scope.ShutdownAsync();
+        });
+
+        [UnityTest]
+        public IEnumerator Starter_MissingHudDebit() => UniTask.ToCoroutine(async () =>
+        {
+            var root = (await BootStarterAsync()).Container;
+            var assets = root.Resolve<IAssetService>();
+            var field = assets.GetType().GetField("_builders", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var factories = (System.Collections.IDictionary)field.GetValue(assets);
+            const string key = "UI/GameplayHudView";
+            Assert.IsTrue(factories.Contains(key));
+            var factory = factories[key];
+            var wallet = root.Resolve<InventoryModel>();
+            var before = wallet.Get(ItemIds.Energy);
+
+            var observed = false;
+            void OnMessage(string msg, string trace, LogType type)
+            {
+                if ((msg + trace).Contains(key)) observed = true;
+            }
+            try
+            {
+                factories.Remove(key);
+                Application.logMessageReceived += OnMessage;
+
+                Object.FindObjectOfType<HomeView>().PlayButton.onClick.Invoke();
+                var end = Time.realtimeSinceStartup + 5f;
+                while (!observed && Time.realtimeSinceStartup < end)
+                    await UniTask.NextFrame();
+            }
+            finally
+            {
+                Application.logMessageReceived -= OnMessage;
+
+                factories[key] = factory;
+            }
+            var after = wallet.Get(ItemIds.Energy);
+            Assert.IsInstanceOf<HomeState>(root.Resolve<IGameStateMachine>().Current);
+            Assert.IsTrue(observed, $"HUD fault should have reached the log, energy {before}->{after}");
+            Assert.AreEqual(before, after, "An unavailable HUD must not cost energy.");
+        });
+
+        [UnityTest]
+        public IEnumerator Starter_RemoteQuote() => UniTask.ToCoroutine(async () =>
+        {
+            var root = (await BootStarterAsync()).Container;
+            var wallet = root.Resolve<InventoryModel>();
+            var before = wallet.Get(ItemIds.Energy);
+            var play = Object.FindObjectOfType<HomeView>().PlayButton;
+            root.Resolve<IRemoteConfigService>().ApplyOverrides(new System.Collections.Generic.Dictionary<string,string> { [GameRemoteKeys.LevelEnergyCost] = "8" });
+            await UniTask.NextFrame();
+            var label = play.GetComponentInChildren<UnityEngine.UI.Text>().text;
+            play.onClick.Invoke();
+            var deadline = Time.realtimeSinceStartup + 5f;
+            while (!(root.Resolve<IGameStateMachine>().Current is GameplayState) && Time.realtimeSinceStartup < deadline) await UniTask.NextFrame();
+            Assert.IsInstanceOf<GameplayState>(root.Resolve<IGameStateMachine>().Current);
+            var paid = before - wallet.Get(ItemIds.Energy);
+            StringAssert.Contains(paid.ToString(), label, $"Displayed [{label}], actual cost {paid} energy.");
+        });
+
+        private sealed class SlowShop : Presenter<ShopPopupView>
+        {
+            public readonly UniTaskCompletionSource Signal = new UniTaskCompletionSource();
+            protected override UniTask OnOpenAsync(CancellationToken ct) => Signal.Task;
+        }
+
+        [UnityTest]
+        public IEnumerator Starter_ConcurrentOpen() => UniTask.ToCoroutine(async () =>
+        {
+            var root = (await BootStarterAsync()).Container;
+            var registry = new UIRegistry();
+            var presenter = new SlowShop();
+            registry.Register<SlowShop>(new UIWindowConfig("UI/ShopPopupView", UILayer.Popup), () => presenter);
+            using var ui = new UIService(root.Resolve<IAssetService>(), registry, root.Resolve<UIRoot>());
+            var a = ui.OpenAsync<SlowShop>();
+            var b = ui.OpenAsync<SlowShop>();
+            var first = a.Status;
+            var second = b.Status;
+            presenter.Signal.TrySetException(new System.InvalidOperationException("first failed"));
+            bool aFailed = false, bFailed = false;
+            try { await a; } catch (System.InvalidOperationException) { aFailed = true; }
+            try { await b; } catch (System.InvalidOperationException) { bFailed = true; }
+            Assert.IsTrue(aFailed && bFailed, $"When suspended, caller 1={first}, 2={second}. After fault, failed 1={aFailed}, 2={bFailed}, open={ui.IsOpen<SlowShop>()}");
+        });
+        [UnityTest]
+        public IEnumerator Starter_RewardSurvivesPresetShutdownAfterRejectedWrite()
+        {
+            var provider = new CountingProvider();
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            yield return SceneManager.LoadSceneAsync("Boot", LoadSceneMode.Single);
+            var scope = Object.FindObjectOfType<GameLifetimeScope>();
+            var root = scope.Container;
+            var deadline = Time.realtimeSinceStartup + 12f;
+            while (!(root.Resolve<IGameStateMachine>().Current is HomeState) && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.IsInstanceOf<HomeState>(root.Resolve<IGameStateMachine>().Current);
+            var owner = root.Resolve<HCGF.Core.Identity.IPlayerSession>().Current.Scope;
+            var before = root.Resolve<InventoryModel>().Get(ItemIds.Coin);
+            var outcome = new LevelOutcomeArgs(true, 17, "preset-drain");
+            var finish = root.Resolve<IProgressionService>().CompleteLevelAsync(outcome);
+            while (!finish.Status.IsCompleted() && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(finish.Status.IsCompleted());
+            Assert.IsTrue(finish.GetAwaiter().GetResult().Succeeded);
+            var rewards = root.Resolve<IResultRewardService>();
+            var expected = before + outcome.BaseCoins * rewards.AdMultiplier;
+            var writes = Storage.Writes.Count;
+            Storage.Status = SaveCommitStatus.NotCommitted;
+            var claim = rewards.ClaimAdAsync(outcome.OutcomeId);
+            while (!claim.Status.IsCompleted() && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(claim.Status.IsCompleted());
+            Assert.AreEqual(HCGF.Core.OperationStatus.PendingRecovery, claim.GetAwaiter().GetResult().Status);
+            Assert.Greater(Storage.Writes.Count, writes);
+            Assert.IsFalse(rewards.HasAdReward(outcome.OutcomeId));
+            Assert.AreEqual(1, provider.Shows);
+            Assert.AreEqual(before + outcome.BaseCoins, root.Resolve<InventoryModel>().Get(ItemIds.Coin));
+
+            // Storage recovers in the same frame, before the one-second background retry.
+            Storage.Status = SaveCommitStatus.Committed;
+            var stop = scope.ShutdownAsync();
+            deadline = Time.realtimeSinceStartup + 12f;
+            while (!stop.Status.IsCompleted() && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(stop.Status.IsCompleted(), "Orderly shutdown did not finish.");
+            stop.GetAwaiter().GetResult();
+            if (scope != null) Object.Destroy(scope.gameObject);
+            yield return null;
+
+            // Read the next boot from IsolatedGameTest's same in-memory snapshot store.
+            yield return SceneManager.LoadSceneAsync("Boot", LoadSceneMode.Single);
+            var next = Object.FindObjectOfType<GameLifetimeScope>().Container;
+            deadline = Time.realtimeSinceStartup + 12f;
+            while (!(next.Resolve<IGameStateMachine>().Current is HomeState) && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.IsInstanceOf<HomeState>(next.Resolve<IGameStateMachine>().Current);
+            Assert.AreEqual(owner, next.Resolve<HCGF.Core.Identity.IPlayerSession>().Current.Scope);
+            var actual = next.Resolve<InventoryModel>().Get(ItemIds.Coin);
+            var marked = next.Resolve<IResultRewardService>().HasAdReward(outcome.OutcomeId);
+            var count = next.Resolve<MonetizationModel>().RewardedAdsWatched.CurrentValue;
+            Assert.AreEqual(1, provider.Shows);
+            Assert.AreEqual(expected, actual,
+                $"Completed shutdown after rejected ad write. Before={before}, base={outcome.BaseCoins}, marked={marked}, watched={count}, shows={provider.Shows}");
+            Assert.IsTrue(marked);
+            Assert.AreEqual(1, count);
+        }
+
         [UnityTest]
         public IEnumerator RewardedAd_RecoversAfterLeavingResultWithoutAnotherClick()
         {
@@ -535,18 +742,19 @@ namespace Game.Tests.PlayMode
             while (!startGameplay.Status.IsCompleted()) yield return null;
             Assert.IsInstanceOf<GameplayState>(fsm.Current);
             Assert.IsTrue(ui.IsOpen<GameplayHudPresenter>());
-            Assert.AreEqual(85, session.MaxBossHp);
+            var levelHp = resolver.Resolve<IConfigService>().Get<LevelConfigTable>().GetLevel(session.Level).bossHp;
+            Assert.AreEqual(levelHp, session.MaxBossHp);
 
             var hudView = Object.FindObjectOfType<GameplayHudView>();
             Assert.IsNotNull(hudView);
 
             // Tap attack once, verify boss HP drops, Undo restores it, and Redo re-applies it
             hudView.AttackButton.onClick.Invoke();
-            Assert.AreEqual(85 - hero.AttackDamage, session.BossHp.CurrentValue);
+            Assert.AreEqual(levelHp - hero.AttackDamage, session.BossHp.CurrentValue);
             hudView.UndoButton.onClick.Invoke();
-            Assert.AreEqual(85, session.BossHp.CurrentValue);
+            Assert.AreEqual(levelHp, session.BossHp.CurrentValue);
             hudView.RedoButton.onClick.Invoke();
-            Assert.AreEqual(85 - hero.AttackDamage, session.BossHp.CurrentValue);
+            Assert.AreEqual(levelHp - hero.AttackDamage, session.BossHp.CurrentValue);
 
             // Trigger 3x skill strike and verify ITimerService-driven cooldown starts
             hudView.SkillButton.onClick.Invoke();

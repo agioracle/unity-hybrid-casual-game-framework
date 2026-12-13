@@ -10,6 +10,44 @@ namespace HCGF.Tests
 {
     public sealed class AdsReliabilityTests
     {
+        private sealed class DelayedProvider : IAdProvider
+        {
+            public int Shows;
+            public UniTaskCompletionSource<AdResult> Response;
+            public UniTask InitializeAsync(CancellationToken ct) => UniTask.CompletedTask;
+            public bool IsRewardedReady(string placement) => true;
+            public UniTask<AdResult> ShowRewardedAsync(string placement, CancellationToken ct)
+            {
+                Shows++;
+                Response = new UniTaskCompletionSource<AdResult>();
+                return Response.Task.AttachExternalCancellation(ct);
+            }
+            public bool IsInterstitialReady(string placement) => false;
+            public UniTask<AdResult> ShowInterstitialAsync(string placement, CancellationToken ct) => throw new NotSupportedException();
+            public void ShowBanner(string placement) { }
+            public void HideBanner() { }
+        }
+
+        [Test]
+        public void LateRewardCannotCompleteAnotherImpressionAfterObserverCancellation()
+        {
+            var provider = new DelayedProvider();
+            var ads = new AdsService(provider, new ThrowingBus(), new ThrowingAnalytics(), new PlatformSettings());
+            using var cancellation = new CancellationTokenSource();
+            var first = ads.ShowRewardedAsync("A", cancellation.Token);
+            cancellation.Cancel();
+            Assert.Catch<OperationCanceledException>(() => first.GetAwaiter().GetResult());
+            Assert.AreEqual(AdResult.Failed, ads.ShowRewardedAsync("B").GetAwaiter().GetResult());
+            Assert.AreEqual(1, provider.Shows);
+            var a = provider.Response;
+            a.TrySetResult(AdResult.Rewarded);
+            var b = ads.ShowRewardedAsync("B");
+            Assert.AreEqual(2, provider.Shows);
+            Assert.IsFalse(b.Status.IsCompleted());
+            provider.Response.TrySetResult(AdResult.Dismissed);
+            Assert.AreEqual(AdResult.Dismissed, b.GetAwaiter().GetResult());
+        }
+
         private sealed class ThrowingBus : IEventBus
         {
             public int Notifications;
@@ -34,6 +72,17 @@ namespace HCGF.Tests
             Assert.IsTrue(ads.GetRewardedReadiness().IsReady);
             ads.StopAccepting(); Assert.AreEqual("shutdown", ads.GetRewardedReadiness().Reason);
         }
+        [TestCase(AdResult.Rewarded)]
+        [TestCase(AdResult.Dismissed)]
+        [TestCase(AdResult.NotReady)]
+        [TestCase(AdResult.Failed)]
+        public void DevelopmentMockReturnsConfiguredOutcome(AdResult outcome)
+        {
+            var settings = new PlatformSettings { mockAdDelaySeconds = 0, mockRewardedResult = outcome };
+            var provider = new MockAdProvider(settings);
+            Assert.AreEqual(outcome, provider.ShowRewardedAsync("test", default).GetAwaiter().GetResult());
+        }
+
         [Test]
         public void ObserverFailuresCannotLoseRewardOrBlockNextAdAndShutdown()
         {

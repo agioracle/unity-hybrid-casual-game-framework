@@ -1,0 +1,18 @@
+using HCGF.Editor;
+using UnityEditor;
+
+namespace Game.Editor
+{
+    public static class ApplyTarget
+    {
+        [MenuItem("HCGF/Apply @PLATFORM@ Profile")]
+        public static void Switch()
+        {
+            if (!EditorSceneManagerSave()) return;
+            PlatformBuildMenu.@SWITCH@();
+        }
+
+        private static bool EditorSceneManagerSave()
+            => UnityEditor.SceneManagement.EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo();
+    }
+}

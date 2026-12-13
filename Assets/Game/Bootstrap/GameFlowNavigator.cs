@@ -19,7 +19,7 @@ namespace Game.Bootstrap
     /// and <see cref="IPopupQueue"/> scheduling across peer feature slices without introducing peer dependencies.
     /// </summary>
     [UnityEngine.Scripting.Preserve]
-    public sealed class GameFlowNavigator : IGameFlowNavigator
+    public sealed class GameFlowNavigator : IGameFlowNavigator, IGameplayPreflight
     {
         private readonly IGameStateMachine _fsm;
         private readonly IUIService _ui;
@@ -45,6 +45,8 @@ namespace Game.Bootstrap
 
         public UniTask GoHomeAsync(CancellationToken cancellationToken = default) =>
             NavigateAsync(ct => _fsm.ChangeStateAsync<HomeState>(ct), false, cancellationToken);
+
+        public UniTask PrepareGameplayAsync(CancellationToken ct) => _ui.PreloadAsync<GameplayHudPresenter>(ct);
 
         public UniTask StartGameplayAsync(CancellationToken cancellationToken = default) =>
             NavigateAsync(ct => _fsm.ChangeStateAsync<GameplayState>(ct), true, cancellationToken);

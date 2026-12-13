@@ -36,6 +36,16 @@ namespace Game.Bootstrap
         [SerializeField] private ConfigManifest configManifest;
         [SerializeField] private Font uiFont;
 
+        [System.Serializable]
+        private struct StarterPrefab
+        {
+            public string address;
+            public GameObject prefab;
+        }
+
+        [SerializeField, Tooltip("Exact addresses for local prefab assets. Only used by the starter backend.")]
+        private StarterPrefab[] starterPrefabs = System.Array.Empty<StarterPrefab>();
+
         private ConfigManifest Manifest => configManifest != null
             ? configManifest
             : (configManifest = ScriptableObject.CreateInstance<ConfigManifest>());
@@ -60,6 +70,7 @@ namespace Game.Bootstrap
             {
                 var service = new ProceduralSampleAssetService(Manifest);
                 service.SetDefaultFont(UIFont);
+                foreach (var binding in starterPrefabs) service.BindPrefab(binding.address, binding.prefab);
                 return service;
             }, Lifetime.Singleton).As<IAssetService>();
             return true;
@@ -79,7 +90,7 @@ namespace Game.Bootstrap
             }
             UnityEditor.SessionState.EraseBool("HCGF.PlayCounterOnce");
             UnityEditor.SessionState.EraseString("HCGF.SampleOnce");
-            EditorSampleInstaller.InstallServices(builder, _sample);
+            EditorSampleInstaller.InstallServices(builder, _sample, Settings.platform);
             InstallAssets(builder, new AssetSettings());
             new UIInstaller(new UISettings()).Install(builder);
             builder.Register(_ => new SafeAreaBootStep(() => Screen.safeArea), Lifetime.Singleton)
@@ -89,6 +100,9 @@ namespace Game.Bootstrap
 
         protected override void ConfigureGame(IContainerBuilder builder)
         {
+#if UNITY_EDITOR
+            StarterDiagnostics.Observe(builder);
+#endif
 #if UNITY_EDITOR
             if (!string.IsNullOrEmpty(_sample))
             {

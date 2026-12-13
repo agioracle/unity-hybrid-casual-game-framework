@@ -28,3 +28,5 @@ The default catalog reserves 64 KiB per pending attempt in its signed snapshot. 
 The intent and reservation commit together. A failed capacity check returns `Unavailable` with `purchase_capacity` before dispatch. Other commits respect the remaining reservation after restart. Fulfillment replaces the reservation with the verified attempt index, full transaction evidence and granted state in one commit. Keep historical records unchanged. On an ambiguous write `RecoverAsync` can retry the matching purchase candidate for its original owner. It never retries a different coordinator's write. Stopping sales must leave recovery installed.
 
 For an ambiguous authority intent, keep the business operation ID returned in `OperationResult.Receipt`. Use the same `AuthoritativeOperations.RecoverAsync` and then inspect `GetResult(id)`. Recovery success means the queue drained. The business result may still be a rejection.
+
+Recovery continues past individual unresolved orders to process independently verified purchases. A failed ledger write, changed owner or inconsistent mapping stops the pass. Inspect the returned pending receipt even if some items were delivered.

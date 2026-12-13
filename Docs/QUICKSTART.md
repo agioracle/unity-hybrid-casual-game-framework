@@ -2,7 +2,7 @@
 
 English | [简体中文](QUICKSTART.zh-CN.md)
 
-Get the HCGF framework, Feature Kits, and starter game running in **Unity 2022.3.62f3** in under 5 minutes, then learn the standard workflow for building features and switching between Native App, WeChat Mini Game, and Douyin Mini Game profiles.
+Get the HCGF framework, Feature Kits, and starter game running in **Unity 2022.3.62f3**, then learn the standard workflow for building features and switching between Native App, WeChat Mini Game, and Douyin Mini Game profiles.
 
 ---
 
@@ -14,6 +14,24 @@ Get the HCGF framework, Feature Kits, and starter game running in **Unity 2022.3
    - Core `R3 1.3.1` NuGet DLLs are pre-bundled under `Assets/Packages/`, so fresh clones open with zero Safe Mode errors.
 
 ---
+
+### Create your first merge game
+
+1. Install Python 3.9 or newer and make `python3` available to the Editor. In the repository project choose **HCGF → Create Game**. Start with **Merge**, **None** and local saves. Enter a unique game ID such as `com.example.orchard` and choose a parent outside the repository. Review the modules and destination. Choose **Create Game**. Existing folders are protected.
+2. Open the new directory in Unity Hub. Open `Assets/Game/Scenes/Boot.unity` and press Play. Click the two 4s on the first row. The right tile becomes 8. Stop, press Play again and check that the 8 persists.
+3. Stop, select GameLifetimeScope in the hierarchy and change **Goal** from **Thirty Two** to **Sixteen**. Save Boot. The hint and victory check now use 16. A saved 32 still wins. Press Restart to play again.
+4. Run `StarterPlayTests` in PlayMode. For a startup failure open **HCGF → Starter → Startup Diagnostics**. Check the step and asset address. Stop Play Mode and use **Bind Selected Prefab** and **Check Prefabs** to repair a local binding. Try the [wheel tutorial](FEATURE_COOKBOOK.md) for a real window.
+
+**Other games**　Blank opens an empty window. Counter persists a number. Runner and Idle require ads. Idle also needs inventory. Levels includes combat, shop and events. Inventory, Daily check-in and Quests install services. The game defines rewards and screens. The generator keeps the framework package, selects template folders and installs the chosen services. The target selects a menu shortcut. Install build support before using **HCGF → Apply … Profile**. Install WeChat and Douyin SDKs in separate projects.
+
+**Simulation and upgrades**　Use Mock Rewarded Result and Mock Ad Delay Seconds on the active FrameworkSettings. Rewarded, Dismissed, NotReady and Failed simulate success, skip, no fill and error. The test `Starter_RewardSurvivesPresetShutdownAfterRejectedWrite` injects storage faults. Purchases and Hybrid install a local test account and simulated store. Cloud progress is optional. Use GM → Simulation to buy, suspend sales, restore and optionally sync. Replace development adapters and complete [platform acceptance](PLATFORM_SDK_AND_RELEASE.md) before release.
+
+Close the original game. Preview adding simulated purchases, then write a separate copy. Omit `--cloud` from both commands to keep progress local. This tool accepts generated offline ad games. It copies Assets, Packages, ProjectSettings, Sources and starter documentation. Check any additional custom directories in version control. Customized composition files require manual merging. Keep the game ID, platform, integrity salt, script GUIDs and historical orders stable.
+
+```sh
+python3 Tools/upgrade_game.py ../MyAdGame --cloud
+python3 Tools/upgrade_game.py ../MyAdGame --cloud --output ../MyHybridGame
+```
 
 ### Start with a counter
 

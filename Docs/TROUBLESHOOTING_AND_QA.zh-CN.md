@@ -80,6 +80,7 @@ python3 Tools/verify_contracts.py --project IsolatedProjects/WeChatMiniGame
 python3 Tools/verify_contracts.py --project IsolatedProjects/DouyinMiniGame
 python3 Tools/verify_cloud_protocol.py
 python3 Tools/verify_combinations.py
+python3 Tools/verify_starters.py --mac-player
 python3 Tools/verify_minigames.py export
 ```
 
@@ -173,3 +174,7 @@ HCGF001 禁止线程/阻塞；002 禁止游戏越层访问 SDK；003 禁止游�
 ## 可重复的存档性能测量
 
 运行 `python3 Tools/verify_minigames.py test --suite EditMode`，在 `report.json` 各平台检查项的 `snapshotTimings` 中读取结果。在同一主机上，按 SDK、Unity 版本、存储后端和负载大小分别比较。每组在两份 64 或 256 KiB 的 ASCII 数据间交替，预热 4 次，记录 100 次创建草稿到签名提交的完整耗时。文件组包含临时 A/B 文件同步刷盘。分位数按最近秩计算。分配量为 null 表示运行时没有返回有效计数。性能记录与正确性判定分开。发布前还要在最低支持机型测量真实存档、宿主配额、GC 和卡帧。
+
+在 macOS 上用 `python3 Tools/verify_starters.py --mac-player` 验证六种新工程、真实转盘 Prefab 跨编辑器进程重开，以及广告版玩家包升级后读档、模拟购买、停售、恢复与再次启动。只跑一个模板可加 `--case merge` 并省略 `--mac-player`。开发包结果不能替代移动设备或渠道验收。
+
+新副本可能默认编译桌面平台。小游戏测试、资产检查、协议检查和导出均显式选择 WebGL。契约检查还会核对独立工程内的 SDK 适配器程序集和编译符号，缺失时需先按 WebGL 重新编译。

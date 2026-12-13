@@ -1,9 +1,26 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import tempfile
 spec = importlib.util.spec_from_file_location('contracts', Path(__file__).resolve().parents[1] / 'verify_contracts.py')
 contracts = importlib.util.module_from_spec(spec); spec.loader.exec_module(contracts)
 class ContractBaselineTests(unittest.TestCase):
+    def test_sdk_contract_requires_active_adapter_and_defines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            (project / 'Assets/WX-WASM-SDK-V2').mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, 'WebGL'):
+                contracts.require_platform_assembly(project, {})
+            name = 'HCGF.Platform.WeChat'
+            (project / 'Library/ScriptAssemblies').mkdir(parents=True)
+            (project / 'Library/ScriptAssemblies' / (name + '.dll')).touch()
+            rsp = project / (name + '.rsp')
+            rsp.write_text('-define:UNITY_EDITOR')
+            with self.assertRaises(ValueError):
+                contracts.require_platform_assembly(project, {name: rsp})
+            rsp.write_text('-define:HCGF_WECHAT_MINIGAME')
+            contracts.require_platform_assembly(project, {name: rsp})
+
     def test_candidate_command_cannot_overwrite_frozen_contract(self):
         with self.assertRaises(ValueError):
             contracts.candidate_document({'status': 'frozen', 'api': ['A|old']}, {'A|new'}, {'A'})

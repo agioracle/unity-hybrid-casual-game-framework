@@ -10,6 +10,8 @@ Copy-pasteable, production-grade recipes for the 5 most common Hybrid-Casual dev
 
 Suppose we are adding a **Lucky Spin (`SpinWheel`)** feature under `Assets/Game/Features/SpinWheel/` that can be opened from `HomePresenter` without coupling `Home` to `SpinWheel`.
 
+**Try the menu first**　Choose **HCGF → Create Game → Levels**, select Ads and check **Spin Wheel tutorial**. The new project includes the scripts below, a separate lobby button and a test. The shop stays available. Open Boot in the new project, choose **HCGF → Starter → Create Spin Wheel Prefab** and save the scene. Repeating this selects the existing asset. Press Play and choose SPIN WHEEL in the lobby. Follow the steps below for manual integration into the full game.
+
 ### 1. Define Cross-Feature Contract in `Assets/Game/Core/` (`Game.Core`)
 ```csharp
 // Assets/Game/Core/Contracts/ISpinWheelService.cs
@@ -23,7 +25,7 @@ namespace Game.Core
     public interface ISpinWheelService
     {
         ReadOnlyReactiveProperty<int> FreeSpinsRemaining { get; }
-        bool TrySpin(out long wonCoins);
+        OperationResult Spin();
         UniTask<OperationResult> ClaimAdBonusAsync(CancellationToken ct = default);
     }
 }
@@ -104,24 +106,23 @@ namespace Game.Features.SpinWheel
                 return true;
             }, ct);
 
-        public bool TrySpin(out long wonCoins)
+        public OperationResult Spin()
         {
-            wonCoins = 0;
+            if (!_save.IsLoaded || _save.RecoveryRequired)
+                return new OperationResult(OperationStatus.Unavailable, "save_not_ready");
             var batch = _save.BeginBatch();
-            if (!_model.PrepareSpin(batch)) return false;
-            wonCoins = 150;
-            _economy.PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, wonCoins) }, "spin_wheel");
-            var commit = _save.Commit(batch);
-            if (commit.Status != HCGF.Core.Storage.SaveCommitStatus.Committed)
-                throw new InvalidOperationException("Spin requires recovery: " + commit.CommitId);
-            _redDots.SetLeafCount(RedDotPath, _model.FreeSpins.CurrentValue);
-            return true;
+            if (!_model.PrepareSpin(batch))
+                return new OperationResult(OperationStatus.Rejected, "no_spins");
+            _economy.PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, 150) }, "spin_wheel");
+            var result = _save.Commit(batch).ToOperationResult();
+            if (result.Succeeded) _redDots.SetLeafCount(RedDotPath, _model.FreeSpins.CurrentValue);
+            return result;
         }
     }
 }
 ```
 
-### 3. Passive `ViewBase` + `Presenter` (`Features/SpinWheel/Scripts/SpinWheelUI.cs`)
+### 3. Passive `ViewBase` + `Presenter` (`Features/SpinWheel/Scripts/SpinWheelPopupView.cs`)
 - Prefab root (`Features/SpinWheel/Prefabs/SpinWheelPopupView.prefab`) MUST have: `RectTransform` + `Canvas` + `GraphicRaycaster` + `CanvasGroup` (+ optional `FadeScaleTransition`), with interactive buttons inside a `SafeAreaFitter` child.
 
 ```csharp
@@ -149,28 +150,43 @@ namespace Game.Features.SpinWheel
     public sealed class SpinWheelPopupPresenter : Presenter<SpinWheelPopupView>
     {
         private readonly ISpinWheelService _spin;
+        private readonly HCGF.Core.Events.IEventBus _bus;
         private readonly IFlyingRewardService _flying;
 
         [UnityEngine.Scripting.Preserve]
         public SpinWheelPopupPresenter(
             ISpinWheelService spin,
-            IFlyingRewardService flying)
+            IFlyingRewardService flying, HCGF.Core.Events.IEventBus bus)
         {
+            _bus = bus;
             _spin = spin;
             _flying = flying;
         }
 
         protected override void OnBind()
         {
-            View.SpinButton.OnClickAsObservable().Subscribe(_ =>
-            {
-                if (_spin.TrySpin(out var coins))
-                    _flying.PlayBurst(Vector2.zero, new Vector2(0, 420), Color.yellow, 8);
-            }).AddTo(Bindings);
-
+            View.SpinButton.OnClickAsObservable().Subscribe(_ => SpinAsync(OpenToken).Forget()).AddTo(Bindings);
             View.AdSpinButton.OnClickAsObservable().Subscribe(_ => ClaimAdAsync(OpenToken).Forget()).AddTo(Bindings);
 
             View.CloseButton.OnClickAsObservable().Subscribe(_ => CloseSelfAsync().Forget()).AddTo(Bindings);
+        }
+
+        private async UniTask SpinAsync(CancellationToken token)
+        {
+            var result = _spin.Spin();
+            if (result.Status == HCGF.Core.OperationStatus.PendingRecovery)
+            {
+                View.SpinButton.interactable = false;
+                View.SpinsText.text = "Saving…";
+                await HCGF.Save.LocalSaveRecoveredEvent.WaitAsync(_bus, result.Receipt, token);
+            }
+            else if (!result.Succeeded)
+            {
+                View.SpinsText.text = result.Reason;
+                return;
+            }
+            if (!token.IsCancellationRequested)
+                _flying.PlayBurst(Vector2.zero, new Vector2(0, 420), Color.yellow, 8);
         }
 
         private async UniTask ClaimAdAsync(CancellationToken token)
@@ -201,6 +217,8 @@ namespace Game.Features.SpinWheel
 ```
 
 ### 4. Wire in `GameLifetimeScope.ConfigureGame` (`Assets/Game/Bootstrap/`)
+Add `using Game.Features.SpinWheel;` at file scope. Insert this block on the full-game path in `ConfigureGame`.
+
 ```csharp
 builder.RegisterSaveable<SpinWheelModel>();
 builder.Register<SpinWheelService>(Lifetime.Singleton).As<ISpinWheelService>();
@@ -211,6 +229,12 @@ builder.RegisterWindow<SpinWheelPopupPresenter>(new UIWindowConfig("UI/SpinWheel
     CloseOnBack = true,
 });
 ```
+
+### 5. Save and reopen the window
+
+Attach the matching `SpinWheelPopupView` script to the root. Create one Text and three Buttons in the safe area, assign all four fields and save as `SpinWheelPopupView.prefab`. With Boot open, select the prefab in Project, choose **HCGF → Starter → Bind Selected Prefab**, run **Check Prefabs** and save the scene. Double-click any missing-field warning in Console, fix the field and check again. Keep `UI/SpinWheelPopupView` when switching to YooAsset.
+
+For a first exercise, temporarily change the shop handler in `HomePresenter` from `_navigator.OpenShopAsync(OpenToken)` to `_navigator.OpenSpinWheelAsync(OpenToken)`, keeping `.Forget()`. Starting with three spins, spin once, close and reopen. Expect two spins left and 150 coins added once. Observe the original receipt while a local commit is pending. Closing cancels the observer. Reopening reads the committed model. Run `python3 Tools/verify_starters.py --case cookbook` to check this flow in a fresh project.
 
 ---
 

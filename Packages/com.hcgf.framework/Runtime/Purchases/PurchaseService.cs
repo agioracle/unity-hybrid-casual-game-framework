@@ -136,7 +136,12 @@ namespace HCGF.Purchases
                 {
                     record.state = "Rejected"; var batch = _save.BeginBatch(); PutIntent(batch, record);
                     var stored = _writer.Commit(batch);
-                    return stored.Status == SaveCommitStatus.Committed ? new OperationResult(OperationStatus.Rejected, "store_rejected", record.intent.attemptId) : stored.ToOperationResult();
+                    // Until the rejection is durable the original attempt is still outstanding.
+                    if (stored.Status == SaveCommitStatus.NotCommitted)
+                        return Pending(record.intent.attemptId, "rejection_not_persisted");
+                    return stored.Status == SaveCommitStatus.Committed
+                        ? new OperationResult(OperationStatus.Rejected, "store_rejected", record.intent.attemptId)
+                        : stored.ToOperationResult();
                 }
                 if (response.Status != PurchaseDispatchStatus.Observed || response.Observation == null) return Pending(record.intent.attemptId);
                 if (response.Observation.attemptId != record.intent.attemptId) return Pending(record.intent.attemptId, "ownership_unresolved");
@@ -146,6 +151,28 @@ namespace HCGF.Purchases
         {
             try
             {
+                OperationResult? unresolved = null;
+                OperationResult? rejected = null;
+                // One order with incomplete proof must not starve unrelated purchases.
+                // A failed write, changed owner or inconsistent ledger fences the whole pass.
+                bool CanContinue(OperationResult result)
+                {
+                    if (result.Succeeded) return true;
+                    if (!Current(owner)) return false;
+                    if (result.Status == OperationStatus.Rejected && result.Reason == "store_rejected")
+                    {
+                        rejected ??= result;
+                        return true;
+                    }
+                    if (result.Status != OperationStatus.PendingRecovery) return false;
+                    if (result.Reason != "ownership_unresolved" &&
+                        result.Reason != "unknown_historical_product" && result.Reason != "fulfillment_unavailable" &&
+                        result.Reason != "purchase_pending" && result.Reason != "verification_unavailable" &&
+                        result.Reason != "confirmation_unavailable" && result.Reason != "query_unavailable")
+                        return false;
+                    unresolved ??= result;
+                    return true;
+                }
                 // Local fulfilled records remain actionable even when the store no longer lists a confirmed transaction.
                 foreach (var saved in _save.CommittedSnapshot.recovery)
                 {
@@ -156,7 +183,7 @@ namespace HCGF.Purchases
                         if (record.state == "Fulfilled")
                         {
                             var result = await ConfirmAsync(owner, record, saved.id);
-                            if (!result.Succeeded) return result;
+                            if (!CanContinue(result)) return result;
                         }
                     }
                     else if (saved.kind == IntentKind)
@@ -164,17 +191,25 @@ namespace HCGF.Purchases
                         var record = Read(saved);
                         if (record.state == "Dispatching")
                         {
-                            var result = await ProcessDispatchResultAsync(owner, record,
-                                await _channel.QueryAttemptAsync(Clone(record.intent), CancellationToken.None));
-                            if (!result.Succeeded) return result;
+                            PurchaseDispatchResult response;
+                            try { response = await _channel.QueryAttemptAsync(Clone(record.intent), CancellationToken.None); }
+                            catch (Exception)
+                            {
+                                if (!Current(owner)) return Pending(record.intent.attemptId, "owner_changed");
+                                unresolved ??= Pending(record.intent.attemptId, "query_unavailable");
+                                continue;
+                            }
+                            var result = await ProcessDispatchResultAsync(owner, record, response);
+                            if (!CanContinue(result)) return result;
                         }
                         else if (record.state == "Observed" && record.observation != null)
                         {
                             var result = await ProcessAsync(owner, record.observation, record);
-                            if (!result.Succeeded) return result;
+                            if (!CanContinue(result)) return result;
                         }
                     }
                 }
+                if (!Current(owner)) return Pending(null, "owner_changed");
                 var pending = await _channel.QueryPendingAsync(owner.Scope, CancellationToken.None);
                 if (!Current(owner) || pending == null) return Pending(null);
                 foreach (var observation in pending)
@@ -182,10 +217,11 @@ namespace HCGF.Purchases
                     if (!Current(owner)) return Pending(null, "owner_changed");
                     var saved = _save.CommittedSnapshot.recovery.Find(r => r.kind == IntentKind && r.id == observation?.attemptId);
                     var result = await ProcessAsync(owner, Clone(observation), saved == null ? null : Read(saved));
-                    if (!result.Succeeded) return result;
+                    if (!CanContinue(result)) return result;
                 }
+                if (unresolved.HasValue) return unresolved.Value;
                 return _save.CommittedSnapshot.recovery.Exists(r => r.kind == IntentKind && r.blocksReset)
-                    ? Pending(null, "dispatch_unresolved") : new OperationResult(OperationStatus.Completed);
+                    ? Pending(null, "dispatch_unresolved") : rejected ?? new OperationResult(OperationStatus.Completed);
             }
             catch (Exception) { return Pending(null); }
             finally { _busy = false; }
@@ -213,7 +249,9 @@ namespace HCGF.Purchases
                 var observed = _save.BeginBatch(); PutIntent(observed, record);
                 var stored = _writer.Commit(observed); if (stored.Status != SaveCommitStatus.Committed) return Pending(observation.attemptId, "observation_not_persisted");
             }
-            var verified = Clone(await _verifier.VerifyAsync(Clone(observation), owner.Scope, CancellationToken.None));
+            VerifiedPurchase verified;
+            try { verified = Clone(await _verifier.VerifyAsync(Clone(observation), owner.Scope, CancellationToken.None)); }
+            catch (Exception) { return Pending(observation.attemptId, "verification_unavailable"); }
             if (!Current(owner)) return Pending(observation.attemptId, "owner_changed");
             if (!Valid(verified, observation, owner.Scope, record?.intent)) return Pending(observation.attemptId, "ownership_unresolved");
             var product = _catalog.FindHistorical(verified.intent.productId, verified.intent.catalogVersion);
@@ -260,12 +298,13 @@ namespace HCGF.Purchases
             if (record.state != "Fulfilled" && record.state != "Confirmed") return Pending(record.intent.attemptId);
             if (record.intent.ownerScope != owner.Scope.StorageId || record.intent.storeId != _channel.StoreId || record.intent.environment != _channel.Environment)
                 return Pending(record.intent.attemptId, "ownership_unresolved");
-            await _channel.ConfirmAsync(record.verified.transactionId, CancellationToken.None);
+            try { await _channel.ConfirmAsync(record.verified.transactionId, CancellationToken.None); }
+            catch (Exception) { return Pending(record.intent.attemptId, "confirmation_unavailable"); }
             if (!Current(owner)) return Pending(record.intent.attemptId, "owner_changed");
             if (record.state == "Confirmed") return new OperationResult(OperationStatus.Completed, receipt: key);
             record.state = "Confirmed"; var batch = _save.BeginBatch(); PutIntent(batch, record); PutTransaction(batch, key, record);
             var committed = _writer.Commit(batch);
-            return committed.Status == SaveCommitStatus.Committed ? new OperationResult(OperationStatus.Completed, receipt: key) : Pending(key);
+            return committed.Status == SaveCommitStatus.Committed ? new OperationResult(OperationStatus.Completed, receipt: key) : Pending(key, "confirmation_not_persisted");
         }
         private bool ReserveOwner(SaveScope owner, string key)
         {

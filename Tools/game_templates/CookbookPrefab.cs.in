@@ -1,0 +1,77 @@
+using System;
+using Game.Features.SpinWheel;
+using HCGF.UI;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.UI;
+using Object = UnityEngine.Object;
+
+public static class CookbookPrefab
+{
+    private const string Destination = "Assets/Game/Features/SpinWheel/Prefabs/SpinWheelPopupView.prefab";
+
+    [MenuItem("HCGF/Starter/Create Spin Wheel Prefab")]
+    public static void Create()
+    {
+        const string boot = "Assets/Game/Scenes/Boot.unity";
+        var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+        if (Application.isBatchMode) scene = EditorSceneManager.OpenScene(boot);
+        if (scene.path != boot || EditorApplication.isPlayingOrWillChangePlaymode)
+            throw new InvalidOperationException("Stop Play Mode and open Boot first.");
+        if (System.IO.File.Exists(Destination))
+        {
+            Selection.activeObject = AssetDatabase.LoadAssetAtPath<GameObject>(Destination);
+            Debug.Log("Existing prefab selected. Use Bind Selected Prefab to bind it again.");
+            return;
+        }
+        var font = AssetDatabase.LoadAssetAtPath<Font>("Assets/Game/Art/Fonts/DouyinSansBold.ttf");
+        var go = new GameObject("SpinWheelPopupView", typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster),
+            typeof(CanvasGroup), typeof(Image));
+        try
+        {
+            go.GetComponent<Image>().color = new Color(0.06f, 0.08f, 0.16f, 0.96f);
+            var safe = UIRoot.CreateSafeAreaContainer(go.transform);
+            RectTransform Child(Transform parent, string name, float y)
+            {
+                var rect = new GameObject(name, typeof(RectTransform)).GetComponent<RectTransform>();
+                rect.SetParent(parent, false);
+                rect.anchoredPosition = new Vector2(0, y);
+                rect.sizeDelta = new Vector2(700, 114);
+                return rect;
+            }
+            Text Label(Transform parent, string title, float y)
+            {
+                var text = Child(parent, title, y).gameObject.AddComponent<Text>();
+                text.font = font;
+                text.fontSize = 40;
+                text.alignment = TextAnchor.MiddleCenter;
+                text.text = title;
+                text.raycastTarget = false;
+                return text;
+            }
+            Button Action(string title, float y, Color color)
+            {
+                var rect = Child(safe, title, y);
+                var image = rect.gameObject.AddComponent<Image>();
+                image.color = color;
+                var button = rect.gameObject.AddComponent<Button>();
+                button.targetGraphic = image;
+                Label(rect, title, 0);
+                return button;
+            }
+            var view = go.AddComponent<SpinWheelPopupView>();
+            view.SpinsText = Label(safe, "Free spins", 300);
+            view.SpinButton = Action("Spin   +150", 100, new Color(0.1f, 0.5f, 0.43f));
+            view.AdSpinButton = Action("Ad bonus   +200", -60, new Color(0.3f, 0.31f, 0.73f));
+            view.CloseButton = Action("Close", -260, new Color(0.22f, 0.26f, 0.36f));
+            var prefab = PrefabUtility.SaveAsPrefabAsset(go, Destination);
+            Selection.activeObject = prefab;
+            if (!EditorApplication.ExecuteMenuItem("HCGF/Starter/Bind Selected Prefab") || !scene.isDirty)
+                throw new InvalidOperationException("Could not bind prefab.");
+            if (Application.isBatchMode && !EditorSceneManager.SaveScene(scene))
+                throw new InvalidOperationException("Could not save Boot.");
+        }
+        finally { Object.DestroyImmediate(go); }
+    }
+}

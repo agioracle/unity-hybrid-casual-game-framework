@@ -9,3 +9,5 @@
 完整预设使用显式 FrameworkSettings.gameId（示例为 hcgf.sample），因为小游戏 WASM 中 Application.identifier 可能为空。发布前设置游戏命名空间并保持稳定，改名必须安排数据迁移。
 
 协调退出时，Session 先拒绝新的账号切换，让已发起的操作按原玩家身份完成。存档清理完成后会话进入 Stopped。直接调用 `PlayerSession.Stop()` 仍会立即使当前代次失效。
+
+平台工厂已注册 SessionSettings 时，调用 `SessionInstaller.InstallWithRegisteredSettings(builder)`，保留和标准安装器一致的关闭顺序。

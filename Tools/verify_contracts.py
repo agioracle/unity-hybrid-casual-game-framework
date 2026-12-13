@@ -46,6 +46,17 @@ def compare_api(baseline, current):
     required = sorted(x for x in current - baseline if ('|SPI|' in x or ' abstract ' in x) and any(owner + '.' in x for owner in existing_types))
     return removed, required
 
+def require_platform_assembly(project, selected):
+    # A fresh Unity project defaults to the desktop target. Never silently omit the SDK surface.
+    for sdk, folder in [('WeChat', 'Assets/WX-WASM-SDK-V2'), ('Douyin', 'Packages/com.bytedance.starksdk')]:
+        if not (project / folder).is_dir():
+            continue
+        name = 'HCGF.Platform.' + sdk
+        dll = project / 'Library/ScriptAssemblies' / (name + '.dll')
+        if name not in selected or not dll.is_file() or ('HCGF_' + sdk.upper() + '_MINIGAME') not in selected[name].read_text():
+            raise ValueError(f'Missing active {name}. Compile the isolated project with -buildTarget WebGL first.')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--project', type=Path, default=ROOT / 'IsolatedProjects/WeChatMiniGame')
@@ -72,6 +83,7 @@ def main():
             if not __import__('re').search(r'^-define:.*\bUNITY_EDITOR\b', p.read_text(), __import__('re').M): continue
             if not name.startswith(('HCGF.', 'Game.')) or any(x in name for x in ('.dll.', '.Tests', '.Editor', '.Verification.')): continue
             if name not in selected or p.stat().st_mtime_ns > selected[name].stat().st_mtime_ns: selected[name] = p
+        require_platform_assembly(project, selected)
         request = {'project': str(project), 'compilations': [{'name': k, 'rsp': str(v)} for k, v in sorted(selected.items())], 'output': str(evidence / 'semantic.json')}
         fixture_rsp = sorted((project / 'Library/Bee/artifacts').glob('*/HCGF.Tests.rsp'), key=lambda p: p.stat().st_mtime_ns)[-1]
         request['compilations'].append({'name': 'CompatibilityFixtures', 'rsp': str(fixture_rsp), 'sources': [str(ROOT / 'Tools/contracts/fixtures/FixedConsumer.cs')]})

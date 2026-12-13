@@ -7,6 +7,8 @@ A modular, reusable, high-performance Unity (`2022.3.62f3`) framework and three-
 - **WeChat Mini Games (微信小游戏)** (WebGL/WASM single-threaded, `<4 MB` first package, on-demand streaming, `WX` sync storage/login/ads/capsule safe-area/memory warnings)
 - **Douyin Mini Games (抖音小游戏)** (WebGL/WASM, `TTSDK` sync storage/login/ads, gameplay video recorder sharing, sidebar revisit entry)
 
+Start with **HCGF → Create Game → Merge**. Choose a new directory to open the same board in Play Mode and a development player. See the [quickstart](Docs/QUICKSTART.md).
+
 ---
 
 ## Core Industry Tech Stack

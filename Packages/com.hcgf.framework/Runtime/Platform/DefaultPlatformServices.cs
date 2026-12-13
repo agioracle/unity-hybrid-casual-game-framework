@@ -58,12 +58,18 @@ namespace HCGF.Platform
             if (!_initialized || _stopping) return AdResult.NotReady;
             if (_showing) return AdResult.Failed;
             if (!_provider.IsRewardedReady(placement)) return AdResult.NotReady;
+            cancellationToken.ThrowIfCancellationRequested();
+            // A cancelled observer cannot release the host slot for a second impression.
+            return await ShowOwnedRewardedAsync(placement).AttachExternalCancellation(cancellationToken);
+        }
 
+        private async UniTask<AdResult> ShowOwnedRewardedAsync(string placement)
+        {
             _showing = true;
             NotifyAudio(true);
             try
             {
-                var result = await _provider.ShowRewardedAsync(placement, cancellationToken);
+                var result = await _provider.ShowRewardedAsync(placement, CancellationToken.None);
                 TrackResult("ad_rewarded", new Dictionary<string, object>
                 {
                     ["placement"] = placement,
@@ -251,10 +257,11 @@ namespace HCGF.Platform
                 return AdResult.NotReady;
             }
 
+            var outcome = IsReleaseRuntime() ? AdResult.Rewarded : _settings.mockRewardedResult;
             Log.Info("Ads.Mock", $"Simulating Rewarded Ad [{placement}]...");
             if (_settings.mockAdDelaySeconds > 0f)
                 await UniTask.Delay(TimeSpan.FromSeconds(_settings.mockAdDelaySeconds), DelayType.Realtime, PlayerLoopTiming.Update, cancellationToken);
-            return AdResult.Rewarded;
+            return outcome;
         }
 
         public async UniTask<AdResult> ShowInterstitialAsync(string placement, CancellationToken cancellationToken)

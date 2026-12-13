@@ -128,7 +128,18 @@ namespace HCGF.Bootstrap
             cancellation.ThrowIfCancellationRequested();
             _bus.Publish(new BootProgressEvent(1f, "Ready"));
             Log.Info("Boot", "All boot steps succeeded -> starting IGameEntry");
-            await _gameEntry.OnBootCompletedAsync(cancellation);
+            try
+            {
+                await _gameEntry.OnBootCompletedAsync(cancellation);
+                cancellation.ThrowIfCancellationRequested();
+                _bus.Publish(new GameEntryCompletedEvent());
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception error)
+            {
+                _bus.Publish(new BootFailedEvent(nameof(IGameEntry), error));
+                throw;
+            }
         }
 
         private async UniTask ExecuteWithRetryAsync(IBootStep step, IProgress<float> progress, CancellationToken ct)

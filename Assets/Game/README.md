@@ -23,7 +23,7 @@ This directory follows the [HCGF Project Directory Structure Specification](../.
 
 ## Run identity
 
-Gameplay captures `ILevelAttemptSource.BeginAttempt()` once on entry. Progression schema 4 stores the series and settled sequence with the reward. Only the active ticket or an identical replay of the latest result is accepted. An abandoned, superseded or pre-reset ticket cannot settle. The `hcgf-run/` prefix is reserved. External outcome IDs use exact history within a progress epoch, so prefer numbered run tickets for long play. Migration preserves the most recent ID available in schema 3. Older IDs that were never recorded cannot be reconstructed.
+Gameplay captures `ILevelAttemptSource.BeginAttempt()` once on entry. Progression schema 5 adds an admission ticket. Older saves start without a pending ticket. Home preloads the HUD, then commits energy and admission together. Failed transitions can reuse the ticket until successful entry consumes it. Progression stores the series and settled sequence with the reward. Only the active ticket or an identical replay of the latest result is accepted. An abandoned, superseded or pre-reset ticket cannot settle. The `hcgf-run/` prefix is reserved. External outcome IDs use exact history within a progress epoch, so prefer numbered run tickets for long play. Migration preserves the most recent ID available in schema 3. Older IDs that were never recorded cannot be reconstructed.
 
 ## Editor samples
 

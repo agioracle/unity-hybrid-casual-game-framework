@@ -18,6 +18,7 @@
     "UniTask",
     "VContainer",
     "R3.Unity",
+    "UnityEngine.UI",
     "UnityEngine.TestRunner",
     "UnityEditor.TestRunner",
     "HCGF.Template.Entitlements",

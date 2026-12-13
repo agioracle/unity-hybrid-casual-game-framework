@@ -19,10 +19,10 @@ namespace Game.Bootstrap
 {
     internal static class EditorSampleInstaller
     {
-        public static void InstallServices(IContainerBuilder builder, string sample)
+        public static void InstallServices(IContainerBuilder builder, string sample, PlatformSettings settings)
         {
             var ads = sample == "runner" || sample == "idle";
-            if (ads) new PlatformInstaller(new PlatformSettings { mockAdDelaySeconds = 0.35f }).Install(builder);
+            if (ads) new PlatformInstaller(settings).Install(builder);
             else builder.Register<PlayerPrefsStorage>(Lifetime.Singleton).As<IKeyValueStorage>();
             new SessionInstaller(new SessionSettings("hcgf." + sample, "Editor")).Install(builder);
             new SaveInstaller(new SaveSettings()).Install(builder);

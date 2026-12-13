@@ -381,25 +381,30 @@ namespace HCGF.Platform.WeChat
 
             public async UniTask<AdResult> ShowAsync(CancellationToken ct)
             {
-                _pending?.TrySetResult(AdResult.Failed);
+                ct.ThrowIfCancellationRequested();
+                if (_pending != null) return AdResult.NotReady;
                 Ready = false;
                 var tcs = new UniTaskCompletionSource<AdResult>();
                 _pending = tcs;
-                using var reg = ct.Register(() =>
+                try
+                {
+                    _ad.Show(
+                        _ => { },
+                        err =>
+                        {
+                            Log.Warning("WeChat.Ads", $"Rewarded Show rejected: {err?.errMsg}");
+                            if (ReferenceEquals(_pending, tcs)) _pending = null;
+                            tcs.TrySetResult(AdResult.Failed);
+                            _ad.Load();
+                        });
+                }
+                catch
                 {
                     if (ReferenceEquals(_pending, tcs)) _pending = null;
-                    tcs.TrySetCanceled(ct);
-                });
-                _ad.Show(
-                    _ => { },
-                    err =>
-                    {
-                        Log.Warning("WeChat.Ads", $"Rewarded Show rejected: {err?.errMsg}");
-                        if (ReferenceEquals(_pending, tcs)) _pending = null;
-                        tcs.TrySetResult(AdResult.Failed);
-                        _ad.Load();
-                    });
-                return await tcs.Task;
+                    throw;
+                }
+                // Host callbacks have no request ID. Keep the receiver until OnClose or OnError.
+                return await tcs.Task.AttachExternalCancellation(ct);
             }
         }
 

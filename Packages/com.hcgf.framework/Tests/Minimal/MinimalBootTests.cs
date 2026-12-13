@@ -63,6 +63,24 @@ namespace HCGF.Tests
             Assert.IsFalse(entry.Started);
         }
 
+        [Test]
+        public void EntryFailureReportsItsStageAndNeverReportsCompletion()
+        {
+            var bus = new EventBus();
+            string failed = null;
+            var completed = 0;
+            using var failure = bus.Subscribe<BootFailedEvent>(e => failed = e.Step);
+            using var success = bus.Subscribe<GameEntryCompletedEvent>(_ => completed++);
+            using var pipeline = new BootPipeline(Array.Empty<IBootStep>(), bus, new BootSettings(),
+                new Entry(() => throw new InvalidOperationException("missing screen")));
+            Assert.Throws<InvalidOperationException>(() => pipeline.StartAsync(default).GetAwaiter().GetResult());
+            Assert.AreEqual(nameof(IGameEntry), failed);
+            Assert.Zero(completed);
+            using var retry = new BootPipeline(Array.Empty<IBootStep>(), bus, new BootSettings(), new Entry());
+            retry.StartAsync(default).GetAwaiter().GetResult();
+            Assert.AreEqual(1, completed);
+        }
+
         private sealed class PendingStep : IBootStep
         {
             public readonly UniTaskCompletionSource Completion = new UniTaskCompletionSource();

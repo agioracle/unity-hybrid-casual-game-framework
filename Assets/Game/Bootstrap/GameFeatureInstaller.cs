@@ -15,7 +15,7 @@ namespace Game.Bootstrap
         {
             builder.RegisterSaveable<ProgressionModel>();
             builder.Register<IPlayerProgression>(r => r.Resolve<ProgressionModel>(), Lifetime.Singleton);
-            builder.Register<ProgressionService>(Lifetime.Singleton).As<IProgressionService>();
+            builder.Register<ProgressionService>(Lifetime.Singleton).As<IProgressionService>().As<ILevelAdmission>();
             builder.Register<ResultRewardService>(Lifetime.Singleton).As<IResultRewardService>();
             builder.RegisterSaveable<SidebarRewardModel>();
             builder.Register<GameLiveOpsCoordinator>(Lifetime.Singleton).AsSelf().As<IGameLiveOpsService>();

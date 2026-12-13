@@ -24,7 +24,14 @@ namespace Game.Features.Samples
         public override SaveResetPolicy ResetPolicy => SaveResetPolicy.ResetProgress;
         public int this[int i] => Data.cells[i];
         public int Moves => Data.moves;
-        public bool Solved => Array.IndexOf(Data.cells, 32) >= 0;
+        public int Goal { get; private set; } = 32;
+        public void SetGoal(int goal)
+        {
+            if (goal != 16 && goal != 32) throw new ArgumentOutOfRangeException(nameof(goal));
+            Goal = goal;
+        }
+        public bool Solved => Array.IndexOf(Data.cells, 32) >= 0 ||
+            (Goal == 16 && Array.IndexOf(Data.cells, 16) >= 0);
         public bool CanUndo => CanMutate && _history.CanUndo;
         public bool CanRedo => CanMutate && _history.CanRedo;
 
@@ -112,7 +119,7 @@ namespace Game.Features.Samples
         }
         private void Render()
         {
-            View.Status.text = _board.Solved ? "Orchard complete!" : $"Reach 32   /   {_board.Moves} moves";
+            View.Status.text = _board.Solved ? "Orchard complete!" : $"Reach {_board.Goal}   /   {_board.Moves} moves";
             View.Hint.text = "Join matching tiles in the same row or column.";
             for (var i = 0; i < 16; i++)
             {

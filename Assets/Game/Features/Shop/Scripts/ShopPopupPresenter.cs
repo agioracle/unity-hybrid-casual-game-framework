@@ -1,5 +1,6 @@
 using System.Threading;
 using Cysharp.Threading.Tasks;
+using Game.Core.Configs;
 using HCGF.Audio;
 using HCGF.Core;
 using HCGF.Config;
@@ -16,6 +17,8 @@ namespace Game.Features.Shop
     public sealed class ShopPopupPresenter : Presenter<ShopPopupView>
     {
         private readonly IShopService _shop;
+        private ShopOfferConfig[] _displayed;
+        private readonly IPurchaseService _purchases;
         private readonly MonetizationModel _monetization;
         private readonly ILocalizationService _loc;
         private readonly IToastService _toast;
@@ -33,9 +36,10 @@ namespace Game.Features.Shop
             IFlyingRewardService flying,
             IAudioService audio,
             IHapticsService haptics,
-            IUIService ui)
+            IUIService ui, System.Collections.Generic.IEnumerable<IPurchaseService> purchases)
         {
             _shop = shop;
+            foreach (var service in purchases) _purchases = service;
             _monetization = monetization;
             _loc = loc;
             _toast = toast;
@@ -59,27 +63,52 @@ namespace Game.Features.Shop
 
         protected override UniTask OnOpenAsync(CancellationToken cancellationToken)
         {
+            _monetization.HasNoAds.Subscribe(_ => RefreshOffers()).AddTo(OpenBindings);
+            return UniTask.CompletedTask;
+        }
+
+        private void RefreshOffers()
+        {
             View.TitleText.text = _loc.Get("shop.title");
-            SetButtonText(View.CoinPackButton, _loc.Get("shop.coin_pack"));
-            SetButtonText(View.EnergyRefillButton, _loc.Get("shop.energy_refill"));
+            var offers = _displayed = _shop.GetOffers();
+            BindOffer(View.CoinPackButton, "coin_pack_small");
+            BindOffer(View.EnergyRefillButton, "energy_refill");
+            var noAds = System.Array.Find(offers, item => item.id == "remove_ads" && item.isNoAdsIap);
+
+            void BindOffer(Button button, string id)
+            {
+                var offer = System.Array.Find(offers, item => item.id == id && !item.isNoAdsIap);
+                button.gameObject.SetActive(offer != null);
+                if (offer == null) return;
+                var price = offer.isFree ? _loc.Get("shop.free") :
+                    _loc.Format("shop.amount", offer.costAmount, _loc.Get("item." + offer.costItemId));
+                SetButtonText(button, _loc.Format(offer.titleKey, offer.rewardAmount,
+                    _loc.Get("item." + offer.rewardItemId), price));
+            }
+
             SetButtonText(View.CloseButton, _loc.Get("shop.close"));
 
-            _monetization.HasNoAds
-                .Subscribe(owned =>
-                {
-                    View.NoAdsButton.interactable = !owned;
-                    SetButtonText(View.NoAdsButton, owned ? _loc.Get("shop.owned") : _loc.Get("shop.remove_ads"));
-                })
-                .AddTo(OpenBindings);
-
-            return UniTask.CompletedTask;
+            var owned = _monetization.HasNoAds.CurrentValue;
+            var available = _purchases != null && noAds != null;
+            var ready = available && (!(_purchases is IPurchaseReadiness state) || state.NewPurchaseReadiness.IsReady);
+            View.NoAdsButton.gameObject.SetActive(owned || available);
+            View.NoAdsButton.interactable = !owned && ready;
+            SetButtonText(View.NoAdsButton, _loc.Get(owned ? "shop.owned" : ready ? noAds.titleKey : "operation.unavailable"));
         }
 
         private async UniTaskVoid BuyAsync(string offerId, Color burstColor)
         {
             var token = OpenToken;
-            var ok = await _shop.TryPurchaseOfferAsync(offerId, token);
+            var quote = System.Array.Find(_displayed, item => item.id == offerId);
+            var ok = await _shop.PurchaseQuotedAsync(quote, token);
             if (token.IsCancellationRequested) return;
+            if (ok.Reason == "quote_changed")
+            {
+                RefreshOffers();
+                _toast.Show(_loc.Get("shop.changed"));
+                return;
+            }
+            if (ok.Status == OperationStatus.Unavailable) RefreshOffers();
             if (ok.Succeeded)
             {
                 _haptics.Play(HapticStyle.Success);

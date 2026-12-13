@@ -9,3 +9,5 @@ The platform snapshot store, when registered, supplies confirmed identity persis
 Full presets use explicit FrameworkSettings.gameId (starter: hcgf.sample), because Application.identifier can be empty in mini-game WASM. Choose the game namespace before launch and keep it stable. Renaming it requires a deliberate migration.
 
 During coordinated shutdown, Session blocks new transitions while existing consumers finish for the current owner. The session enters Stopped after Save drains. Calling `PlayerSession.Stop()` directly still invalidates the generation immediately.
+
+Use `SessionInstaller.InstallWithRegisteredSettings(builder)` when a platform factory already registers SessionSettings. This keeps the same ordered shutdown as the regular installer.

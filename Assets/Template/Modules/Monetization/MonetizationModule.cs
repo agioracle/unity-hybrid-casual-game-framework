@@ -161,7 +161,10 @@ namespace HCGF.Template.Monetization
                     return true;
                 }
                 reward.Commit = _save is SaveService local ? local.DeferLocalCommit(Prepare) : () => CommitCustom(Prepare);
-                var result = await _ads.ShowRewardedAsync(placement, ct);
+                // From dispatch through the provider's terminal callback the service owns this
+                // impression. Closing the view must not detach or reassign its receiver.
+                ct.ThrowIfCancellationRequested();
+                var result = await _ads.ShowRewardedAsync(placement, CancellationToken.None);
                 if (!Owns(reward))
                     return new OperationResult(OperationStatus.Cancelled, "owner_changed");
                 if (result != AdResult.Rewarded) return new OperationResult(OperationStatus.Rejected, "ad_not_rewarded");

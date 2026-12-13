@@ -64,7 +64,8 @@ namespace HCGF.Assets
 
         public void Resume()
         {
-            ThrowIfStopping();
+            if (_disposed) throw new ObjectDisposedException(nameof(PreloadService));
+            if (_stopping) return; // State cleanup cannot restart background work.
             if (!IsPaused) return;
             IsPaused = false;
             _resumeRequested = _running;

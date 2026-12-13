@@ -232,7 +232,9 @@ namespace HCGF.Assets
 
         public void TrimInactive()
         {
-            ThrowIfDisposed();
+            if (_disposed) throw new ObjectDisposedException(nameof(GameObjectPool));
+            // Releasing inactive instances is legal until Drain owns the pool.
+            if (_stopping) return;
             var idleLocations = ListPool<string>.Get();
             foreach (var kv in _pools)
             {

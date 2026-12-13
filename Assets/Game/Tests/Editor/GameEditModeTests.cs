@@ -38,6 +38,41 @@ namespace Game.Tests
         }
 
         [Test]
+        public void StarterPrefab_ReimportRetainsComponentsAndAddress()
+        {
+            var path = AssetDatabase.GenerateUniqueAssetPath("Assets/Game/Tests/Editor/StarterRoundtrip.prefab");
+            var root = new UnityEngine.GameObject("Counter", typeof(UnityEngine.RectTransform), typeof(UnityEngine.Canvas),
+                typeof(UnityEngine.CanvasGroup), typeof(UnityEngine.UI.GraphicRaycaster));
+            try
+            {
+                root.AddComponent<Game.Features.Counter.CounterView>();
+                var safe = UIRoot.CreateSafeAreaContainer(root.transform);
+                safe.gameObject.AddComponent<RedDotBadgeView>();
+                safe.gameObject.AddComponent<LocalizedTextView>();
+                PrefabUtility.SaveAsPrefabAsset(root, path);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                var prefab = AssetDatabase.LoadAssetAtPath<UnityEngine.GameObject>(path);
+                var content = prefab.transform.Find("SafeArea");
+                Assert.Zero(GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(content.gameObject));
+                Assert.IsNotNull(content.GetComponent<SafeAreaFitter>());
+                Assert.IsNotNull(content.GetComponent<RedDotBadgeView>());
+                Assert.IsNotNull(content.GetComponent<LocalizedTextView>());
+                using var assets = new ProceduralSampleAssetService(null);
+                const string address = "UI/Example";
+                assets.BindPrefab(address, prefab);
+                Assert.Throws<ArgumentException>(() => assets.BindPrefab(address, prefab));
+                Assert.IsTrue(assets.IsLocationValid(address));
+                using var lease = assets.LoadAsync<UnityEngine.GameObject>(address).GetAwaiter().GetResult();
+                Assert.AreSame(prefab, lease.Asset);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                AssetDatabase.DeleteAsset(path);
+            }
+        }
+
+        [Test]
         public void DefaultAssetBackend_ComposesWithStarterConfigWithoutProceduralAssets()
         {
             var builder = new ContainerBuilder();
@@ -159,16 +194,20 @@ namespace Game.Tests
 
             var levels = configs.Get<LevelConfigTable>();
             Assert.AreEqual(5, levels.levels.Length);
+            var authoredHp = levels.GetLevel(1).bossHp;
+            Assert.Greater(authoredHp, 0);
             levels.levels[0].bossHp = 999; levels.GetLevel(1).bossHp = 888;
-            Assert.AreEqual(85, configs.Get<LevelConfigTable>().GetLevel(1).bossHp);
-            Assert.AreEqual(85, levels.GetLevel(1).bossHp);
+            Assert.AreEqual(authoredHp, configs.Get<LevelConfigTable>().GetLevel(1).bossHp);
+            Assert.AreEqual(authoredHp, levels.GetLevel(1).bossHp);
             Assert.AreEqual("boss.titan", levels.GetLevel(5).bossNameKey);
             Assert.Greater(levels.GetLevel(10).bossHp, levels.GetLevel(5).bossHp);
 
             var shop = configs.Get<ShopConfigTable>();
             Assert.AreEqual(3, shop.offers.Length);
+            var authoredCost = shop.FindById("coin_pack_small").costAmount;
+            Assert.GreaterOrEqual(authoredCost, 0);
             shop.offers[0].costAmount = -1; shop.FindById("coin_pack_small").costAmount = -2;
-            Assert.AreEqual(10, shop.FindById("coin_pack_small").costAmount);
+            Assert.AreEqual(authoredCost, shop.FindById("coin_pack_small").costAmount);
             Assert.IsNotNull(shop.FindById("coin_pack_small"));
 
             loc.SetLanguage("en");
@@ -211,9 +250,19 @@ namespace Game.Tests
             var inv = resolver.Resolve<InventoryModel>();
             var monetization = resolver.Resolve<MonetizationModel>();
 
-            Assert.IsTrue(shop.TryPurchaseOfferAsync("coin_pack_small").GetAwaiter().GetResult().Succeeded);
-            Assert.AreEqual(10, inv.Get(ItemIds.Gem));
-            Assert.AreEqual(200, inv.Get(ItemIds.Coin));
+            var table = resolver.Resolve<IConfigService>().Get<ShopConfigTable>();
+            var pack = table.FindById("coin_pack_small");
+            var stale = table.FindById(pack.id);
+            foreach (var difference in new[] { -1, 1 })
+            {
+                stale.costAmount = pack.costAmount + difference;
+                Assert.AreEqual("quote_changed", shop.PurchaseQuotedAsync(stale).GetAwaiter().GetResult().Reason);
+                Assert.AreEqual(20, inv.Get(ItemIds.Gem));
+                Assert.AreEqual(0, inv.Get(ItemIds.Coin));
+            }
+            Assert.IsTrue(shop.PurchaseQuotedAsync(pack).GetAwaiter().GetResult().Succeeded);
+            Assert.AreEqual(20 - pack.costAmount, inv.Get(ItemIds.Gem));
+            Assert.AreEqual(pack.rewardAmount, inv.Get(ItemIds.Coin));
 
             Assert.IsFalse(monetization.HasNoAds.CurrentValue);
             Assert.AreEqual(OperationStatus.Unavailable, shop.TryPurchaseOfferAsync("remove_ads").GetAwaiter().GetResult().Status);

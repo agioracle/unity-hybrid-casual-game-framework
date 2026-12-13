@@ -3,6 +3,12 @@
   "rootNamespace": "Game.Editor",
   "references": [
     "Game.Core",
+    "Game.Bootstrap",
+    "HCGF.UI",
+    "HCGF.Bootstrap",
+    "HCGF.Bootstrap.Preset",
+    "UnityEngine.UI",
+    "VContainer",
     "HCGF.Editor"
   ],
   "includePlatforms": [

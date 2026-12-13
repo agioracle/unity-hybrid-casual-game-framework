@@ -64,6 +64,18 @@ namespace Game.Core
         string BeginAttempt();
     }
 
+    public interface ILevelAdmission
+    {
+        string PendingEntry { get; }
+        HCGF.Core.OperationResult Reserve(int energy);
+        HCGF.Core.OperationResult Consume(string ticket);
+    }
+
+    public interface IGameplayPreflight
+    {
+        UniTask PrepareGameplayAsync(CancellationToken ct);
+    }
+
     /// <summary>Game-specific level completion domain service.</summary>
     public interface IProgressionService
     {

@@ -54,7 +54,8 @@ namespace HCGF.Tests
             public string Environment => "test";
             public bool IsReady => true;
             public bool HasRecoverableOwnerBinding { get; set; } = true;
-            public int Dispatches, Confirms;
+            public int Dispatches, Confirms, PendingQueries;
+            public bool RejectAttempt;
             public bool FailConfirm, Unverified;
             public Action<PurchaseIntent> BeforeDispatch;
             public Action BeforeConfirm;
@@ -72,10 +73,15 @@ namespace HCGF.Tests
             }
             public UniTask<PurchaseDispatchResult> QueryAttemptAsync(PurchaseIntent intent, CancellationToken cancellationToken)
             {
+                if (RejectAttempt) return UniTask.FromResult(new PurchaseDispatchResult(PurchaseDispatchStatus.Rejected));
                 var observation = Pending.Find(o => o.attemptId == intent.attemptId);
                 return UniTask.FromResult(new PurchaseDispatchResult(observation == null ? PurchaseDispatchStatus.Pending : PurchaseDispatchStatus.Observed, observation));
             }
-            public UniTask<IReadOnlyList<PurchaseObservation>> QueryPendingAsync(SaveScope owner, CancellationToken cancellationToken) => UniTask.FromResult<IReadOnlyList<PurchaseObservation>>(Pending.ToArray());
+            public UniTask<IReadOnlyList<PurchaseObservation>> QueryPendingAsync(SaveScope owner, CancellationToken cancellationToken)
+            {
+                PendingQueries++;
+                return UniTask.FromResult<IReadOnlyList<PurchaseObservation>>(Pending.ToArray());
+            }
             public UniTask ConfirmAsync(string transactionId, CancellationToken cancellationToken)
             { Confirms++; BeforeConfirm?.Invoke(); if (FailConfirm) throw new InvalidOperationException("confirmation lost"); return UniTask.CompletedTask; }
             public UniTask<VerifiedPurchase> VerifyAsync(PurchaseObservation observation, SaveScope owner, CancellationToken cancellationToken)
@@ -106,6 +112,74 @@ namespace HCGF.Tests
             }
             public void Dispose() { if (!Save.RecoveryRequired) Save.Dispose(); }
         }
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Purchase_RejectedAttemptCannotMaskPendingOrderOrBypassWriteFailure(bool rejectWrite)
+        {
+            using var f = new Fixture();
+            f.Channel.Delayed = new UniTaskCompletionSource<PurchaseDispatchResult>();
+            f.Channel.Delayed.TrySetResult(new PurchaseDispatchResult(PurchaseDispatchStatus.Pending));
+            var initial = f.Purchases.PurchaseAsync("coins").GetAwaiter().GetResult();
+            Assert.AreEqual(OperationStatus.PendingRecovery, initial.Status);
+            f.Channel.Pending.Clear();
+            f.Channel.RejectAttempt = true;
+            var other = new PurchaseObservation { attemptId = Guid.NewGuid().ToString("N"), transactionId = "other" };
+            f.Channel.Pending.Add(other);
+            if (rejectWrite) f.Store.Next = SaveCommitStatus.NotCommitted;
+
+            var result = f.Purchases.RecoverAsync().GetAwaiter().GetResult();
+            Assert.AreEqual(rejectWrite ? 0 : 1, f.Channel.PendingQueries);
+            Assert.AreEqual(OperationStatus.PendingRecovery, result.Status);
+            Assert.AreEqual(rejectWrite ? initial.Receipt : other.attemptId, result.Receipt);
+            Assert.AreEqual(0, f.Planner.Grants);
+            f.Store.Next = SaveCommitStatus.Committed;
+            f.Channel.Pending.Clear();
+            if (rejectWrite)
+                Assert.AreEqual("store_rejected", f.Purchases.RecoverAsync().GetAwaiter().GetResult().Reason);
+            Assert.IsTrue(f.Purchases.RecoverAsync().GetAwaiter().GetResult().Succeeded);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Purchase_PendingListOrderCannotStarveVerifiedOrder(bool firstConfirmationLost)
+        {
+            using var f = new Fixture();
+            if (firstConfirmationLost)
+            {
+                f.Channel.FailConfirm = true;
+                Assert.AreEqual(OperationStatus.PendingRecovery, f.Purchases.PurchaseAsync("coins").GetAwaiter().GetResult().Status);
+                Assert.AreEqual(10, f.Wallet.Coins);
+            }
+            var scope = f.Session.Current.Scope;
+            var bad = new PurchaseObservation { attemptId = "a0000000000000000000000000000001", transactionId = "tx-a", receipt = "unverified" };
+            var good = new PurchaseObservation { attemptId = "b0000000000000000000000000000002", transactionId = "tx-b", receipt = "test-proof" };
+            var proof = new VerifiedPurchase
+            {
+                transactionId = good.transactionId, verificationId = "proof-b",
+                intent = new PurchaseIntent
+                {
+                    attemptId = good.attemptId, ownerScope = scope.StorageId, gameId = scope.GameId, platformId = scope.PlatformId,
+                    storeId = f.Channel.StoreId, environment = f.Channel.Environment, productId = f.Catalog.Product.ProductId,
+                    storeSku = f.Catalog.Product.StoreSku, catalogVersion = f.Catalog.Product.CatalogVersion
+                }
+            };
+            f.Channel.Proofs.Add(good.transactionId, proof);
+            if (!firstConfirmationLost) f.Channel.Pending.Add(bad);
+            f.Channel.Pending.Add(good);
+            for (var i = 0; i < 3; i++)
+                Assert.AreEqual(OperationStatus.PendingRecovery, f.Purchases.RecoverAsync().GetAwaiter().GetResult().Status);
+            var before = f.Wallet.Coins;
+            var confirmsBefore = f.Channel.Confirms;
+            f.Channel.Pending.Reverse();
+            Assert.AreEqual(OperationStatus.PendingRecovery, f.Purchases.RecoverAsync().GetAwaiter().GetResult().Status);
+            int expected = firstConfirmationLost ? 20 : 10;
+            Assert.AreEqual(expected, f.Wallet.Coins, "Control with B first must pay B exactly once.");
+            Assert.AreEqual(firstConfirmationLost ? 2 : 1, f.Planner.Grants);
+            Assert.AreEqual(firstConfirmationLost ? 1 : 0, f.Channel.Dispatches);
+            Assert.IsTrue(f.Save.CommittedSnapshot.recovery.Exists(r => r.kind == "hcgf.purchase.transaction" && r.id == PurchaseService.TransactionKey(proof)));
+            Assert.AreEqual(expected, before, $"After three [A,B] recoveries: coins={before}, confirms={confirmsBefore}. After [B,A]: coins={f.Wallet.Coins}, confirms={f.Channel.Confirms}.");
+        }
+
         [Test]
         public void Purchase_IntentPrecedesDispatchAndGrantPrecedesConfirmation()
         {

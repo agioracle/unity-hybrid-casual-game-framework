@@ -40,6 +40,7 @@ jobs:
           python3 Tools/verify_contracts.py --project IsolatedProjects/DouyinMiniGame
           python3 Tools/verify_cloud_protocol.py
           python3 Tools/verify_combinations.py
+          python3 Tools/verify_starters.py --mac-player
           python3 Tools/verify_minigames.py export
       - name: Preserve structured evidence
         if: always()

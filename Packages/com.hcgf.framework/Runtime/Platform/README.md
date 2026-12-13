@@ -17,3 +17,5 @@ Platform-neutral contracts and default Native App / Editor implementations for c
 | `ISidebarService` | Mini-game retention entry points (Douyin sidebar revisit / shortcut). |
 
 `PlatformSettings` supports per-placement ad unit ID overrides (`rewardedPlacements`, `interstitialPlacements`) with fallback to default IDs.
+
+For a dispatched rewarded ad, cancelling the observer leaves the slot busy until the host reports a terminal outcome. Use `PlatformSettings.mockRewardedResult` and `mockAdDelaySeconds` to test development outcomes.

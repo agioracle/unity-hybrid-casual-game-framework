@@ -80,6 +80,7 @@ python3 Tools/verify_contracts.py --project IsolatedProjects/WeChatMiniGame
 python3 Tools/verify_contracts.py --project IsolatedProjects/DouyinMiniGame
 python3 Tools/verify_cloud_protocol.py
 python3 Tools/verify_combinations.py
+python3 Tools/verify_starters.py --mac-player
 python3 Tools/verify_minigames.py export
 ```
 
@@ -173,3 +174,7 @@ Fault injection covers both no effect and committed-but-response-lost outcomes. 
 ## Repeatable save measurements
 
 `python3 Tools/verify_minigames.py test --suite EditMode` writes `snapshotTimings` in each platform check in `report.json`. Compare matching SDK, Unity version, backend and payload size on the same host. Each case alternates 64 or 256 KiB of ASCII data, warms up four times and records 100 complete draft and commit cycles with signing. The file backend includes synchronous flushes to a temporary A/B store. Percentiles use nearest rank. A null allocation value means the runtime did not report a usable counter. Keep timing separate from correctness gates. Profile actual saves, host quotas, GC and frame stalls on minimum supported devices before release.
+
+On macOS run `python3 Tools/verify_starters.py --mac-player` for six fresh games, the saved wheel prefab across Editor processes and a player upgrade with simulated purchases, stopped sales, restore and restart. For a single template use `--case merge` without `--mac-player`. Development players do not establish mobile device or store acceptance.
+
+Fresh copies can default to desktop. Mini-game tests, asset validation, protocol checks and exports explicitly target WebGL. The contract checker also requires the installed SDK adapter assembly and its platform define. Recompile for WebGL if either is missing.

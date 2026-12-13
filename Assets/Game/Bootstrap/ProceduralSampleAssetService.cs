@@ -29,6 +29,19 @@ namespace Game.Bootstrap
         public const string DefaultFontAssetPath = "Assets/Game/Art/Fonts/DouyinSansBold.ttf";
 
         private readonly ConfigManifest _manifest;
+        private readonly Dictionary<string, GameObject> _prefabs = new Dictionary<string, GameObject>(StringComparer.Ordinal);
+
+        public void BindPrefab(string location, GameObject prefab)
+        {
+            RequireActive(default);
+            if (IsInitialized) throw new InvalidOperationException("Bind starter prefabs before initialization.");
+            if (prefab == null || prefab.scene.IsValid())
+                throw new ArgumentException($"Starter prefab '{location}' must reference a prefab asset.");
+            if (string.IsNullOrWhiteSpace(location) || location.Trim() != location || _prefabs.ContainsKey(location))
+                throw new ArgumentException($"Invalid or duplicate starter prefab address '{location}'.");
+            _prefabs.Add(location, prefab);
+        }
+
         private readonly Dictionary<string, Func<GameObject>> _builders = new Dictionary<string, Func<GameObject>>();
         private readonly Dictionary<string, AudioClip> _audioClips = new Dictionary<string, AudioClip>();
         private Transform _templateVault;
@@ -127,6 +140,10 @@ namespace Game.Bootstrap
                     return UniTask.FromResult(new AssetLease<T>(textAsset as T, EmptyDisposable.Instance));
             }
 
+            // A serialized prefab is owned by the Boot scope, not by a generated template lease.
+            if (typeof(T) == typeof(GameObject) && _prefabs.TryGetValue(location, out var prefab))
+                return UniTask.FromResult(new AssetLease<T>(prefab as T, EmptyDisposable.Instance));
+
             if (typeof(T) == typeof(GameObject) && _builders.TryGetValue(location, out var factory))
             {
                 var template = factory();
@@ -158,7 +175,7 @@ namespace Game.Bootstrap
                 return UniTask.FromResult(new AssetLease<T>(clip as T, EmptyDisposable.Instance));
             }
 
-            throw new AssetLoadException(location, "Procedural demo asset not found.");
+            throw new AssetLoadException(location, "No starter asset at this address. Select the prefab and use HCGF > Starter > Bind Selected Prefab in Boot, or configure the production backend.");
         }
 
         public async UniTask<GameObject> InstantiateAsync(string location, Transform parent = null, CancellationToken cancellationToken = default)
@@ -183,7 +200,7 @@ namespace Game.Bootstrap
 
         public bool IsLocationValid(string location) =>
             !_disposed && !string.IsNullOrWhiteSpace(location) &&
-            (_builders.ContainsKey(location) ||
+            (_prefabs.ContainsKey(location) || _builders.ContainsKey(location) ||
              (_manifest != null && _manifest.ResolveByLocation(location) != null) ||
              location.StartsWith("Audio/Sfx/", StringComparison.Ordinal) ||
              location.StartsWith("Audio/Music/", StringComparison.Ordinal));
@@ -241,57 +258,10 @@ namespace Game.Bootstrap
         }
     }
 
-    internal static class ProceduralViewPrefabs
+    internal static partial class ProceduralViewPrefabs
     {
         private static Font ResolveFont(Font font) =>
             font != null ? font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-
-#if UNITY_EDITOR
-        public static GameObject BuildBoard(Font font, string title, int columns, int rows)
-        {
-            var root = CreateWindowRoot(title, new Color32(18, 27, 44, 255));
-            var content = UIRoot.CreateSafeAreaContainer(root.transform);
-            var view = root.AddComponent<Game.Features.Samples.SampleBoardView>();
-            CreateLabel(content, title, 62, new Vector2(0, 625), font);
-            view.Status = CreateLabel(content, "", 34, new Vector2(0, 515), font);
-            view.Status.color = new Color32(150, 225, 211, 255);
-            view.Cells = new Button[columns * rows];
-            view.Labels = new Text[view.Cells.Length];
-            var w = 756f / columns;
-            var h = Mathf.Min(w, 760f / rows);
-            for (var i = 0; i < view.Cells.Length; i++)
-            {
-                var point = new Vector2((i % columns + .5f - columns * .5f) * w, 40 + (rows * .5f - i / columns - .5f) * h);
-                var cell = CreateButton(content, "", point, new Color32(38, 53, 78, 255), font, w - 12, h - 12);
-                view.Cells[i] = cell;
-                view.Labels[i] = cell.GetComponentInChildren<Text>();
-                view.Labels[i].fontSize = rows == 1 ? 30 : 44;
-            }
-            view.Hint = CreateLabel(content, "", 28, new Vector2(0, -410), font);
-            view.Actions = new Button[3];
-            view.Captions = new Text[3];
-            for (var i = 0; i < 3; i++)
-            {
-                var action = CreateButton(content, "", new Vector2((i - 1) * 264, -545),
-                    i == 1 ? new Color32(16, 123, 111, 255) : new Color32(54, 83, 131, 255), font, 248);
-                view.Actions[i] = action;
-                view.Captions[i] = action.GetComponentInChildren<Text>();
-                view.Captions[i].fontSize = 26;
-            }
-            return root;
-        }
-
-        public static GameObject BuildCounter(Font font)
-        {
-            var root = CreateWindowRoot("Counter", new Color(0.06f, 0.10f, 0.16f));
-            var content = UIRoot.CreateSafeAreaContainer(root.transform);
-            var view = root.AddComponent<Game.Features.Counter.CounterView>();
-            CreateLabel(content, "COUNTER", 32, new Vector2(0, 204), font);
-            view.Count = CreateLabel(content, "0", 88, new Vector2(0, 52), font);
-            view.Add = CreateButton(content, "+ 1", new Vector2(0, -130), new Color(0.1f, 0.54f, 0.46f), font, 360);
-            return root;
-        }
-#endif
 
         public static GameObject BuildHomeView(Font font = null)
         {
@@ -489,52 +459,6 @@ namespace Game.Bootstrap
             var badge = host.AddComponent<RedDotBadgeView>();
             badge.Configure(badgeGo, countLabel);
             return badge;
-        }
-
-        private static GameObject CreateWindowRoot(string name, Color bgColor)
-        {
-            var go = new GameObject(name, typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster), typeof(CanvasGroup), typeof(Image));
-            var rect = (RectTransform)go.transform;
-            rect.anchorMin = Vector2.zero;
-            rect.anchorMax = Vector2.one;
-            rect.offsetMin = Vector2.zero;
-            rect.offsetMax = Vector2.zero;
-            go.GetComponent<Image>().color = bgColor;
-            return go;
-        }
-
-        private static Text CreateLabel(Transform parent, string content, int fontSize, Vector2 anchoredPos, Font font)
-        {
-            var go = new GameObject("Label", typeof(RectTransform), typeof(Text));
-            var rect = (RectTransform)go.transform;
-            rect.SetParent(parent, false);
-            rect.sizeDelta = new Vector2(920, 90);
-            rect.anchoredPosition = anchoredPos;
-
-            var txt = go.GetComponent<Text>();
-            txt.font = font;
-            txt.fontSize = fontSize;
-            txt.alignment = TextAnchor.MiddleCenter;
-            txt.verticalOverflow = VerticalWrapMode.Overflow;
-            txt.color = Color.white;
-            txt.text = content;
-            return txt;
-        }
-
-        private static Button CreateButton(Transform parent, string label, Vector2 anchoredPos, Color color, Font font, float width = 760f, float height = 104f)
-        {
-            var go = new GameObject("Button", typeof(RectTransform), typeof(Image), typeof(Button));
-            var rect = (RectTransform)go.transform;
-            rect.SetParent(parent, false);
-            rect.sizeDelta = new Vector2(width, height);
-            rect.anchoredPosition = anchoredPos;
-            var button = go.GetComponent<Button>();
-            button.targetGraphic = go.GetComponent<Image>();
-            button.image.color = color;
-
-            var txt = CreateLabel(go.transform, label, 28, Vector2.zero, font);
-            txt.rectTransform.sizeDelta = rect.sizeDelta;
-            return button;
         }
     }
 }

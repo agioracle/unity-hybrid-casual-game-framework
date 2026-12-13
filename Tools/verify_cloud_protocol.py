@@ -33,7 +33,7 @@ def main():
                 project = preflight(ROOT, target)
                 report = evidence / (target + '.json')
                 os.environ['HCGF_PROTOCOL_REPORT'] = str(report)
-                command = [str(UNITY), '-batchmode', '-nographics', '-projectPath', str(project),
+                command = [str(UNITY), '-batchmode', '-nographics', '-projectPath', str(project), '-buildTarget', 'WebGL',
                     '-executeMethod', 'HCGF.Tests.ReferenceProtocolValidation.Run', '-logFile', str(evidence / (target + '.log'))]
                 with (evidence / (target + '.stdout.log')).open('w') as output:
                     code = run_process(command, output, 180)

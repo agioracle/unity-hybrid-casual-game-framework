@@ -114,6 +114,33 @@ namespace Game.Tests
         }
 
         [Test]
+        public void Admission_RestartRetainsOnePaidEntryUntilGameplayAcceptsIt()
+        {
+            var storage = new InMemoryKeyValueStorage();
+            string ticket;
+            using (var root = ResultScope(storage, new RewardRecorder()))
+            {
+                root.Resolve<IEconomyService>().Grant(ItemIds.Energy, 10);
+                var admission = (ILevelAdmission)root.Resolve<IProgressionService>();
+                Assert.IsTrue(admission.Reserve(5).Succeeded);
+                ticket = admission.PendingEntry;
+                Assert.IsNotEmpty(ticket);
+            }
+            using var restarted = ResultScope(storage, new RewardRecorder());
+            var resumed = (ILevelAdmission)restarted.Resolve<IProgressionService>();
+            Assert.AreEqual(ticket, resumed.PendingEntry);
+            Assert.IsTrue(resumed.Reserve(8).Succeeded);
+            Assert.IsFalse(resumed.Consume("stale").Succeeded);
+            var model = restarted.Resolve<ProgressionModel>();
+            var attempt = model.BeginAttempt();
+            Assert.IsTrue(resumed.Consume(ticket).Succeeded);
+            Assert.IsFalse(resumed.Consume(ticket).Succeeded);
+            Assert.AreEqual(5, restarted.Resolve<InventoryModel>().Get(ItemIds.Energy));
+            Assert.IsTrue(restarted.Resolve<IProgressionService>().CompleteLevelAsync(
+                new LevelOutcomeArgs(true, 20, attempt)).GetAwaiter().GetResult().Succeeded);
+        }
+
+        [Test]
         public void Result_InterleavedReplayAfterRestartCannotPayOrReplaceLatestOutcome()
         {
             var storage = new InMemoryKeyValueStorage();

@@ -35,7 +35,10 @@ namespace HCGF.Core.Events
         }
     }
 
-    /// <summary>Boot pipeline failed after all retries.</summary>
+    /// <summary>The game entry completed, including any first screen it awaited.</summary>
+    public readonly struct GameEntryCompletedEvent { }
+
+    /// <summary>A boot step exhausted retries or the game entry failed.</summary>
     public readonly struct BootFailedEvent
     {
         public readonly string Step;

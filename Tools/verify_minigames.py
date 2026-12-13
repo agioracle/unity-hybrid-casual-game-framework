@@ -226,7 +226,7 @@ def run_exports(root, targets, unity, timeout_seconds=1800):
             source = {path: sha for relative in SYNC_PATHS for path, sha in files_under(project, relative).items()}
             (report_dir / f'{target}-sources.json').write_text(json.dumps(source, indent=2) + '\n')
             log = report_dir / f'{target}.log'
-            command = [str(unity), '-batchmode', '-nographics', '-projectPath', str(project), '-executeMethod',
+            command = [str(unity), '-batchmode', '-nographics', '-projectPath', str(project), '-buildTarget', 'WebGL', '-executeMethod',
                        f'HCGF.Verification.{platform}.{platform}BatchExporter.ExportMiniGame', '-logFile', str(log)]
             if target == 'wechat':
                 command.append('-quit') # Douyin exporter is async and exits after its own completion.
@@ -265,10 +265,10 @@ def run_tests(root, targets, suites, unity, test_filter=None, timeout_seconds=18
             prefix = report_dir / f'{target}-{suite}'
             try:
                 project = preflight(root, target)
-                command = [str(unity), '-batchmode', '-nographics', '-projectPath', str(project), '-runTests',
+                command = [str(unity), '-batchmode', '-nographics', '-projectPath', str(project), '-buildTarget', 'WebGL', '-runTests',
                            '-testPlatform', suite, '-testResults', str(prefix)+'.xml', '-logFile', str(prefix)+'.log']
                 if suite == 'Assets':
-                    command = [str(unity), '-batchmode', '-nographics', '-quit', '-projectPath', str(project),
+                    command = [str(unity), '-batchmode', '-nographics', '-quit', '-projectPath', str(project), '-buildTarget', 'WebGL',
                                '-executeMethod', 'HCGF.Editor.MiniGameAssetValidator.ValidateProjectAssetsBatch',
                                '-logFile', str(prefix)+'.log']
                 if test_filter:

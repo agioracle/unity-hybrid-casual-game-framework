@@ -22,7 +22,8 @@ namespace Game.Features.Home
         private const int DefaultLevelEnergyCost = 5;
 
         private readonly InventoryModel _inventory;
-        private readonly IEconomyService _economy;
+        private readonly ILevelAdmission _admission;
+        private int _quotedEnergy;
         private readonly IPlayerProgression _progression;
         private readonly DailyCheckInModel _checkIn;
         private readonly IGameLiveOpsService _liveOps;
@@ -41,7 +42,7 @@ namespace Game.Features.Home
         [UnityEngine.Scripting.Preserve]
         public HomePresenter(
             InventoryModel inventory,
-            IEconomyService economy,
+            ILevelAdmission admission,
             IPlayerProgression progression,
             DailyCheckInModel checkIn,
             IGameLiveOpsService liveOps,
@@ -58,7 +59,7 @@ namespace Game.Features.Home
             ISidebarService sidebar)
         {
             _inventory = inventory;
-            _economy = economy;
+            _admission = admission;
             _progression = progression;
             _checkIn = checkIn;
             _liveOps = liveOps;
@@ -228,7 +229,8 @@ namespace Game.Features.Home
                 _inventory.MaxEnergy);
             RefreshEnergyRegenText(_inventory.SecondsToNextEnergy.CurrentValue);
             View.PowerText.text = _loc.Format("home.power", _hero.PowerLevel.CurrentValue, _hero.AttackDamage);
-            SetButtonText(View.PlayButton, _loc.Format("home.play_cost", LevelEnergyCost));
+            _quotedEnergy = string.IsNullOrEmpty(_admission.PendingEntry) ? LevelEnergyCost : 0;
+            SetButtonText(View.PlayButton, _loc.Format("home.play_cost", _quotedEnergy));
             SetButtonText(View.UpgradeButton, _loc.Format("home.upgrade", _hero.UpgradeCost));
             if (View.BreakthroughButton != null)
             {
@@ -317,8 +319,11 @@ namespace Game.Features.Home
             _starting = true;
             try
             {
-                var cost = new[] { new ItemStack(ItemIds.Energy, LevelEnergyCost) };
-                var result = await _economy.SpendAsync(cost, "start_level", token);
+                var quoted = _quotedEnergy;
+                if (_navigator is IGameplayPreflight preflight)
+                    await preflight.PrepareGameplayAsync(token);
+                token.ThrowIfCancellationRequested();
+                var result = _admission.Reserve(quoted);
                 if (token.IsCancellationRequested) return;
                 if (result.Status == OperationStatus.PendingRecovery)
                 {
@@ -332,12 +337,27 @@ namespace Game.Features.Home
                     return;
                 }
                 token.ThrowIfCancellationRequested();
+                var ticket = _admission.PendingEntry;
+                if (string.IsNullOrEmpty(ticket)) return;
                 _haptics.Play(HapticStyle.Medium);
                 _audio.PlaySfx("Audio/Sfx/click", 0.5f);
                 // Navigation owns the transition, including closing this presenter.
                 await _navigator.StartGameplayAsync();
+                // The level now owns the admission. Do not use the closed window's token.
+                var consumed = _admission.Consume(ticket);
+                if (!consumed.Succeeded)
+                    Log.Warning("Gameplay", $"Admission completion: {consumed.Status} {consumed.Reason}");
             }
             catch (System.OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (System.Exception error)
+            {
+                Log.Warning("Gameplay", "Could not start level: " + error.Message);
+                if (!token.IsCancellationRequested)
+                {
+                    RefreshLocalizedTexts();
+                    _toast.Show(_loc.Get("operation.unavailable"));
+                }
+            }
             finally { _starting = false; }
         }
 
