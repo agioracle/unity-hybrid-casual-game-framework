@@ -49,6 +49,20 @@ python3 Tools/verification/verify_combinations.py
 - Creation defaults to `host`, `standard`, `full`, `no-config`, `xlsx`, `daily`, `offline` and `store`. The host checks the camera scene, wizard and assets. Generated games exercise Boot and reload. Standard JSON and Excel games also check serialized manifest bindings. `--case` selects a subset. `--mac-player` adds a guest save, ad-to-hybrid upgrade, resume and restart. `config-menu`, `workflow`, `generated` and `ios` require explicit selection.
 - Run module combinations to check that creation removes unused dependencies. Use `--case iaa --case hybrid` for a quick comparison. Omit the filters for full coverage. The runner removes temporary projects even if a test fails. For debugging, use `--keep-project`. Clean up only the copy you kept for this run.
 
+### In-place creation from a Release ZIP
+
+Run this from the framework checkout with a trusted GitHub **Source code (zip)** download. The runner executes code from the ZIP. For a local candidate, use the second pair of commands after committing your changes. Git archives include only the named commit.
+
+```sh
+python3 Tools/verification/verify_creation.py --release-zip /path/to/release.zip
+git archive --format=zip --prefix=HCGF/ --output=/tmp/hcgf-candidate.zip HEAD
+python3 Tools/verification/verify_creation.py --release-zip /tmp/hcgf-candidate.zip
+```
+
+Each case extracts a fresh project, runs the Unity Create Game wizard in place, removes the probe, then runs all PlayMode and EditMode tests plus asset validation. Only the package cache restored by the first case is reused. The default matrix covers JSON (`standard`), no tables (`no-config`), daily check-in (`daily`), ads without tables (`offline`), purchases (`store`), Excel with quests and ads (`xlsx`), and combined features (`full`). Repeat `--case` for a subset. The Excel case needs the [Excel tools](CONFIG_PIPELINE.md).
+
+With no kits, `Assets/Template/Modules` is absent. Documentation and skill links still run in this layout. Check `archiveSha256`, `fullMatrix`, each suite and its XML under `IsolatedProjects/VerificationLogs/creation-*/`. A published ZIP retains its original tests. The Unity candidate workflow checks an archive of the candidate commit.
+
 ### Provisioned SDK regression
 
 Complete [SDK setup and sync review](PLATFORM_SDK_AND_RELEASE.md) first. Run dependency checks and compile the isolated projects before inspecting contracts. The protocol runner starts a local HTTP/SQLite service with fault injection.

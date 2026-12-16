@@ -15,7 +15,8 @@ from sync_profiles import SHARED, sync_all
 from creation.generator import export, generate, project_plan
 from upgrade_game import upgrade
 from verification.common.unity import ROOT, UNITY, run_process
-from verification.common.reports import evidence_root, test_result, asset_result
+from verification.common.reports import evidence_root, test_result, asset_result, digest
+from verification.common.release_zip import archive_test_result, check_initialized, extract_project
 from verification.common.workspace import workspace, copy_cache
 from verification.platforms.minigames import run_tests, run_exports
 
@@ -30,6 +31,7 @@ PROJECTS = {
     'host': ('json', []),
 }
 
+ARCHIVE_CASES = tuple(key for key in PROJECTS if key != 'host')
 TEMPLATES = ROOT / 'Tools/tests/fixtures'
 
 
@@ -160,7 +162,15 @@ def main():
     parser.add_argument('--target', choices=TARGETS, help='Limit generated SDK verification to one platform')
     parser.add_argument('--export', action='store_true', help='Verify generated mini-game exports')
     parser.add_argument('--keep-project', action='store_true', help='Retain temporary projects for debugging')
+    parser.add_argument('--release-zip', type=Path, help='Run in-place wizard and full suites on a trusted source ZIP')
     args = parser.parse_args()
+    if args.release_zip:
+        if args.mac_player or set(args.case or []) - set(ARCHIVE_CASES):
+            parser.error('--release-zip supports only ' + ', '.join(ARCHIVE_CASES))
+        if not args.release_zip.is_file():
+            parser.error('Missing ZIP: ' + str(args.release_zip))
+        args.case = args.case or ARCHIVE_CASES
+        os.environ.setdefault('HCGF_PYTHON', sys.executable)
     if (args.target or args.export) and 'generated' not in (args.case or []):
         parser.error('--target and --export require --case generated')
     args.sdk_root = args.sdk_root.resolve()
@@ -196,6 +206,38 @@ def run(args, directory):
         command.extend([*options, '-logFile', str(logs / (name + '.log'))])
         with (logs / (name + '.stdout')).open('w') as stream:
             return run_process(command, stream, 420 if exe == UNITY else 60)
+
+    archive = None
+    cache_source = None
+    if args.release_zip:
+        archive = directory / 'source.zip'
+        shutil.copyfile(args.release_zip, archive)
+
+    def initialize_archive(case, config, modules):
+        nonlocal cache_source
+        project = extract_project(archive, directory / case)
+        # Restore packages from the archive lock once. Never use the authoring checkout's cache.
+        if cache_source:
+            copy_cache(project, cache_source)
+        (project.parent / 'selection.json').write_text(json.dumps(dict(config=config, modules=modules)))
+        probe = project / 'Assets/Editor/InitializeProbe.cs'
+        shutil.copy2(TEMPLATES / 'InitializeProbe.cs.in', probe)
+        step = case + '-initialize'
+        code = launch(project, step, ['-executeMethod', 'InitializeProbe.RunArchive'])
+        if code or 'HCGF initialization verified' not in (logs / (step + '.log')).read_text(errors='replace'):
+            raise RuntimeError('Wizard failed: ' + step)
+        probe.unlink()
+        probe.with_suffix('.cs.meta').unlink(missing_ok=True)
+        record(step, 'Passed', **check_initialized(project, config, modules))
+        if not cache_source:
+            cache_source = project
+        return project
+
+    def suite(project, step, mode, options=()):
+        xml = logs / (step + '.xml')
+        code = launch(project, step, ['-runTests', '-testPlatform', mode, *options, '-testResults', str(xml)])
+        result = archive_test_result(xml, code, mode) if archive else test_result(xml, code)
+        record(step, **result)
 
     def config_menu():
         os.environ.setdefault('HCGF_PYTHON', sys.executable)
@@ -289,8 +331,10 @@ def run(args, directory):
             if case == 'config-menu':
                 config_menu()
                 continue
-            name, kits = PROJECTS[case]
-            if case == 'host':
+            config, modules = PROJECTS[case]
+            if archive:
+                project = initialize_archive(case, config, modules)
+            elif case == 'host':
                 project = directory / case
                 project.mkdir()
                 for filename in ('.gitignore', 'LICENSE', 'AGENTS.md', 'README.md', 'README.zh-CN.md'):
@@ -308,8 +352,8 @@ def run(args, directory):
                     shutil.copy2(ROOT / 'Samples' / filename, project / 'Samples' / filename)
                 copy_cache(project)
             else:
-                project = create(case, project_plan('com.hcgf.' + name + stamp, kits, config=name))
-            if case == 'standard':
+                project = create(case, project_plan('com.hcgf.' + config + stamp, modules, config=config))
+            if not archive and case == 'standard':
                 # Change a table value and translations in the generated project, then prove Boot reads them.
                 folder = project / 'Sources/ConfigSource/JSON'
                 (folder / 'settings.json').write_text(json.dumps({'settings': [{'id': 'startup', 'textKey': 'probe'}]}))
@@ -318,25 +362,20 @@ def run(args, directory):
                 export(project, 'json')
                 test = project / 'Assets/Game/Tests/PlayMode/StarterPlayTests.cs'
                 test.write_text(test.read_text().replace('Contains(Application.productName)', 'Contains("Table reload verified")'))
-            if case in ('standard', 'xlsx'):
+            if not archive and case in ('standard', 'xlsx'):
                 tests = project / 'Assets/Editor/Tests'
                 tests.mkdir()
                 shutil.copy2(ROOT / 'Assets/Editor/Creation/Tests/HCGF.Project.Editor.Tests.asmdef', tests)
                 shutil.copy2(TEMPLATES / 'ManifestBindingTests.cs.in', tests / 'ManifestBindingTests.cs')
             if case != 'host':
-                xml = logs / (case + '.xml')
-                code = launch(project, case, ['-runTests', '-testPlatform', 'PlayMode', '-testFilter', 'StarterPlayTests', '-testResults', str(xml)])
-                record(case, **test_result(xml, code))
+                suite(project, case, 'PlayMode', [] if archive else ['-testFilter', 'StarterPlayTests'])
             step = case + '-assets'
             code = launch(project, step, ['-quit', '-executeMethod', 'HCGF.Editor.MiniGameAssetValidator.ValidateProjectAssetsBatch'])
             log = logs / (step + '.log')
             if ('[HCGF Validator] Camera-only host.' in log.read_text(errors='replace')) != (case == 'host'):
                 raise RuntimeError('Wrong asset validation scope: ' + case)
             record(step, **asset_result(log, code))
-            step = case + '-edit'
-            xml = logs / (step + '.xml')
-            code = launch(project, step, ['-runTests', '-testPlatform', 'EditMode', '-testResults', str(xml)])
-            record(step, **test_result(xml, code))
+            suite(project, case + '-edit', 'EditMode')
             if case == 'full' and sys.platform == 'darwin':
                 # A compiled guard must actually interrupt a non-development player build.
                 probe = (TEMPLATES / 'SmokeBuild.cs').read_text().replace('BuildOptions.Development', 'BuildOptions.None')
@@ -355,7 +394,8 @@ def run(args, directory):
         print(error, file=sys.stderr)
     finally:
         report = dict(status='Passed' if passed else 'Failed', checks=results, macPlayer=args.mac_player,
-                      fullMatrix=set(args.case or PROJECTS) == set(PROJECTS), projects=str(directory) if args.keep_project else None)
+                      fullMatrix=set(args.case or PROJECTS) == set(ARCHIVE_CASES if archive else PROJECTS),
+                      archiveSha256=digest(archive) if archive else None, projects=str(directory) if args.keep_project else None)
         (logs / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
         print('Evidence:', logs)
     return 0 if passed else 1

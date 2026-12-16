@@ -49,6 +49,20 @@ python3 Tools/verification/verify_combinations.py
 - 创建验证默认覆盖 `host`、`standard`、`full`、`no-config`、`xlsx`、`daily`、`offline`、`store`。宿主验证相机场景、向导和资产。其余工程运行启动与重载测试，标准 JSON 和 Excel 工程另测清单绑定。`--case` 选择子集。`--mac-player` 增加游客存档、广告版升级、读档和重启。`config-menu`、`workflow`、`generated`、`ios` 需要显式选择。
 - 测试不同模块组合，检查建项工具是否删除了未使用的依赖。快速对比时使用 `--case iaa --case hybrid`，完整验证时去掉筛选条件。即使测试失败，验证工具也会删除临时工程。调试时可用 `--keep-project` 保留副本。调试结束后，只清理本次保留的副本。
 
+### Release 源码 ZIP 原地建项
+
+在框架仓库中运行第一条命令，传入从 GitHub 下载的 **Source code (zip)**。工具会执行压缩包内的代码，仅使用可信来源。验证本地候选版本时，提交修改后执行后两条命令。Git 归档只包含指定提交的内容。
+
+```sh
+python3 Tools/verification/verify_creation.py --release-zip /path/to/release.zip
+git archive --format=zip --prefix=HCGF/ --output=/tmp/hcgf-candidate.zip HEAD
+python3 Tools/verification/verify_creation.py --release-zip /tmp/hcgf-candidate.zip
+```
+
+每组单独解压，通过 Unity 的 Create Game 向导原地初始化，移除探针后重开工程，运行全部 PlayMode、EditMode 测试和资产检查。后续组合只复用首组还原的包缓存。默认覆盖 JSON 基础工程（`standard`）、无配表（`no-config`）、签到（`daily`）、无配表广告（`offline`）、内购（`store`）、Excel 加任务和广告（`xlsx`）及综合模块（`full`）。可重复传入 `--case` 选择子集。Excel 需要[配套工具](CONFIG_PIPELINE.zh-CN.md)。
+
+未选择套件时，工程中没有 `Assets/Template/Modules`，文档和技能链接检查仍应执行。在 `IsolatedProjects/VerificationLogs/creation-*/` 核对 `archiveSha256`、`fullMatrix`、各组结果和 XML。已发布的 ZIP 仍包含原版测试，Unity 候选验证工作流检查由候选提交生成的 ZIP。
+
 ### 已配置 SDK 的回归
 
 先完成 [SDK 准备与同步评审](PLATFORM_SDK_AND_RELEASE.zh-CN.md)。检查依赖并编译隔离工程后再验契约。协议验证会启动支持故障注入的本机 HTTP/SQLite 服务。

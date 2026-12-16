@@ -809,6 +809,12 @@ namespace HCGF.Tests
             StringAssert.Contains("Multiple scenes", multiSceneErr);
         }
 
+        [Serializable]
+        private sealed class DocumentationProfile
+        {
+            public string[] kits = null;
+        }
+
         [Test]
         public void Documentation_BilingualPairs_SkillFrontmatter_AndRelativeLinks_AreValid()
         {
@@ -850,7 +856,18 @@ namespace HCGF.Tests
             }
 
             ValidateBilingualReadmePairsInDirectory(Path.Combine(repoRoot, "Assets/Game"), errors);
-            ValidateBilingualReadmePairsInDirectory(Path.Combine(repoRoot, "Assets/Template/Modules"), errors);
+            // In-place creation keeps Docs and the skills, but removes every unselected kit.
+            var modules = Path.Combine(repoRoot, "Assets/Template/Modules");
+            var profile = Path.Combine(repoRoot, "game-profile.json");
+            if (File.Exists(profile))
+            {
+                var kits = JsonUtility.FromJson<DocumentationProfile>(File.ReadAllText(profile)).kits;
+                Assert.IsNotNull(kits, "Expected kits in game-profile.json");
+                foreach (var kit in kits)
+                    if (!Directory.Exists(Path.Combine(modules, kit))) errors.Add($"Missing selected kit '{kit}'");
+            }
+            else if (!Directory.Exists(modules)) errors.Add("Missing framework directory Assets/Template/Modules");
+            ValidateBilingualReadmePairsInDirectory(modules, errors);
             ValidateBilingualReadmePairsInDirectory(Path.Combine(repoRoot, "Packages/com.hcgf.framework"), errors);
 
             // 2. Workspace Skills (.agents/skills/*/SKILL.md) frontmatter validation
@@ -867,7 +884,8 @@ namespace HCGF.Tests
             };
             mdFilesToCheckLinks.AddRange(Directory.GetFiles(docsDir, "*.md", SearchOption.AllDirectories));
             mdFilesToCheckLinks.AddRange(Directory.GetFiles(Path.Combine(repoRoot, "Assets/Game"), "README*.md", SearchOption.AllDirectories));
-            mdFilesToCheckLinks.AddRange(Directory.GetFiles(Path.Combine(repoRoot, "Assets/Template/Modules"), "README*.md", SearchOption.AllDirectories));
+            if (Directory.Exists(modules))
+                mdFilesToCheckLinks.AddRange(Directory.GetFiles(modules, "README*.md", SearchOption.AllDirectories));
             mdFilesToCheckLinks.AddRange(Directory.GetFiles(Path.Combine(repoRoot, "Packages/com.hcgf.framework"), "README*.md", SearchOption.AllDirectories));
 
             foreach (var skillDir in skillDirs)

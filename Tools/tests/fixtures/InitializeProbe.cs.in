@@ -14,20 +14,53 @@ public static class InitializeProbe
     private static int stage;
     private static double deadline;
     private static FieldInfo Field(string name) => typeof(CreateGameWindow).GetField(name, Flags);
-    private static void Invoke(bool create) =>
-        typeof(CreateGameWindow).GetMethod("Run", Flags).Invoke(window, new object[] { create, false });
+    private static void Invoke(bool create, bool resolve = false) =>
+        typeof(CreateGameWindow).GetMethod("Run", Flags).Invoke(window, new object[] { create, resolve });
+
+    [Serializable]
+    private sealed class Selection
+    {
+        public string config = "json";
+        public string[] modules = Array.Empty<string>();
+    }
+    private static bool archive;
+
+    public static void RunArchive()
+    {
+        archive = true;
+        if (!EditorApplication.ExecuteMenuItem("HCGF/Create Game"))
+            throw new InvalidOperationException("Missing Create Game menu");
+        window = EditorWindow.GetWindow<CreateGameWindow>();
+        var selection = JsonUtility.FromJson<Selection>(File.ReadAllText("../selection.json"));
+        var config = Field("config");
+        if (config.GetValue(window).ToString() != "JSON" ||
+            ((List<string>)Field("selected").GetValue(window)).Count != 0 ||
+            ((List<string>)Field("targets").GetValue(window)).Count != 0)
+            throw new InvalidOperationException("Unexpected Create Game defaults");
+        if (selection.config != "json")
+            config.SetValue(window, Enum.Parse(config.FieldType, selection.config, true));
+        ((List<string>)Field("selected").GetValue(window)).AddRange(selection.modules);
+        typeof(CreateGameWindow).GetMethod("Navigate", Flags).Invoke(window, new object[] { 1 });
+        Begin();
+    }
 
     public static void Run()
     {
         window = ScriptableObject.CreateInstance<CreateGameWindow>();
-        Field("gameName").SetValue(window, "Isolation Probe");
-        Field("gameId").SetValue(window, "com.test.initialization");
         ((List<string>)Field("selected").GetValue(window)).Add("quests");
         ((List<string>)Field("targets").GetValue(window)).AddRange(new[] { "Android", "iOS" });
+        Begin();
+    }
+
+    private static void Begin()
+    {
+        Field("gameName").SetValue(window, "Isolation Probe");
+        Field("gameId").SetValue(window, "com.test.initialization");
         deadline = EditorApplication.timeSinceStartup + 90;
         EditorApplication.LockReloadAssemblies();
         EditorApplication.update += Tick;
-        Invoke(false);
+        stage = archive ? -1 : 0;
+        Invoke(false, archive);
     }
 
     private static void Tick()
@@ -37,16 +70,27 @@ public static class InitializeProbe
             if (EditorApplication.timeSinceStartup > deadline) throw new TimeoutException();
             if ((bool)Field("running").GetValue(window)) return;
             if (Field("error").GetValue(window) is string error) throw new InvalidOperationException(error);
+            if (stage == -1)
+            {
+                if (Field("resolved").GetValue(window) == null) throw new InvalidOperationException("Resolve failed");
+                stage = 0;
+                Invoke(false);
+                return;
+            }
             if (stage++ == 0)
             {
-                if (File.Exists("game-profile.json")) throw new InvalidOperationException("Preview wrote project files");
+                if (File.Exists("game-profile.json") || Directory.Exists("Assets/Game/Bootstrap") ||
+                    (int)Field("step").GetValue(window) != 2)
+                    throw new InvalidOperationException("Invalid preview or premature writes");
                 Invoke(true);
                 return;
             }
-            if (!File.Exists("game-profile.json") || PlayerSettings.productName != "Isolation Probe" ||
+            if (!File.Exists("game-profile.json") || PlayerSettings.productName != "Isolation Probe")
+                throw new InvalidOperationException("Invalid initialized project");
+            if (!archive && (
                 !File.Exists("IsolatedProjects/Profiles/Android/.hcgf-profile.json") ||
                 !File.Exists("IsolatedProjects/Profiles/iOS/.hcgf-profile.json") ||
-                Directory.Exists("IsolatedProjects/Profiles/WeChat") || Directory.Exists("Assets/Template/Modules/Economy"))
+                Directory.Exists("IsolatedProjects/Profiles/WeChat") || Directory.Exists("Assets/Template/Modules/Economy")))
                 throw new InvalidOperationException("Invalid initialized project");
             Debug.Log("HCGF initialization verified");
             EditorApplication.update -= Tick;
