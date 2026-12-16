@@ -11,7 +11,9 @@
 ```text
 <GameProjectRoot>/
 ├── Sources/                              # [Unity 工程外] 源资产（不生成 .meta，不拖慢切平台）
-│   ├── ConfigSource/                     # 策划源表（Excel / Luban / JSON）与导表脚本
+│   ├── ConfigSource/                     # 策划源表（全游戏统一 JSON 或 Excel）与导表脚本
+│   │   ├── JSON/                         # schema.json, *.json, Localization/ (JSON mode)
+│   │   └── Luban/                        # Tools/, luban.conf, Excels/ (Excel mode)
 │   └── ArtSource/                        # 美术 DCC 源工程（PSD / Blend / Max / AEP / 原始未压缩音频）
 │
 ├── Packages/
@@ -97,7 +99,7 @@
 
 #### 2. 配置数据流（随包发布 · 无热更）
 ```text
-Sources/ConfigSource/ (Excel / Luban / JSON 源表)
+Sources/ConfigSource/ (全游戏统一 JSON 或 Excel 源表)
    │
    ├─[一键导表]─▶ Assets/Game/Core/Configs/Generated/*.cs        （强类型 C# Schema，进 Game.Core）
    ├─[一键导表]─▶ Assets/Game/Data/Configs/{Tables,Localization}/（导出的 .json / .bytes / .asset）

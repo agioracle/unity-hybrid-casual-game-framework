@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Game.Core.Configs
 {
-    // Hand-authored query/policy; DTO fields are generated from Sources/ConfigSource/schema.json.
+    // Hand-authored query/policy; DTO fields are generated from Sources/ConfigSource.
     public sealed partial class LevelConfigTable
     {
         static partial void ValidateParsed(LevelConfigTable table)
@@ -49,7 +49,7 @@ namespace Game.Core.Configs
         }
     }
 
-    // Hand-authored query/policy; DTO fields are generated from Sources/ConfigSource/schema.json.
+    // Hand-authored query/policy; DTO fields are generated from Sources/ConfigSource.
     public sealed partial class ShopConfigTable
     {
         static partial void ValidateParsed(ShopConfigTable table)
@@ -85,7 +85,7 @@ namespace Game.Core.Configs
         }
     }
 
-    // Hand-authored query/policy; DTO fields are generated from Sources/ConfigSource/schema.json.
+    // Hand-authored query/policy; DTO fields are generated from Sources/ConfigSource.
     public sealed partial class LocalizationTableDto
     {
         public static Dictionary<string, string> ParseToDictionary(TextAsset asset)

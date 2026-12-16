@@ -296,8 +296,8 @@ _pool.TrimInactive();
 
 [JSON 与 Excel 迁移指南](CONFIG_PIPELINE.zh-CN.md)
 
-1. 策划在 `Sources/ConfigSource/` 维护 Excel / Luban / JSON 源表（严禁把 `.xlsx` 放进 `Assets/`）。
-2. 在 `Sources/ConfigSource/schema.json` 定义 DTO 字段、默认值、表地址与 manifest 绑定，运行 `python3 Sources/ConfigSource/export_configs.py`，生成 DTO、表数据及 `ConfigManifest.asset`；既有 Unity GUID 保留。禁止手改生成结果；查询/玩法策略放在 `Core/Configs/GameConfigQueries.cs` 的 partial 类中。
+1. 策划在 `Sources/ConfigSource/` 维护 全游戏统一的 JSON 或 Excel 源表（严禁把 `.xlsx` 放进 `Assets/`）。
+2. 在 `Sources/ConfigSource/JSON/schema.json` 或 Excel 工作簿中定义字段和绑定，运行 `python3 Sources/ConfigSource/export_configs.py`，生成 DTO、表数据及 `ConfigManifest.asset`；既有 Unity GUID 保留。禁止手改生成结果；查询/玩法策略放在 `Core/Configs/GameConfigQueries.cs` 的 partial 类中。
 3. 运行 `python3 Sources/ConfigSource/export_configs.py --check` 做无写入漂移检查；CI 和隔离 runner 会执行同一检查。**`Game -> Refresh Config Manifest`** 只重新导入并检查已生成绑定。新增表仍需在 `GameConfigBootStep`（`Order = BootOrder.Config - 1`）显式注册解析器。
 4. 关键调优参数叠加 `IRemoteConfigService`，无需发版即可线上做 A/B 测试：
 

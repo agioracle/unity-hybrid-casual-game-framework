@@ -120,7 +120,7 @@ Follow [Docs/PROJECT_STRUCTURE.md](Docs/PROJECT_STRUCTURE.md) strictly when crea
 
 ### 4.6 Config & Network
 - Always access read-only design configs via `IConfigService.Get<T>()` (never hardcode file paths or `Resources.Load` in features).
-- Config schemas and manifest bindings are authored in `Sources/ConfigSource/schema.json`. Run `python3 Sources/ConfigSource/export_configs.py`, then `--check`; never edit generated C# or manifest YAML by hand. Query/game policies belong in partial classes outside `Generated/`. Existing Unity GUIDs must be preserved.
+- Choose one source per game including translations. Author JSON definitions in `Sources/ConfigSource/JSON/schema.json` or Excel definitions directly in `Sources/ConfigSource/Luban/Excels/` workbooks. Never mix both. Run `python3 Sources/ConfigSource/export_configs.py`, then `--check`; never edit generated C# or manifest YAML by hand. Query/game policies belong in partial classes outside `Generated/`. Existing Unity GUIDs must be preserved.
 - Always use `IHttpService` (`UnityWebRequest` + `UniTask`) — never `System.Net.Http.HttpClient`. Keep `allowRetry = false` (default) on non-idempotent `PostJsonAsync` calls (IAP verification, reward claims).
 
 ---

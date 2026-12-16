@@ -11,7 +11,9 @@ Built on the **HCGF Framework (UPM Package) + Game Template Feature Kits** three
 ```text
 <GameProjectRoot>/
 ├── Sources/                              # [Outside Unity] Source assets (no .meta generated, fast platform switching)
-│   ├── ConfigSource/                     # Design source tables (Excel / Luban / JSON) & export scripts
+│   ├── ConfigSource/                     # Design source tables (one format per game, JSON or Excel) & export scripts
+│   │   ├── JSON/                         # schema.json, *.json, Localization/ (JSON mode)
+│   │   └── Luban/                        # Tools/, luban.conf, Excels/ (Excel mode)
 │   └── ArtSource/                        # Raw DCC source files (PSD / Blend / Max / AEP / uncompressed master audio)
 │
 ├── Packages/
@@ -97,7 +99,7 @@ Choose per game genre (or mix):
 
 #### 2. In-Package Config Pipeline
 ```text
-Sources/ConfigSource/ (Excel / Luban / JSON source tables)
+Sources/ConfigSource/ (one format per game, JSON or Excel source tables)
    │
    ├─[Export]──▶ Assets/Game/Core/Configs/Generated/*.cs        (Strongly-typed C# schemas in Game.Core)
    ├─[Export]──▶ Assets/Game/Data/Configs/{Tables,Localization}/(Exported .json / .bytes / .asset)

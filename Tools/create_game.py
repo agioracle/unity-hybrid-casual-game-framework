@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import secrets
 import shutil
 import uuid
@@ -166,6 +167,13 @@ def generate(destination, profile):
             raise ValueError('Do not create a nested Unity project.')
     name, game_id, kits = profile['game'], profile['gameId'], profile['modules']
     model, presenter, view = PROFILES[name]
+    if name == 'levels':
+        source = Path('Sources/ConfigSource')
+        discover = runpy.run_path(str(ROOT / source / 'export_configs.py'))['inputs']
+        mode, inputs = discover(ROOT / source)
+        include_luban = (ROOT / source / 'Luban/luban_input.py').is_file()
+        if mode == 'excel' and not include_luban:
+            raise ValueError('Excel mode requires the bundled adapter')
     target.mkdir()
 
     def write(path, content):
@@ -226,18 +234,12 @@ def generate(destination, profile):
             if path.name not in ('StarterViewLayout.cs', 'GameLifetimeScope.cs', 'StarterDiagnostics.cs'):
                 copy(path.relative_to(ROOT))
         copy(GAME / 'Editor/ConfigManifestRefreshTool.cs')
-        for file in (ROOT / 'Sources/ConfigSource').iterdir():
-            if file.suffix in ('.json', '.py'):
-                copy(file.relative_to(ROOT))
-        source = Path('Sources/ConfigSource')
-        copy(source / 'Tools/Luban')
-        schema = json.loads((ROOT / source / 'schema.json').read_text())
-        for table in [*schema['tables'], schema['localization']]:
-            if 'excel' in table:
-                book = Path(table['excel'])
-                if book.name != table['excel'] or book.suffix != '.xlsx':
-                    raise ValueError('Invalid workbook path')
-                copy(source / 'Luban' / book)
+        copy(source / 'export_configs.py')
+        if include_luban:
+            for file in ('prepare_excel.py', 'Luban/luban_input.py', 'Luban/Tools', 'Luban/luban.conf'):
+                copy(source / file)
+        for path in inputs:
+            copy(source / path)
     elif name == 'blank':
         for path in ('Bootstrap/EmptyLayout.cs', 'Features/Empty/Scripts/EmptyView.cs'):
             write(GAME / path, (ROOT / 'Tools/game_templates' / (Path(path).name + '.in')).read_text())

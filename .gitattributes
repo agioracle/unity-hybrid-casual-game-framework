@@ -62,4 +62,4 @@ Assets/Packages/**/*.xml -text
 Assets/Packages/**/PACKAGE.md -text
 
 # Preserve the pinned offline Luban distribution byte-for-byte.
-Sources/ConfigSource/Tools/Luban/** -text
+Sources/ConfigSource/Luban/Tools/** -text

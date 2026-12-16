@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -33,9 +34,13 @@ class GameCreationTests(unittest.TestCase):
             plan('merge', 'game.wheel', ['wheel'])
         generate(self.source, plan('levels', 'game.wheel', ['wheel']))
         presenter = (self.source / 'Assets/Game/Features/Home/Scripts/HomePresenter.cs').read_text()
-        tools = self.source / 'Sources/ConfigSource/Tools/Luban'
+        tools = self.source / 'Sources/ConfigSource/Luban/Tools'
         self.assertTrue((tools / 'Luban.dll').is_file())
         self.assertTrue((tools / 'sha256.json').is_file())
+        script = self.source / 'Sources/ConfigSource/export_configs.py'
+        result = subprocess.run([sys.executable, '-B', str(script), '--check'], cwd=self.source,
+                                capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr + result.stdout)
         self.assertIn('OpenShopAsync', presenter)
         self.assertIn('OpenSpinWheelAsync', presenter)
         self.assertTrue((self.source / 'Assets/Game/Editor/CookbookPrefab.cs').is_file())
