@@ -39,6 +39,8 @@
 | 模块 | 程序集 | 模块文档 | 核心职责 |
 |---|---|---|---|
 | **Core** | `HCGF.Core` | [Runtime/Core/README.zh-CN.md](../Packages/com.hcgf.framework/Runtime/Core/README.zh-CN.md) | `EventBus`、`CommandHistory`、`AsyncCommandQueue`、作用域 `CommandBus`、`GameStateMachine`、`ITimeService`、`OfflineRegenClock`、`TimerService`、`Pool<T>`、`IKeyValueStorage`、`Log`。 |
+| **Rewind** | `HCGF.Rewind` | [Runtime/Rewind/README.zh-CN.md](../Packages/com.hcgf.framework/Runtime/Rewind/README.zh-CN.md) | 固定步快照、非破坏预览和分支提交。 |
+| **UtilityAI** | `HCGF.UtilityAI` | [Runtime/UtilityAI/README.zh-CN.md](../Packages/com.hcgf.framework/Runtime/UtilityAI/README.zh-CN.md) | 固定值与曲线评分、动作切换与执行。 |
 | **Network** | `HCGF.Network` | [Runtime/Network/README.zh-CN.md](../Packages/com.hcgf.framework/Runtime/Network/README.zh-CN.md) | WebGL/WASM 安全 `IHttpService`（`UnityWebRequest` + 瞬态重试 + 非幂等 `POST` 防重发）。 |
 | **Assets** | `HCGF.Assets` | [Runtime/Assets/README.zh-CN.md](../Packages/com.hcgf.framework/Runtime/Assets/README.zh-CN.md) | YooAsset 2.3.x 外观（`AssetLease<T>`）、`ISceneService`、分帧预热 `GameObjectPool`、`IMemoryPressureService`、`IPreloadService`。 |
 | **Save** | `HCGF.Save` | [Runtime/Save/README.zh-CN.md](../Packages/com.hcgf.framework/Runtime/Save/README.zh-CN.md) | 脏标记 `SaveService`、`.bak` 双槽回滚 `SaveableModel<T>`（含 `Migrate`）、HMAC-SHA256 `IntegritySerializer`、`ICloudSaveSync`。 |

@@ -1,0 +1,5 @@
+{
+  "name": "Game.Gameplay.Simulation",
+  "references": ["HCGF.Core", "HCGF.UtilityAI", "HCGF.Rewind"],
+  "autoReferenced": false
+}

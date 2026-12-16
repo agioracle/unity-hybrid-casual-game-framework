@@ -1,0 +1,8 @@
+{
+  "name": "Game.Simulation.Tests",
+  "references": ["Game.Gameplay.Simulation", "HCGF.Core", "HCGF.Rewind", "UnityEngine.TestRunner"],
+  "overrideReferences": true,
+  "precompiledReferences": ["nunit.framework.dll"],
+  "autoReferenced": false,
+  "defineConstraints": ["UNITY_INCLUDE_TESTS"]
+}

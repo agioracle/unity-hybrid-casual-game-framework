@@ -39,6 +39,8 @@ To keep core infrastructure stable across multiple titles while letting each gam
 | Module | Assembly | Documentation | Core Responsibilities |
 |---|---|---|---|
 | **Core** | `HCGF.Core` | [Runtime/Core/README.md](../Packages/com.hcgf.framework/Runtime/Core/README.md) | `EventBus`, `CommandHistory`, `AsyncCommandQueue`, scoped `CommandBus`, `GameStateMachine`, `ITimeService`, `OfflineRegenClock`, `TimerService`, `Pool<T>`, `IKeyValueStorage`, `Log`. |
+| **Rewind** | `HCGF.Rewind` | [Runtime/Rewind/README.md](../Packages/com.hcgf.framework/Runtime/Rewind/README.md) | Fixed-step snapshots, preview, cancel and branch commits. |
+| **UtilityAI** | `HCGF.UtilityAI` | [Runtime/UtilityAI/README.md](../Packages/com.hcgf.framework/Runtime/UtilityAI/README.md) | Fixed and curve scoring, selection and action lifecycle. |
 | **Network** | `HCGF.Network` | [Runtime/Network/README.md](../Packages/com.hcgf.framework/Runtime/Network/README.md) | WebGL/WASM-safe `IHttpService` (`UnityWebRequest` + transient retries + idempotency-safe `POST`). |
 | **Assets** | `HCGF.Assets` | [Runtime/Assets/README.md](../Packages/com.hcgf.framework/Runtime/Assets/README.md) | YooAsset 2.3.x facade (`AssetLease<T>`), `ISceneService`, frame-budgeted `GameObjectPool`, `IMemoryPressureService`, `IPreloadService`. |
 | **Save** | `HCGF.Save` | [Runtime/Save/README.md](../Packages/com.hcgf.framework/Runtime/Save/README.md) | Dirty-tracking `SaveService`, `.bak`-safe `SaveableModel<T>` (`Migrate` hook), HMAC-SHA256 `IntegritySerializer`, `ICloudSaveSync`. |

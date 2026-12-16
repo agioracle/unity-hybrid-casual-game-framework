@@ -11,6 +11,9 @@ from create_trimmed_module import create
 from verify_minigames import ROOT, UNITY, run_process, test_result, VERSION
 
 CASES = {
+    'utility-ai': (['Core', 'Bootstrap', 'UtilityAI'], [], []),
+    'rewind': (['Core', 'Bootstrap', 'Rewind'], [], []),
+    'simulation': (['Core', 'Bootstrap', 'UtilityAI', 'Rewind'], [], []),
     'core': (['Core', 'Bootstrap'], [], []),
     'iaa': (['Core', 'Bootstrap', 'Session', 'Save', 'Platform', 'RemoteConfig'], ['Monetization'], ['SaveFixture', 'IaaTests', 'RunnerTests']),
     'custom-assets': (['Core', 'Bootstrap', 'CustomAssets'], [], ['CustomAssetsTests']),
@@ -47,12 +50,13 @@ def prepare(name, stamp, modules, kits, fixtures):
     (project / 'ProjectSettings').mkdir(); (project / 'Packages').mkdir(); (project / 'Assets/Tests').mkdir(parents=True)
     (project / 'ProjectSettings/ProjectVersion.txt').write_text('m_EditorVersion: ' + VERSION + '\n')
     packages = dict(BASE_PACKAGES)
-    if name != 'core': packages['com.cysharp.r3'] = '1.3.1'
+    needs_r3 = name not in ('core', 'utility-ai', 'rewind', 'simulation')
+    if needs_r3: packages['com.cysharp.r3'] = '1.3.1'
     if 'Assets' in modules: packages['com.tuyoogame.yooasset'] = '2.3.18'
     for package, version in packages.items(): copy_tree(package_source(package, version), project / 'Packages' / package)
     manifest = {'dependencies': packages | {'com.unity.modules.' + m: '1.0.0' for m in MODULES}}
     (project / 'Packages/manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-    if name != 'core':
+    if needs_r3:
         for package in DLL_PACKAGES: copy_tree(ROOT / 'Assets/Packages' / package, project / 'Assets/Packages' / package)
     for module in modules:
         if module in ('RemoteConfig', 'CustomAssets'):
@@ -60,14 +64,17 @@ def prepare(name, stamp, modules, kits, fixtures):
             continue
         source = ROOT / 'Packages/com.hcgf.framework/Runtime' / module
         copy_tree(source, project / 'Assets/HCGF' / module, shutil.ignore_patterns('Preset', 'Preset.meta') if module == 'Bootstrap' else None)
+        if module in ('UtilityAI', 'Rewind'):
+            tests = ROOT / 'Packages/com.hcgf.framework/Tests' / module / (module + 'Tests.cs')
+            shutil.copy2(tests, project / 'Assets/Tests' / tests.name)
     for kit in kits: copy_tree(ROOT / 'Assets/Template/Modules' / kit, project / 'Assets/Template' / kit)
     shutil.copy2(ROOT / 'Packages/com.hcgf.framework/Tests/Minimal/MinimalBootTests.cs', project / 'Assets/Tests/MinimalBootTests.cs')
     for fixture in fixtures: shutil.copy2(ROOT / 'Tools/composition_fixtures' / (fixture + '.cs'), project / 'Assets/Tests' / (fixture + '.cs'))
     refs = ['UniTask', 'VContainer', 'UnityEngine.TestRunner', 'UnityEditor.TestRunner']
     for path in (project / 'Assets').rglob('*.asmdef'): refs.append(json.loads(path.read_text())['name'])
-    if name != 'core': refs.append('R3.Unity')
+    if needs_r3: refs.append('R3.Unity')
     asm = {'name': 'HCGF.Tests.Combinations', 'references': sorted(set(refs)), 'includePlatforms': ['Editor'], 'overrideReferences': True,
-           'precompiledReferences': ['nunit.framework.dll'] + (['R3.dll'] if name != 'core' else []), 'autoReferenced': False, 'defineConstraints': ['UNITY_INCLUDE_TESTS']}
+           'precompiledReferences': ['nunit.framework.dll'] + (['R3.dll'] if needs_r3 else []), 'autoReferenced': False, 'defineConstraints': ['UNITY_INCLUDE_TESTS']}
     (project / 'Assets/Tests/HCGF.Tests.Combinations.asmdef').write_text(json.dumps(asm, indent=2) + '\n')
     hashes = {str(p.relative_to(project)): hashlib.sha256(p.read_bytes()).hexdigest() for p in (project / 'Assets').rglob('*') if p.is_file()}
     (project / 'composition.json').write_text(json.dumps({'modules': modules, 'kits': kits, 'sources': hashes}, indent=2) + '\n')
