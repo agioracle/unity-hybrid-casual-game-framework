@@ -26,7 +26,31 @@ Preview the module selection before you write game code. The [catalog](../Tools/
 
 Compare `requestedModules` to `resolvedModules` and `dependencies` in `game-profile.json`. `kits` and `assemblies` explain file and compilation requirements. Sharing an assembly does not activate every installer in it. Trace `GameLifetimeScope.InstallFrameworkModules` and `SelectionInstaller.cs` to check which services the game registers.
 
-Before initialization change selections in Preview. Afterwards extend the composition root deliberately and test dependencies. Editing the JSON alone cannot generate files or reconfigure DI. For the supported ad upgrade see [Quickstart](QUICKSTART.md). For smaller embedded configurations inspect `python3 Tools/verification/verify_combinations.py --list`.
+## Add modules after initialization
+
+1. Exit Play in the main game with `game-profile.json` and open **HCGF → Manage Modules**. Installed entries are locked. This version only adds modules. It cannot uninstall modules or change the configuration source.
+2. For example, in a game with daily check-in, select **Quests** and click **Preview Changes**. Review dependencies, simulations and the lists of new and updated files. Both features share LiveOps, so the existing kit stays intact. Use **Back** to edit your selection.
+3. Click **Apply** and wait for compilation. Inspect `SelectionInstaller.cs`, run Boot and run `StarterPlayTests` in PlayMode. Inject `IQuestService` and supply quest definitions, screens and rewards in your game.
+4. Close target Editors and run **HCGF → Sync to Target Platforms** from the main game. For purchases or cloud save, test ownership, migration and order recovery. Simulations are for development only. To create a separate hybrid copy see the [ad upgrade](QUICKSTART.md).
+
+### CLI and existing games
+
+Close the main Editor and run these commands from the game root. The first command only previews. Replace `TOKEN` with the returned `token`, keeping both selections identical.
+
+```sh
+python3 Tools/manage_modules.py --add quests --add economy
+python3 Tools/manage_modules.py --add quests --add economy --apply TOKEN
+```
+
+For an older Create Game main project without the menu, run both commands from an uninitialized framework with this tool and the matching generator version. Append `--project ../Orbit` to both commands, replacing the path with your game. The tool checks the original profile. It adds the requested modules only. Keep using the external CLI for this older game. Keep the profile intact and never rerun initialization.
+
+### Files and conflicts
+
+Commit `Tools/creation/offline/` with new games. It stores verified kit sources and metadata outside Unity compilation and platform sync. Installation adds missing kits, extends assembly references and updates the profile, static registration, required development adapters and Boot assertions. It leaves tables, scenes, game entry, identity, save salt and platform settings untouched.
+
+Both preview and apply validate changes. Preserve and manually merge customizations if a managed script to be updated has changed or a path or GUID conflicts. Then preview again. Keep custom registrations in `GameLifetimeScope.ConfigureGame` with the `InstallSelection(builder)` call intact. Put custom tests in separate files. Backups are under `.hcgf/modules-*/files/before/`. Write failures trigger rollback. For interruptions see [recovery](TROUBLESHOOTING_AND_QA.md).
+
+For smaller embedded configurations inspect `python3 Tools/verification/verify_combinations.py --list`.
 
 ## Module implementation guides
 

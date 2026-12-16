@@ -1,0 +1,63 @@
+// Runs only in a disposable main game. Keep the domain alive until Apply finishes.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using Game.Editor;
+using UnityEditor;
+using UnityEngine;
+
+public static class ManageModulesProbe
+{
+    private const BindingFlags Flags = BindingFlags.NonPublic | BindingFlags.Instance;
+    private static ManageModulesWindow window;
+    private static double deadline;
+    private static string before;
+    private static bool applying;
+    private static object Field(string name) => typeof(ManageModulesWindow).GetField(name, Flags).GetValue(window);
+    private static void Invoke() => typeof(ManageModulesWindow).GetMethod("Run", Flags).Invoke(window, new object[] { applying });
+
+    public static void Run()
+    {
+        if (!EditorApplication.ExecuteMenuItem("HCGF/Manage Modules"))
+            throw new InvalidOperationException("Missing Manage Modules menu");
+        window = EditorWindow.GetWindow<ManageModulesWindow>();
+        before = File.ReadAllText("game-profile.json");
+        ((List<string>)Field("additions")).AddRange(new[] { "quests", "ads", "iap", "cloud", "economy", "audio", "feedback", "utility-ai", "rewind" });
+        deadline = EditorApplication.timeSinceStartup + 90;
+        EditorApplication.LockReloadAssemblies();
+        EditorApplication.update += Tick;
+        Invoke();
+    }
+
+    private static void Tick()
+    {
+        try
+        {
+            if (EditorApplication.timeSinceStartup > deadline) throw new TimeoutException();
+            if ((bool)typeof(ManageModulesWindow).GetField("busy", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null)) return;
+            if (Field("error") is string error) throw new InvalidOperationException(error);
+            if (!applying)
+            {
+                if (Field("preview") == null || File.ReadAllText("game-profile.json") != before ||
+                    Directory.Exists("Assets/Template/Modules/Economy")) throw new InvalidOperationException("Invalid preview");
+                applying = true;
+                Invoke();
+                return;
+            }
+            if (!File.ReadAllText("game-profile.json").Contains("\"iap\"") || !Directory.Exists("Assets/Template/Modules/Economy"))
+                throw new InvalidOperationException("Apply failed");
+            Debug.Log("HCGF module installation verified");
+            EditorApplication.update -= Tick;
+            EditorApplication.UnlockReloadAssemblies();
+            EditorApplication.Exit(0);
+        }
+        catch (Exception error)
+        {
+            Debug.LogException(error);
+            EditorApplication.update -= Tick;
+            EditorApplication.UnlockReloadAssemblies();
+            EditorApplication.Exit(1);
+        }
+    }
+}

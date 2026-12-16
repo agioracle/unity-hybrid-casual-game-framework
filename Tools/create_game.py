@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -69,6 +70,17 @@ def initialize(profile, targets, token, editor=False):
                     continue
                 if before != managed.get(rel):
                     changes[rel] = before
+            # Preserve only verified kit inputs, never custom files under Assets/Template.
+            for rel, digest in seed.items():
+                if rel != 'Assets/Template.meta' and not rel.startswith('Assets/Template/Modules'):
+                    continue
+                cached = 'Tools/creation/offline/' + rel
+                dest = stage / cached
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(checked(ROOT, rel), dest)
+                if sha(dest) != digest:
+                    raise ValueError('Kit changed during initialization: ' + rel)
+                changes[cached] = None
             if not editor:
                 settings = 'ProjectSettings/ProjectSettings.asset'
                 changes[settings] = sha(ROOT / settings)

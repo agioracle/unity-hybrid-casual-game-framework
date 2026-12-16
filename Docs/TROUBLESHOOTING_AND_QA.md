@@ -11,6 +11,7 @@ Find the shortest sequence of steps that reproduces the failure. Record the work
 | No Create Game menu | Project markers, compile errors and `Assets/Editor/Creation` | Use a fresh root copy for a new game. Leave existing profiles intact. |
 | Preview fails | Python path, Excel prerequisites, changed inputs or ID | Fix the named input and preview again. Compare managed files with the matching source revision. |
 | Creation interrupted | `.hcgf/initializing` exists | Close Unity, back up pending files, run `python3 Tools/create_game.py --recover` from that copy and inspect the restored state. |
+| Module installation interrupted | `.hcgf/adding-modules` exists | Close Unity, back up that directory and run `python3 Tools/manage_modules.py --recover`. Keep the same `--project` for older games. Inspect files and profile before previewing. Recovery keeps completed commits. |
 | One target failed | `.hcgf/last-sync.json`, locks, untracked collision, missing SDK | Close the target and resolve the conflict. For an interrupted transaction only, use `python3 Tools/sync_profiles.py --recover WeChat` with the actual target. Retry Sync All. |
 | Boot reaches Ready but screen is blank | GameEntry completion, active backend, address, View type and Canvas | Follow the first failing await. Check typed arguments and prefab bindings. |
 | Old text or missing table | `--source-dir`, `--check --bindings`, language keys, Boot manifest | Fix the source, export, wait for import and restart. Use `--sample` only for the reference game. |
@@ -39,7 +40,7 @@ node Tools/tests/test_minigame_storage_bridge.js
 ```sh
 python3 Tools/verification/verify_sample.py
 python3 Tools/verification/verify_creation.py --case host --case standard
-python3 Tools/verification/verify_creation.py --case config-menu
+python3 Tools/verification/verify_creation.py --case config-menu --case modules
 python3 Tools/verification/verify_creation.py --mac-player
 python3 Tools/verification/verify_combinations.py --list
 python3 Tools/verification/verify_combinations.py

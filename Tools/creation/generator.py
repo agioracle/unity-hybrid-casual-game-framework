@@ -42,6 +42,7 @@ def inputs(p):
     yield EDITOR / 'Platforms.meta'
     if p['platform'] == 'Shared':
         yield EDITOR / 'Platforms/PlatformSyncWindow.cs'
+        yield EDITOR / 'ManageModulesWindow.cs'
     for item in ['Scenes/Boot.unity', 'Art/Fonts', 'Features/Startup', 'Features/Game.Features.asmdef',
                  'Bootstrap/GameLifetimeScope.cs', 'Bootstrap/GameEntry.cs', 'Bootstrap/LocalAssets.cs',
                  'Bootstrap/Game.Bootstrap.asmdef', 'Bootstrap/SelectionInstaller.cs', 'Bootstrap/StartupMessage.cs',
@@ -206,6 +207,30 @@ def prepare_platform(project, platform):
             path.write_text(json.dumps(document, indent=2) + '\n')
 
 
+VALIDATION_META = 'fileFormatVersion: 2\nguid: 43a49f53d5a64cc685f4203b1eb583de\nfolderAsset: yes\n'
+
+
+def module_scripts(profile):
+    """Render just the managed scripts. Adding modules never runs the config exporter."""
+    modules = profile['resolvedModules']
+    platform = profile['platform']
+    installer = GAME / 'Bootstrap/SelectionInstaller.cs'
+    test = GAME / 'Tests/PlayMode/StarterPlayTests.cs'
+    scripts = {
+        installer: install(profile, input_path(installer, profile)),
+        test: render(input_path(test, profile), CHECKS=service_checks(modules)),
+    }
+    for name in template_names(profile):
+        template = (TEMPLATES / (name + '.cs.in')).read_text()
+        cloud = '            new CloudSaveInstaller(backend).Install(builder);' if 'cloud' in modules else ''
+        folder = EDITOR / 'Platforms' if name == 'ApplyTarget' else GAME / 'Bootstrap'
+        scripts[folder / (name + '.cs')] = template.replace('@CLOUD@', cloud).replace(
+            '@PLATFORM@', platform).replace('@SWITCH@', TARGETS.get(platform, ''))
+    if profile['simulations']:
+        scripts[EDITOR / 'Validation/DevelopmentAdapterGuard.cs'] = (TEMPLATES / 'DevelopmentAdapterGuard.cs.in').read_text()
+    return scripts
+
+
 def write_game(project, profile):
     for rel in sorted(set(files(profile))):
         (project / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -256,21 +281,10 @@ def write_game(project, profile):
                 refs.add('Game.Core')
         spec['references'] = sorted(refs)
         path.write_text(json.dumps(spec, indent=2) + '\n')
-    installer = game / 'Bootstrap/SelectionInstaller.cs'
-    write(installer, install(profile, installer))
-    for name in template_names(profile):
-        template = (TEMPLATES / (name + '.cs.in')).read_text()
-        cloud = '            new CloudSaveInstaller(backend).Install(builder);' if 'cloud' in modules else ''
-        template = template.replace('@CLOUD@', cloud).replace('@PLATFORM@', platform).replace('@SWITCH@', TARGETS.get(platform, ''))
-        folder = project / EDITOR / 'Platforms' if name == 'ApplyTarget' else game / 'Bootstrap'
-        write(folder / (name + '.cs'), template)
+    for rel, content in module_scripts(profile).items():
+        write(project / rel, content)
     if profile['simulations']:
-        (project / EDITOR / 'Validation.meta').write_text(
-            'fileFormatVersion: 2\nguid: 43a49f53d5a64cc685f4203b1eb583de\nfolderAsset: yes\n')
-        write(project / EDITOR / 'Validation/DevelopmentAdapterGuard.cs', (TEMPLATES / 'DevelopmentAdapterGuard.cs.in').read_text())
-    test = game / 'Tests/PlayMode/StarterPlayTests.cs'
-    checks = service_checks(modules)
-    write(test, render(test, CHECKS=checks))
+        (project / EDITOR / 'Validation.meta').write_text(VALIDATION_META)
     summary = ', '.join(modules)
     action = 'Sync to Target Platforms' if platform == 'Shared' else f'Apply {platform} Profile'
     for filename, text in [('README.md', 'Open Assets/Game/Scenes/Boot.unity and press Play. Replace the startup window in GameEntry.cs. LocalAssets serves the startup view and bundled tables. Configure YooAsset before adding external assets. Keep the ID and save salt stable.'),

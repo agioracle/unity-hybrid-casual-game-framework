@@ -19,6 +19,7 @@ Use Git LFS to check out the repository. Let Unity restore the package versions 
 ## Start here
 
 - [Quickstart](Docs/QUICKSTART.md) walks through creation, a visible text change, platform copies and upgrade previews. [Module selection](Docs/INTRODUCTION.md) explains what each selection actually installs.
+- To add capabilities after initialization, open **HCGF → Manage Modules** in the main game. See [incremental installation](Docs/INTRODUCTION.md).
 - [Feature walkthrough](Docs/FEATURE_COOKBOOK.md) builds a score screen. Use [project layout](Docs/PROJECT_STRUCTURE.md), [configuration](Docs/CONFIG_PIPELINE.md) and [assets](Docs/ASSET_AND_YOOASSET_GUIDE.md) alongside it.
 - [Architecture](Docs/ARCHITECTURE.md) covers boot, state, persistence and commerce. Keep the [API quick reference](Docs/CHEATSHEET.md) handy.
 - [QA and recovery](Docs/TROUBLESHOOTING_AND_QA.md) defines regression evidence. [Platform delivery](Docs/PLATFORM_SDK_AND_RELEASE.md) lists the work required before distribution. Contributors and agents start with [AGENTS.md](AGENTS.md).

@@ -1,0 +1,174 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using Cysharp.Threading.Tasks;
+using UnityEditor;
+using UnityEngine;
+
+namespace Game.Editor
+{
+    public sealed class ManageModulesWindow : EditorWindow
+    {
+        [Serializable] private sealed class Module
+        {
+            public string id = "", title = "", group = "", description = "";
+        }
+        [Serializable] private sealed class Catalog { public Module[] modules = Array.Empty<Module>(); }
+        [Serializable] private sealed class Profile { public string[] resolvedModules = Array.Empty<string>(); }
+        [Serializable] private sealed class Request { public string[] modules; public string token; }
+        [Serializable] private sealed class Report
+        {
+            public string token = "", backup = "";
+            public string[] added = Array.Empty<string>(), created = Array.Empty<string>(),
+                updated = Array.Empty<string>(), dependencies = Array.Empty<string>(), simulations = Array.Empty<string>();
+        }
+
+        private static readonly string Root = Path.GetDirectoryName(Application.dataPath);
+        private static bool busy;
+        private readonly List<string> additions = new List<string>();
+        private Catalog catalog;
+        private Profile profile;
+        private Vector2 scroll;
+        private Report preview;
+        private string error;
+        [SerializeField] private string message;
+
+        [MenuItem("HCGF/Manage Modules", priority = 1)]
+        private static void ShowWindow() => GetWindow<ManageModulesWindow>("Manage Modules");
+
+        [MenuItem("HCGF/Manage Modules", true)]
+        private static bool Available() => File.Exists(Path.Combine(Root, "game-profile.json"))
+            && !File.Exists(Path.Combine(Root, ".hcgf-profile.json"));
+
+        private void OnEnable()
+        {
+            minSize = new Vector2(440, 410);
+            scroll = Vector2.zero;
+            additions.Clear();
+            preview = null;
+            try
+            {
+                catalog = JsonUtility.FromJson<Catalog>(File.ReadAllText(Path.Combine(Root, "Tools/creation/game_modules.json")));
+                profile = JsonUtility.FromJson<Profile>(File.ReadAllText(Path.Combine(Root, "game-profile.json")));
+                error = null;
+            }
+            catch (Exception ex) { error = ex.Message; }
+        }
+
+        private void OnGUI()
+        {
+            EditorGUILayout.Space(8);
+            EditorGUILayout.HelpBox("Add modules to the main game. Installed modules are locked. Preview checks dependencies and file conflicts.", MessageType.Info);
+            if (!string.IsNullOrEmpty(message)) EditorGUILayout.HelpBox(message, MessageType.Info);
+            if (!string.IsNullOrEmpty(error)) EditorGUILayout.HelpBox(error, MessageType.Error);
+            if (profile?.resolvedModules == null || catalog?.modules == null) return;
+            using (new EditorGUI.DisabledScope(busy || !Available() || EditorApplication.isPlayingOrWillChangePlaymode
+                                               || EditorApplication.isCompiling || EditorApplication.isUpdating))
+            {
+                scroll = EditorGUILayout.BeginScrollView(scroll);
+                if (preview == null)
+                {
+                    foreach (var group in catalog.modules.Where(m => m.group != "Internal").GroupBy(m => m.group))
+                    {
+                        EditorGUILayout.Space(5);
+                        EditorGUILayout.LabelField(group.Key, EditorStyles.boldLabel);
+                        foreach (var item in group)
+                        {
+                            bool installed = profile.resolvedModules.Contains(item.id);
+                            bool selected = installed || additions.Contains(item.id);
+                            using (new EditorGUI.DisabledScope(installed))
+                            {
+                                var label = new GUIContent(item.title + (installed ? " (installed)" : ""), item.description);
+                                if (EditorGUILayout.ToggleLeft(label, selected) == selected) continue;
+                                if (selected) additions.Remove(item.id);
+                                else additions.Add(item.id);
+                                message = error = null;
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    EditorGUILayout.Space(10);
+                    EditorGUILayout.LabelField("Adding " + string.Join(", ", preview.added), EditorStyles.wordWrappedLabel);
+                    foreach (var reason in preview.dependencies) EditorGUILayout.LabelField(reason, EditorStyles.wordWrappedLabel);
+                    foreach (var warning in preview.simulations) EditorGUILayout.HelpBox(warning, MessageType.Warning);
+                    ShowPaths("Update", preview.updated);
+                    ShowPaths("Create", preview.created);
+                }
+                EditorGUILayout.EndScrollView();
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (preview == null)
+                    {
+                        using (new EditorGUI.DisabledScope(additions.Count == 0))
+                            if (GUILayout.Button("Preview Changes", GUILayout.Height(30))) Run(false);
+                    }
+                    else if (GUILayout.Button("Back", GUILayout.Height(30)))
+                    {
+                        preview = null;
+                        scroll = Vector2.zero;
+                    }
+                    else if (GUILayout.Button("Apply", GUILayout.Height(30))) Run(true);
+                }
+            }
+        }
+
+        private static void ShowPaths(string title, string[] paths)
+        {
+            EditorGUILayout.LabelField($"{title} ({paths.Length})", EditorStyles.boldLabel);
+            foreach (var path in paths) EditorGUILayout.LabelField(path, EditorStyles.wordWrappedMiniLabel);
+        }
+
+        private async void Run(bool apply)
+        {
+            if (busy || !Available()) return;
+            busy = true;
+            error = message = null;
+            EditorApplication.LockReloadAssemblies();
+            if (apply) AssetDatabase.DisallowAutoRefresh();
+            try
+            {
+                var python = Environment.GetEnvironmentVariable("HCGF_PYTHON") ??
+                    (File.Exists("/opt/homebrew/bin/python3") ? "/opt/homebrew/bin/python3" : "python3");
+                var start = new ProcessStartInfo(python, "Tools/manage_modules.py --editor")
+                {
+                    WorkingDirectory = Root, UseShellExecute = false, CreateNoWindow = true,
+                    RedirectStandardOutput = true, RedirectStandardError = true
+                };
+                start.EnvironmentVariables["HCGF_REQUEST"] = JsonUtility.ToJson(new Request
+                    { modules = additions.ToArray(), token = apply ? preview.token : "" });
+                using var child = Process.Start(start);
+                var errors = child.StandardError.ReadToEndAsync();
+                var output = await child.StandardOutput.ReadToEndAsync();
+                var diagnostic = await errors;
+                while (!child.HasExited) await UniTask.Yield();
+                if (child.ExitCode != 0) throw new InvalidOperationException(diagnostic.Trim());
+                var result = JsonUtility.FromJson<Report>(output);
+                if (!this) return;
+                if (apply)
+                {
+                    OnEnable();
+                    message = "Added " + string.Join(", ", result.added) +
+                        ". Verify Boot, then sync target platforms. Backup: " + result.backup;
+                }
+                else
+                {
+                    preview = result;
+                    scroll = Vector2.zero;
+                }
+            }
+            catch (Exception ex) { preview = null; error = ex.Message; }
+            finally
+            {
+                busy = false;
+                if (apply) AssetDatabase.AllowAutoRefresh();
+                EditorApplication.UnlockReloadAssemblies();
+                if (apply) AssetDatabase.Refresh();
+                if (this) Repaint();
+            }
+        }
+    }
+}

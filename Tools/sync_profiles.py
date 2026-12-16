@@ -22,7 +22,7 @@ SHARED = ('Assets', 'Packages', 'ProjectSettings', 'Sources', 'Tools', 'game-pro
 # Game-specific tools, including custom verification scripts, still synchronize.
 HOST_TOOLS = {
     'creation', 'common', 'verification', 'tests', 'reference_backend',
-    'create_game.py', 'sync_profiles.py', 'upgrade_game.py',
+    'create_game.py', 'sync_profiles.py', 'upgrade_game.py', 'manage_modules.py',
 }
 SDK_PATHS = ('Assets/WX-WASM-SDK-V2', 'Packages/com.bytedance.starksdk',
              'Packages/com.bytedance.starksdk.unitytools')
@@ -92,6 +92,8 @@ def sync(target, root=ROOT, recover=False):
         raise ValueError('Run synchronization from the main project.')
     if (root / '.hcgf/initializing').exists():
         raise ValueError('Finish initialization before synchronizing.')
+    if checked(root, '.hcgf/adding-modules').exists():
+        raise ValueError('Module installation is incomplete.')
     check_sdks(root, 'main')
     parent = checked(root, 'IsolatedProjects/Profiles')
     project = checked(parent, target)
@@ -195,6 +197,8 @@ def sync_all(root=ROOT, add=()):
         raise ValueError('Initialize the main project before syncing.')
     if checked(root, '.hcgf/initializing').exists():
         raise ValueError('Initialization is incomplete.')
+    if checked(root, '.hcgf/adding-modules').exists():
+        raise ValueError('Module installation is incomplete.')
     preferences = checked(root, SELECTION)
     saved = selection(json.loads(preferences.read_text())['targets']) if preferences.exists() else []
     existing = [name for name in TARGETS if (root / 'IsolatedProjects/Profiles' / name / MARKER).is_file()]

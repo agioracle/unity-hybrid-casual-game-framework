@@ -19,6 +19,7 @@ HCGF 使用 Unity **2022.3.62f3**，支持 Android、iOS、微信小游戏和抖
 ## 从这里开始
 
 - [首次运行](Docs/QUICKSTART.zh-CN.md)带你建项、修改首屏文字、创建平台副本并预览升级。[模块选择](Docs/INTRODUCTION.zh-CN.md)说明每个选项实际安装的能力。
+- 初始化后需要新增功能时，在游戏主工程打开 **HCGF → Manage Modules**，按[增量安装指南](Docs/INTRODUCTION.zh-CN.md)预览并应用变更。
 - 跟随[功能开发实战](Docs/FEATURE_COOKBOOK.zh-CN.md)制作计分界面，配合查阅[目录规范](Docs/PROJECT_STRUCTURE.zh-CN.md)、[配置管线](Docs/CONFIG_PIPELINE.zh-CN.md)与[资源管理](Docs/ASSET_AND_YOOASSET_GUIDE.zh-CN.md)。
 - [架构设计](Docs/ARCHITECTURE.zh-CN.md)说明启动、状态、存档和交易边界。开发时可对照 [API 速查](Docs/CHEATSHEET.zh-CN.md)。
 - [验证和恢复](Docs/TROUBLESHOOTING_AND_QA.zh-CN.md)说明回归证据要求。[平台交付](Docs/PLATFORM_SDK_AND_RELEASE.zh-CN.md)列出发布前的接入与验收工作。贡献者和 AI Agent 请先读 [AGENTS.md](AGENTS.md)。

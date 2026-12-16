@@ -65,6 +65,8 @@ python3 Tools/sync_profiles.py
 
 Inspect `IsolatedProjects/Profiles/Android` and `.hcgf/last-sync.json`. After a second sync with no changes, updated and removed counts should be zero. For SDKs see [platform delivery](PLATFORM_SDK_AND_RELEASE.md).
 
+To add capabilities after initialization, open **HCGF → Manage Modules** in the main game. See [incremental installation](INTRODUCTION.md).
+
 ## 5. Optional ad game upgrade
 
 Use the **uninitialized framework checkout of the same generator version** beside a closed game folder `Orbit` with ads and no account. The first command lists changes. The second writes a new sibling folder which must not exist. Omit `--cloud` on both for purchases without cloud progress.

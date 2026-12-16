@@ -65,6 +65,8 @@ python3 Tools/sync_profiles.py
 
 检查 `IsolatedProjects/Profiles/Android` 和 `.hcgf/last-sync.json`。无修改时再次同步，更新与删除数应为零。SDK 接入见[平台交付](PLATFORM_SDK_AND_RELEASE.zh-CN.md)。
 
+初始化后需要新增功能时，在游戏主工程打开 **HCGF → Manage Modules**，按[增量安装指南](INTRODUCTION.zh-CN.md)预览并应用变更。
+
 ## 5. 可选的广告版升级
 
 准备**生成器版本相同的未初始化框架仓库**，与已关闭的广告版游戏目录 `Orbit` 同级。原游戏应有广告且未启用账号。第一条预览，第二条写入尚不存在的同级新目录。仅需内购而不需要云进度时，两条都去掉 `--cloud`。

@@ -13,6 +13,8 @@
   "Assets/Editor/Creation/Tests/HCGF.Project.Editor.Tests.asmdef.meta": "bd308400bdd012a9799592de8552ad73a401398e2390a907fd3531754e336fc6",
   "Assets/Editor/HCGF.Project.Editor.asmdef": "458f0710b6f40bb0f5ac655b56a22e31cd21238b6a3f370427273683af1570ec",
   "Assets/Editor/HCGF.Project.Editor.asmdef.meta": "b2031eb3070c95135f1352aa2ccbabe54a3a60fae60f498691b8059f148e3538",
+  "Assets/Editor/ManageModulesWindow.cs": "8853eddf01c7f571f0c5ceb599478492135ace0501e2a77dadac4d708d0aff27",
+  "Assets/Editor/ManageModulesWindow.cs.meta": "0e19905924d1391f6295737f0a342d9f771624754278aa0429f28c6aea42bfc2",
   "Assets/Editor/Platforms.meta": "473e3a0750bbf5b6ecfda997cfc2182d4fdfd0370e2db72209418143c872df57",
   "Assets/Editor/Platforms/PlatformSyncWindow.cs": "72df5ca95d31ccee4db4c6a484eaeaf6fbbf32e5f51114cb91c2ab3069019f21",
   "Assets/Editor/Platforms/PlatformSyncWindow.cs.meta": "e024f4aeddf9879cd556f617c61672bea1b6e043c69a32086624edd2a8477040",

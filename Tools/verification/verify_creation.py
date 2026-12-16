@@ -157,7 +157,7 @@ def workflow(args, host, logs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mac-player', action='store_true')
-    parser.add_argument('--case', action='append', choices=[*PROJECTS, 'config-menu', 'workflow', 'generated', 'ios'])
+    parser.add_argument('--case', action='append', choices=[*PROJECTS, 'modules', 'config-menu', 'workflow', 'generated', 'ios'])
     parser.add_argument('--sdk-root', type=Path, default=ROOT, help='Parent of SDK donor IsolatedProjects')
     parser.add_argument('--target', choices=TARGETS, help='Limit generated SDK verification to one platform')
     parser.add_argument('--export', action='store_true', help='Verify generated mini-game exports')
@@ -331,10 +331,11 @@ def run(args, directory):
             if case == 'config-menu':
                 config_menu()
                 continue
-            config, modules = PROJECTS[case]
+            if case not in ('host', 'modules'):
+                config, modules = PROJECTS[case]
             if archive:
                 project = initialize_archive(case, config, modules)
-            elif case == 'host':
+            elif case in ('host', 'modules'):
                 project = directory / case
                 project.mkdir()
                 for filename in ('.gitignore', 'LICENSE', 'AGENTS.md', 'README.md', 'README.zh-CN.md'):
@@ -351,6 +352,17 @@ def run(args, directory):
                 for filename in ('README.md', 'README.zh-CN.md'):
                     shutil.copy2(ROOT / 'Samples' / filename, project / 'Samples' / filename)
                 copy_cache(project)
+                if case == 'modules':
+                    subprocess.run([sys.executable, 'Tools/create_game.py', '--id', 'com.test.modules',
+                                    '--module', 'checkin'], cwd=project, check=True)
+                    probe = project / 'Assets/Editor/ManageModulesProbe.cs'
+                    shutil.copy2(TEMPLATES / 'ManageModulesProbe.cs.in', probe)
+                    step = 'modules-apply'
+                    code = launch(project, step, ['-executeMethod', 'ManageModulesProbe.Run'])
+                    log = (logs / (step + '.log')).read_text(errors='replace')
+                    record(step, 'Passed' if not code and 'HCGF module installation verified' in log else 'Failed')
+                    probe.unlink()
+                    probe.with_suffix('.cs.meta').unlink(missing_ok=True)
             else:
                 project = create(case, project_plan('com.hcgf.' + config + stamp, modules, config=config))
             if not archive and case == 'standard':

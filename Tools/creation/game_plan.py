@@ -65,10 +65,15 @@ def resolve_modules(rows, requested, config):
     return [modules[k] for k in selected], reasons
 
 
+def module_source():
+    # Create Game keeps the original kit inputs outside Unity after trimming Assets.
+    return ROOT / 'Tools/creation/offline' if (ROOT / 'game-profile.json').exists() else ROOT
+
+
 def assembly_graph():
     specs, paths, guids = {}, {}, {}
-    for folder in ('Packages/com.hcgf.framework/Runtime', 'Assets/Template/Modules'):
-        for path in sorted((ROOT / folder).rglob('*.asmdef')):
+    for folder in (ROOT / 'Packages/com.hcgf.framework/Runtime', module_source() / 'Assets/Template/Modules'):
+        for path in sorted(folder.rglob('*.asmdef')):
             spec = json.loads(path.read_text())
             key = spec['name']
             guid = re.search(r'^guid: (\w+)', Path(str(path) + '.meta').read_text(), re.M)[1]
@@ -95,7 +100,7 @@ def resolve_assemblies(rows):
     direct = sorted({a for row in rows for a in row['assemblies']})
     graph, paths = assembly_graph()
     assemblies, _ = closure(graph, direct)
-    base = ROOT / 'Assets/Template/Modules'
+    base = module_source() / 'Assets/Template/Modules'
     folders = sorted({paths[k].parent.relative_to(base) for k in assemblies if paths[k].is_relative_to(base)})
     kits = [f.as_posix() for f in folders if not any(p in folders for p in f.parents)]
     return direct, assemblies, kits

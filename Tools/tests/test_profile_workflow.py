@@ -269,6 +269,11 @@ class ProfileWorkflowTests(unittest.TestCase):
                          importlib.util.find_spec('openpyxl'), 'Requires .NET 10 and openpyxl')
     def test_in_place_excel(self):
         self.initialize('--config', 'excel', '--module', 'ads')
+        original = project_files.inventory(self.root, ['Sources', 'Assets/Game/Data', 'Assets/Game/Core'])
+        cmd = [sys.executable, 'Tools/manage_modules.py', '--add', 'iap']
+        preview = json.loads(subprocess.check_output(cmd, cwd=self.root))
+        subprocess.check_output(cmd + ['--apply', preview['token']], cwd=self.root)
+        self.assertEqual(original, project_files.inventory(self.root, ['Sources', 'Assets/Game/Data', 'Assets/Game/Core']))
         source = self.root / 'Sources/ConfigSource'
         self.assertFalse((source / 'JSON').exists())
         self.assertTrue(list((source / 'Luban/Excels').rglob('*.xlsx')))

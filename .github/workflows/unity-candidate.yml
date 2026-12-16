@@ -45,7 +45,7 @@ jobs:
           python3 Tools/verification/verify_cloud_protocol.py
           python3 Tools/verification/verify_combinations.py
           python3 Tools/verification/verify_sample.py
-          python3 Tools/verification/verify_creation.py --case config-menu
+          python3 Tools/verification/verify_creation.py --case config-menu --case modules
           python3 Tools/verification/verify_creation.py --mac-player
           archive="$RUNNER_TEMP/hcgf-$HCGF_VERIFY_RUN.zip"
           git archive --format=zip --prefix="HCGF-$GITHUB_SHA/" --output="$archive" "$GITHUB_SHA"
