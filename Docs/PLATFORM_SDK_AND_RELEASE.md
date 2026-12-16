@@ -1,152 +1,68 @@
-# HCGF Platform SDK Integration & Mini-Game Release Guide
+# Deliver a game to a platform
 
-English | [简体中文](PLATFORM_SDK_AND_RELEASE.zh-CN.md)
+[简体中文](PLATFORM_SDK_AND_RELEASE.zh-CN.md)
 
-Production handbook covering **Native App (iOS / Android) SDK integration**, **isolated WeChat & Douyin Mini-Game build workspaces**, **store/platform review compliance**, and **pre-release checklists**.
+Start by naming the game, target, build configuration and installed capabilities. A build is eligible for release only when each selected capability has evidence on the intended configuration. Keep framework regressions, developer-tool interaction, device results and channel approval separate.
 
----
+## A. Prepare a game target
 
-## 1. Replacing Prototype Mocks on Native Apps (iOS / Android)
+1. In the initialized main game run **HCGF → Sync to Target Platforms → Sync All** with targets closed. Check `.hcgf/last-sync.json` for each result. Open the successful `IsolatedProjects/Profiles/{Android,iOS,WeChat,Douyin}` copy. On first open wait for profile application and recompilation.
+2. Confirm Boot references the matching `Assets/Settings/FrameworkSettings_App.asset` or `FrameworkSettings_MiniGame.asset`. Check game ID, project-specific integrity salt, environment endpoints and runtime adapters. Sync can replace or delete managed files. Keep shared changes in the main game.
+3. Install only the target SDK in its copy. Keep release credentials outside source control. Newly provisioned copies can use an available matching SDK donor. An openable project can still use fallback services. Verify activation before interpreting test results.
 
-`PlatformInstaller` installs host services and ads by default, without registering or initializing IAP. IAA needs no NullIap; IAP-only can use `installAds: false`. Ad mocks remain governed by ReleaseMockPolicy. Purchases require the explicit verified processor; legacy IIapService no longer drives template fulfillment.
-
-Register your concrete SDK adapters at the end of `ConfigureGame(builder)` (in VContainer, the last registration for an interface wins):
-
-### 1.1 Mediation Ads (`IAdProvider` — AppLovin MAX / LevelPlay / AdMob)
-Implement `IAdProvider` only—`AdsService` and `MonetizationService` automatically handle concurrency locks, `AudioInterruptEvent`, cooldowns, `NoAds` entitlements, and analytics:
-```csharp
-builder.Register<AppLovinMaxAdProvider>(Lifetime.Singleton).As<IAdProvider>();
-```
-
-### 1.2 Verified purchases and recoverable fulfillment
-
-See the [Purchases contract](../Packages/com.hcgf.framework/Runtime/Purchases/README.md). Persist intent before dispatch, verify original ownership before fulfillment, commit reward/entitlement mapping/ledger together, then confirm. UI cancellation preserves accepted orders. Keep `RecoverPendingPurchasesAsync(ct)` available after stopping sales.
-
-Keep non-idempotent HTTP POST retries disabled by default. The recovery coordinator replays only an already journaled exact request. Never restore entitlements from an arbitrary string list or infer transaction ownership from the current login/product ID. Production channels are unselected; reference protocol checks do not replace store-sandbox or device acceptance.
-
-### 1.3 Authoritative Server Time (`ITimeService`)
-After backend login returns a server timestamp, call:
-```csharp
-_time.SyncServerTime(loginResp.serverUtcSeconds);
-```
-`SystemTimeService` immediately switches from `DateTimeOffset.UtcNow` to monotonic `Time.realtimeSinceStartupAsDouble`, preventing device clock tampering on stamina regen and daily check-ins.
-
----
-
-Use **HCGF → Sync to Target Platforms → Sync All** for game copies under `IsolatedProjects/Profiles/<platform>`. The separate paths and scripts below are for Classic regression.
-
-## 2. Isolated WeChat & Douyin Mini-Game Workspace Workflow
-
-### Why Isolation Is Mandatory
-WeChat (`WX-WASM-SDK-V2`) and Douyin (`com.bytedance.starksdk`) both inject global WebGL templates, `.jslib` bridges, and custom build hooks that **overwrite and break each other** if imported into the same Unity project.
-
-### Directory Layout & One-Command Sync
-Keep trunk (`Assets/` + `Packages/`) 100% free of mini-game SDKs, and maintain dedicated isolated projects under `IsolatedProjects/` (ignored by `.gitignore`):
-
-```text
-<RepoRoot>/
-├── Packages/com.hcgf.framework/           # Authoritative Tier 1 source
-├── Assets/{Game,Template,Settings}/       # Authoritative Tier 2 & Tier 3 source
-├── Tools/sync_isolated_projects.sh        # One-way sync script (preserves platform SDKs!)
-└── IsolatedProjects/
-    ├── WeChatMiniGame/                    # Imports WX-WASM-SDK-V2 (.unitypackage / UPM) ONLY
-    └── DouyinMiniGame/                    # Imports com.bytedance.starksdk + unitytools ONLY
-```
-
-After trunk changes, generate and review a sync plan, then apply its exact file hashes. The script no longer overwrites isolated projects immediately. SDKs, caches and platform verification directories remain independent; overwritten files are backed up.
-
-```bash
-python3 Tools/verify_minigames.py plan-sync --keep-settings --plan /tmp/hcgf-sync.json
-# Review changes first; changed source/target inputs invalidate this plan
-python3 Tools/verify_minigames.py apply-sync --plan /tmp/hcgf-sync.json
-python3 Tools/verify_minigames.py test
-python3 Tools/verify_minigames.py validate
-python3 Tools/verify_minigames.py export --fresh
-```
-
-SDK regressions use the game under Samples/Classic with shared framework and kits. Use `--keep-settings` to preserve existing platform settings and save salts. Review settings migrations separately. `--fresh` copies the project into a new verification folder to avoid cached WASM. Read output in report.json for the actual build path.
-
-Select one platform with `--target wechat|douyin`. The runner checks Unity version, Editor ownership, SDK isolation and sync paths; it never deletes locks or stops user Editors. A stale lock is left for Unity to handle only after both process and open-file checks rule out an owner. Missing XML, zero tests, skipped tests and failures cannot pass. JSON reports and logs live in `IsolatedProjects/VerificationLogs/`. PlayMode uses injected temporary storage without clearing device PlayerPrefs; dedicated adapter tests cover SDK storage. SDK exports have separate reports; developer-tool runtime checks still require separate acceptance.
-
----
-
-### Verify generated projects
-
-Run `python3 Tools/verify_generated_platforms.py --export`. This copies each provisioned SDK separately into a new economy and quests project. It applies the generated profile, runs SDK tests, PlayMode and asset checks, then exports locally. Evidence is under `IsolatedProjects/Generated-*/IsolatedProjects/VerificationLogs`. Use `--target wechat` or `--target douyin` for one platform. New Douyin projects pin Newtonsoft Json 3.2.1 for the tested SDK editor tools on first import.
-
-With iOS Build Support and Xcode installed, run `python3 Tools/verify_ios_project.py` to export and compile an unsigned arm64 Release application. New iOS projects target at least iOS 15 because Xcode 27.1 rejects Unity 2022's iOS 12 default. The iOS postprocessor unlinks the managed HCGF source package if Unity misidentifies it as a native framework. It leaves native frameworks and files on disk intact. No installation, signing or upload is performed.
-
-## 3. Platform Review & Store Compliance Redlines
-
-### 3.1 WeChat Mini Game (微信小游戏) Review Checklist
-1. **First Subpackage `< 4 MB`**: Keep `Boot.unity` minimal (`Main Camera` + `GameLifetimeScope`), `Assets/Resources/` empty, and enable WASM code splitting / subpackage data loading (`assetLoadType = 1` or CDN streaming) in the WeChat Exporter.
-2. **Top-Right Capsule Button Clearance**: Every top-bar HUD (`Coins`, `Pause`, `Settings`) MUST sit inside a `SafeAreaFitter` container (`WeChatPlatformService.GetSafeArea()` automatically insets below `WX.GetMenuButtonBoundingClientRect().bottom + 4px`).
-3. **Memory Ceiling (`<= 256 MB` Initial Heap)**: `PlatformBuildMenu.SwitchToWeChatMiniGame()` sets `PlayerSettings.WebGL.memorySize = 256`. Test low-memory shedding on iPhone devices before submission.
-
-### 3.2 Douyin Mini Game (抖音小游戏) Mandatory Review Requirements
-ByteDance reviewers **reject** Douyin Mini Game submissions that omit or mis-implement these two platform features:
-1. **Sidebar Revisit Reward (`ISidebarService` — 侧边栏复访必接)**:
-   - Show a "Sidebar Reward" button in Lobby when `_sidebar.IsSupported` is `true`.
-   - When `!_sidebar.LaunchedFromSidebar`, guide the user with a button calling `await _sidebar.NavigateToSidebarAsync(OpenToken)`.
-   - When `_sidebar.LaunchedFromSidebar` is `true` (checked on `OnOpenAsync` and `AppPauseEvent(false)`), unlock the daily reward claim button!
-2. **Gameplay Video Recorder Sharing (`IGameRecorderService` — 录屏分享要求)**:
-   - Call `_recorder.StartRecording(120)` when entering gameplay and `_recorder.StopRecording()` on level end (`GameplayState` already wires this).
-   - Douyin requires recorded clips to be **at least 3 seconds long**; if a level finishes in `< 3s`, hide the "Share Video" button (`_recorder.HasRecordedClip` + elapsed duration check) or prompt the user cleanly instead of failing silently.
-
----
-
-## 4. Final Pre-Release Go-Live Checklist
-
-- [ ] **Unique Save Salt**: Changed `SaveSettings.integritySalt` in both `FrameworkSettings_App.asset` and `FrameworkSettings_MiniGame.asset` from `"hcgf-change-me-per-game"` to a project-unique secret.
-- [ ] **Zero Guardrail Errors**: `HCGF -> Validate Mini-Game Assets` reports **`0 error(s), 0 warning(s)`**.
-- [ ] **Single Boot Scene**: `File -> Build Settings` has **only** `Assets/Game/Scenes/Boot.unity` enabled.
-- [ ] **All Tests Green**: `HCGF.Tests`, `HCGF.Template.Tests`, `Game.Tests`, and `Game.Tests.PlayMode` pass with `0` failures.
-- [ ] **Ad Unit IDs Populated**: `PlatformSettings.rewardedAdUnitId`, `interstitialAdUnitId`, and `rewardedPlacements` contain production ad unit IDs (not test/empty IDs).
-- [ ] **GM Overlay Stripped**: Export with `Development Build` **unchecked** so `HCGF.Template.Debug` compiles to `NullDebugCommandRegistry` (`0` UI overhead).
-
-### Export and interaction evidence
-
-`export` uses each isolated project's existing platform BatchExporter; missing exporters report Blocked. WeChat uses `-quit`; the async Douyin entry point exits itself. Reports capture source hashes within the sync scope, exporter hash, logs and key artifact hashes/sizes. Missing or stale WASM/data cannot pass. Refresh developer tools and verify runtime behavior after export. The command exports local test builds only; it does not upload.
-
-See the [QA guide](TROUBLESHOOTING_AND_QA.md) for Unity-canvas interaction troubleshooting and evidence collection.
-
-The runner defaults `--timeout-seconds` to 1800 per Unity process. Timeout terminates only its own child and leaves lock files intact; timeout, interruption and mid-run preflight failures cannot pass.
-
-
-## Support scope and release gates
-
-This records the verification baseline on 2026-12-08, not production approval. Production identity/cloud and payment providers remain unselected. Missing environments remain Blocked/NotRun; relabeling commitments as experimental does not remove release requirements.
-
-Pinned dependencies: Unity 2022.3.62f3, UniTask 2.5.10, VContainer 1.17.0, YooAsset 2.3.18, R3 NuGet 1.3.1 and R3.Unity Git commit `a8d5fb3c2d0afd124223084e94c9e0ee73497510`. `Tools/verify_dependencies.py` checks manifest/lock agreement, full Git hashes, NuGet and key GUIDs. Upgrades require behavior and serialization impact review.
-
-| Scope | Local evidence | Still required before release |
+| Target | Inspect | Acceptance path |
 |---|---|---|
-| Core / minimal Bootstrap | Physically trimmed project compiles and boots without UI/Config/Network implementations | Target IL2CPP and device validation |
-| IAA | No purchase/login/cloud initialization; trimmed project passes | Production ad configuration/provider and device behavior |
-| IAP-only | No ad implementation; separate entitlements and purchases pass | Selected store ownership, recovery, confirmation and refund sandbox |
-| LiveOps | No UI dependency; independent composition passes | Game rules and target-device acceptance |
-| Hybrid | Local faults and real HTTP/SQLite cloud/migration/purchase/authority integration | Production authentication/backend, devices, historical asset admission and order reconciliation |
-| WeChat / Douyin mini games | Separate SDK projects, tests, asset guards, High Stripping exports and IDE interaction | Real-device networking/lifecycle/minimum performance and commercial capabilities |
-| Native iOS / Android | Shared kernels and SDK-free compositions; no native release/store acceptance | Toolchains, production SDKs, devices and store sandboxes |
-| Subscription auto-renewal | Not an implemented commitment | Separate renewal, grace-period, revocation and platform protocol design |
+| Android | Android Build Support, IL2CPP, package identity and signing | Install release candidate, update over previous build, background and resume. |
+| iOS | iOS Build Support, Xcode, deployment target 15.0+ in generated projects | Compile arm64, verify signing, install on device and exercise store sandbox when needed. |
+| WeChat | WebGL, `Assets/WX-WASM-SDK-V2`, `Wx.asmdef` | Verify WeChat profile and SDK detection, then export and open in WeChat tools. |
+| Douyin | WebGL, `Packages/com.bytedance.starksdk`, `TTSDK.asmdef` | Verify Douyin profile, local Stark settings and SDK detection. Inspect the export in Douyin tools. |
 
-Source and isolated Unity CI have passed: 213 EditMode, 4 PlayMode and 27 HTTP protocol checks per platform, five physical compositions, asset/DI and contract checks, and High Stripping exports. The 34 backend tests include 10 independent-process HTTP scenarios covering disconnect, restart, refunds and idempotent recovery. Version and remote evidence links are in the [API baseline](../Tools/contracts/api-baseline.json); compatibility policy is in the [architecture guide](ARCHITECTURE.md). CI establishes simulated integration behavior, not real-provider certification.
+The [profile code](../Packages/com.hcgf.framework/Editor/PlatformBuildMenu.cs) selects `HCGF_WECHAT_MINIGAME` or `HCGF_DOUYIN_MINIGAME`. The corresponding `HCGF_WECHAT_SDK_INSTALLED` or `HCGF_DOUYIN_SDK_INSTALLED` follows SDK detection. Investigate missing assemblies instead of forcing defines. Douyin copies use Newtonsoft Json 3.2.1. The copier omits the separate UnityTools package for TTSDK 6.2.0 and later. Keep `StarkBuilderSetting.asset` and its .meta local.
 
-Developer tools verified Home→Gameplay→Result→Home on both platforms, plus WeChat attack/pause/resume. WeChat showed 0 errors / 17 warnings; Douyin had no new errors and 10 existing startup/graphics warnings. Douyin pause has not passed acceptance. IDE interaction and CI exports are separate evidence: successful export cannot replace interaction, device or store acceptance.
+The current mini-game settings are High stripping, engine stripping, single-thread WebGL, ExplicitlyThrownExceptionsOnly, 256 MB initial memory, Unity compression and data caching disabled. Validate the converted artifact. Keep Unity callbacks on the PlayerLoop. Exercise hide/show, capsule safe area, storage quota, denied permissions, weak network, low memory and a terminated session.
 
-Before release, integrate real login-code exchange and credential refresh; verify store ownership, delayed approval, recovery/confirmation, refunds/revocation and historical-order mapping. Complete cross-device migration/cloud/authority checks and platform callback-thread acceptance. Historical IAA assets need explicit admission/conversion policy before entering authoritative economics. Auto-renewing subscriptions are not implemented. Replace starter salts, ad IDs and production configuration. Only installed capabilities impose their corresponding release gates; IAA does not need a purchase backend.
+## B. Verify framework SDK integration
 
-### Capacity and performance budgets
+Use an uninitialized checkout with the macOS Unity Hub editor. The dedicated, closed SDK projects are `IsolatedProjects/WeChatMiniGame` and `IsolatedProjects/DouyinMiniGame`. Provision the matching SDK plus `Assets/MiniGameVerification/Editor` tests and exporter for each. The [exporter sources](../Tools/verification/platforms/exporters) live outside runtime code. Never put both SDKs in one editor project.
 
-These are candidate targets. Minimum devices, operating systems and platform runtimes are unspecified, so they are neither measured results nor frozen budgets. Declare supported hardware and network conditions after measurement.
+For routine sample verification use disposable copies. Add `--sdk-root /path/to/parent` to select the directory containing `IsolatedProjects`. Add `--export` for a temporary mini-game export or `--keep-project` to retain the workspace. The iOS route exports and compiles an unsigned Release app.
 
-| Metric | Candidate budget/rule | Measurement |
-|---|---|---|
-| Business snapshot | 64 KiB representative synthetic sample; target ≤256 KiB | Serialization/signing/real persistence/peak allocations; permanent order growth needs capacity alerts and backend archival policy |
-| Individual stored record | Never exceed selected `SnapshotStoreCapabilities.MaxRecordBytes` | Reject before state installation/channel dispatch; count A/B/import/owner records against total platform quota |
-| Synchronous/pause save | Minimum-device p95 ≤20 ms, p99 ≤40 ms | ≥100 actual platform writes; cached readback or Editor averages do not qualify |
-| UI/state GC | No extra allocation in warmed routine Tick; macro-transition leases return to baseline | Ten full cycles; pools/scenes/UI/audio/assets and peak memory |
-| Shutdown | Drain accepted work; retain ownership on fault | Default FSM exit deadline 10 s, entry 60 s, explicitly configurable; OS termination cannot guarantee async drainage |
-| Package/startup | Project main-package target <4 MB; minimum-device cold first-screen target <3 s | Final platform subpackage/CDN output and device timing; raw WASM total size is not main-package size |
+```sh
+python3 Tools/verification/verify_sample.py --target wechat
+python3 Tools/verification/verify_sample.py --target douyin
+python3 Tools/verification/verify_sample.py --target ios
+python3 Tools/verification/verify_creation.py --case generated
+python3 Tools/verification/verify_creation.py --case workflow
+python3 Tools/verification/verify_creation.py --case ios
+```
 
-Reports record platform, source/dependency/tool versions, artifact hashes, device/network, sample counts and percentiles. Simulated storage, Editor averages, internal mocks and Blocked/NotRun results cannot approve production release.
+For persistent verification projects use a reviewed sync. Run these commands from the framework root. Use a unique plan filename for each review.
+
+```sh
+runner=Tools/verification/platforms/minigames.py
+python3 "$runner" check
+python3 "$runner" plan-sync --plan /tmp/hcgf-review.json
+```
+
+Inspect target, path and before/after hashes. A null after value deletes a file. The plan takes framework and kit code from the root, game, settings and link.xml from Samples. Generate with `--keep-settings` when retaining the two existing framework presets. Candidate CI compares the default plan without this flag. Resolve drift deliberately.
+
+Only apply the exact authorized plan. Changed inputs require a new review. After tests and validation pass, `export --fresh` creates isolated build inputs and keeps builds under the new export report directory. Use its output path in the IDE.
+
+```sh
+python3 "$runner" apply-sync --plan /tmp/hcgf-review.json
+python3 "$runner" test
+python3 "$runner" validate
+python3 "$runner" export --fresh
+```
+
+## C. Release decision
+
+- Inspect `game-profile.json` simulations and [the build checks](../Packages/com.hcgf.framework/Editor/MiniGameAssetValidator.cs). Replace all active mock providers and test IDs before retiring DevelopmentAdapterGuard. Verify a non-development build uses the intended adapters. Reject default or empty integrity salts.
+- Ads require real placements, readiness, cancellation and duplicate callback tests. An offline ad-only game does not require a purchase backend. Store builds require authenticated owner binding, verified fulfillment, delayed approval, restore, retries, confirmation, refunds and revocation in the selected sandbox. Auto-renewing subscriptions need a separate design.
+- For online features verify platform login code exchange, credential refresh, same-platform device conflicts, guest import, account switches and lost responses against the actual backend. Never import legacy balances into an authoritative economy without an explicit acceptance policy.
+
+### Candidate budgets to measure
+
+Use the lowest supported device. Target a mini-game main package below 4 MB and cold first screen below 3 s. Measure 64 KiB representative and 256 KiB stress snapshots. Fit each record within `SnapshotStoreCapabilities.MaxRecordBytes` and budget for both slots, migration and order history. Over at least 100 real writes target synchronous save p95 ≤ 20 ms and p99 ≤ 40 ms. After warm-up inspect recurring allocations and retained handles over ten game loops.
+
+Record commit, target, SDK and tool versions, artifact hash, device, network, sample count, results and unresolved risks. These budgets are targets. Only measured evidence can support sign-off. [QA scenarios](TROUBLESHOOTING_AND_QA.md).

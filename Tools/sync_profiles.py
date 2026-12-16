@@ -5,18 +5,25 @@ import json
 from pathlib import Path
 import re
 import shutil
+import sys
 import tempfile
 import time
 
-from create_game import ROOT, TARGETS, prepare_platform, publish
-from project_files import atomic_copy, checked, commit, inventory, restore, sha
-from verify_generated_platforms import SDK_INPUTS, copy_sdk_input
-from verify_minigames import preflight, Blocked
+sys.dont_write_bytecode = True
+from creation.generator import ROOT, TARGETS, prepare_platform, publish
+from common.project_files import atomic_copy, checked, commit, inventory, restore, sha
+from common.platform_sdk import Blocked, sdk_inputs, copy_sdk_input, preflight
 
 MARKER = '.hcgf-profile.json'
 SELECTION = 'game-platforms.json'
 SHARED = ('Assets', 'Packages', 'ProjectSettings', 'Sources', 'Tools', 'game-profile.json', SELECTION,
           '.gitignore', 'LICENSE', 'README.md', 'README.zh-CN.md')
+# Only the framework's own maintenance inputs stay on the authoring machine.
+# Game-specific tools, including custom verification scripts, still synchronize.
+HOST_TOOLS = {
+    'creation', 'common', 'verification', 'tests', 'reference_backend',
+    'create_game.py', 'sync_profiles.py', 'upgrade_game.py',
+}
 SDK_PATHS = ('Assets/WX-WASM-SDK-V2', 'Packages/com.bytedance.starksdk',
              'Packages/com.bytedance.starksdk.unitytools')
 STARK_SETTINGS = 'Assets/Editor/StarkBuilderSetting.asset'
@@ -76,7 +83,7 @@ def provision(root, stage, target):
     if target not in DONORS or not (root / 'IsolatedProjects' / DONORS[target]).is_dir():
         return
     source = preflight(root, target.lower())
-    for name in SDK_INPUTS[target.lower()]:
+    for name in sdk_inputs(source, target.lower()):
         copy_sdk_input(source, stage, name)
 
 
@@ -118,7 +125,12 @@ def sync(target, root=ROOT, recover=False):
 
     with tempfile.TemporaryDirectory(dir=parent, prefix='.profile-') as tmp:
         stage = Path(tmp) / target
-        source = inventory(root, SHARED)
+        shared = [name for name in SHARED if name != 'Tools']
+        tools = checked(root, 'Tools')
+        if tools.is_dir():
+            shared.extend(path.relative_to(root) for path in tools.iterdir()
+                          if path.name not in HOST_TOOLS and path.name != '__pycache__')
+        source = inventory(root, shared)
         for name in source:
             path = stage / name
             path.parent.mkdir(exist_ok=True, parents=True)

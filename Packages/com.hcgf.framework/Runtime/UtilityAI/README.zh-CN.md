@@ -39,4 +39,4 @@ public sealed class MoveChoice : UtilityActionBase<float>
 
 ## 验证
 
-参见 [实现](UtilityReasoner.cs) 和 [测试](../../Tests/UtilityAI/UtilityAITests.cs)。在 HCGF 仓库根目录运行 `python3 Tools/verify_combinations.py --case utility-ai` 验证单独裁剪。游戏示例位于 `Assets/Game/Features/Gameplay/Scripts/Simulation/Forager.cs`。
+参见 [实现](UtilityReasoner.cs) 和 [测试](../../Tests/UtilityAI/UtilityAITests.cs)。在 HCGF 仓库根目录运行 `python3 Tools/verification/verify_combinations.py --case utility-ai` 验证单独裁剪。游戏示例位于 `Assets/Game/Features/Gameplay/Scripts/Simulation/Forager.cs`。

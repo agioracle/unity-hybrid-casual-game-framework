@@ -10,7 +10,7 @@
 
 结果携带 migrationId。`PendingRecovery` 保留证据，刷新凭据后继续恢复；模型安装或 schema 失败后需要修复并重启。写入不明、网络丢失、取消、回执不匹配和查询缺失均不会开放源写入。迁移元数据复用快照容量预算，超限时在发送前拒绝或保留既有冻结。客户端不将本地文件或 HMAC 当作匿名余额可信证明。
 
-`Tools/reference_backend/server.py` 是可运行的本机回环 SQLite 协议示例，身份签发仅供测试。`python3 Tools/verify_cloud_protocol.py` 在两个隔离 SDK 工程中执行真实 UnityWebRequest 协议验证并保存证据，独立于确定性的 Unity 故障测试。生产认证、提供者令牌、云部署、商店验单和真机网络验收仍是集成工作；参考后端不是生产服务。
+`Tools/reference_backend/server.py` 是可运行的本机回环 SQLite 协议示例，身份签发仅供测试。`python3 Tools/verification/verify_cloud_protocol.py` 在两个隔离 SDK 工程中执行真实 UnityWebRequest 协议验证并保存证据，独立于确定性的 Unity 故障测试。生产认证、提供者令牌、云部署、商店验单和真机网络验收仍是集成工作；参考后端不是生产服务。
 
 
 ## 普通登录、切换与退出

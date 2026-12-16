@@ -39,4 +39,4 @@ At distance 12, chase scores 0.6 and the example returns 1. At distance 4, idle 
 
 ## Verification
 
-See [implementation](UtilityReasoner.cs) and [tests](../../Tests/UtilityAI/UtilityAITests.cs). Run `python3 Tools/verify_combinations.py --case utility-ai` in the HCGF repository for the standalone composition. The game example lives in `Assets/Game/Features/Gameplay/Scripts/Simulation/Forager.cs`.
+See [implementation](UtilityReasoner.cs) and [tests](../../Tests/UtilityAI/UtilityAITests.cs). Run `python3 Tools/verification/verify_combinations.py --case utility-ai` in the HCGF repository for the standalone composition. The game example lives in `Assets/Game/Features/Gameplay/Scripts/Simulation/Forager.cs`.

@@ -57,7 +57,7 @@ namespace Game.Editor
             }
             try
             {
-                catalog = JsonUtility.FromJson<Catalog>(File.ReadAllText(Path.Combine(Root, "Tools/game_modules.json")));
+                catalog = JsonUtility.FromJson<Catalog>(File.ReadAllText(Path.Combine(Root, "Tools/creation/game_modules.json")));
                 if (catalog?.modules == null || catalog.modules.Length == 0)
                     throw new InvalidDataException("Missing module definitions.");
             }
@@ -224,7 +224,7 @@ namespace Game.Editor
                 };
                 var python = Environment.GetEnvironmentVariable("HCGF_PYTHON") ??
                     (File.Exists("/opt/homebrew/bin/python3") ? "/opt/homebrew/bin/python3" : "python3");
-                var start = new ProcessStartInfo(python, "Tools/init_game.py --editor" + (resolveOnly ? " --resolve" : create ? "" : " --preview"))
+                var start = new ProcessStartInfo(python, "Tools/create_game.py --editor" + (resolveOnly ? " --resolve" : create ? "" : " --preview"))
                 {
                     WorkingDirectory = Root, UseShellExecute = false, CreateNoWindow = true,
                     RedirectStandardError = true, RedirectStandardOutput = true

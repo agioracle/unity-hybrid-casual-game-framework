@@ -37,4 +37,4 @@ These are pre-release API/SPI additions: custom `IGameObjectPool` and `ISceneSer
 
 Custom pools issue `GameObjectRental` through `IGameObjectRentalOwner`. The owner must validate pool, instance, active state and generation atomically; only the first return succeeds. Never reuse a generation for the same instance. Delayed callbacks retain the original rental. `AssetLease.Asset` throws after disposal; disposal remains idempotent.
 
-A custom backend can use `Tools/create_trimmed_module.py CustomAssets <new-directory>`. Register `IAssetService`, optionally provide `ISceneService`, then use `AssetServicesInstaller` for pooling, preload and memory management. Full projects keep `AssetsInstaller`.
+Verify this trimmed configuration with `python3 Tools/verification/verify_combinations.py --case custom-assets`. Register `IAssetService`, optionally provide `ISceneService`, then use `AssetServicesInstaller` for pooling, preload and memory management. Full projects keep `AssetsInstaller`.

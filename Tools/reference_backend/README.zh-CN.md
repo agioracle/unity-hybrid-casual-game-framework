@@ -39,7 +39,7 @@ Unity 云、迁移、普通账号切换和购买协调器已实现并通过回�
 - POST `/v1/purchases/confirm`：`{transactionId}` 或 `{observation}`；参考渠道要求服务端已经持久发货。
 - GET `/v1/authority`：完整权威镜像。POST `/v1/authority/spend`：`{operationId,baseRevision,action:"buy_life"}`，同事务扣 10 coins 并加 1 life；重复请求返回原结果，旧版本返回 Conflict，禁止客户端指定扣款或奖励数额。
 
-`python3 Tools/verify_cloud_protocol.py` 执行真实 UnityWebRequest→HTTP→SQLite 集成，包括迁移后的购买、服务端已发货但响应丢失、重启补发镜像、确认和消费冲突。测试适配器仅位于 Editor 测试程序集。通用 AuthoritativeOperations、完整镜像退款/撤销核对与丢回执恢复已纳入参考协议；生产验单和真机验收仍待完成。
+`python3 Tools/verification/verify_cloud_protocol.py` 执行真实 UnityWebRequest→HTTP→SQLite 集成，包括迁移后的购买、服务端已发货但响应丢失、重启补发镜像、确认和消费冲突。测试适配器仅位于 Editor 测试程序集。通用 AuthoritativeOperations、完整镜像退款/撤销核对与丢回执恢复已纳入参考协议；生产验单和真机验收仍待完成。
 
 客户端已接入云同步、匿名迁移、普通登录/退出、购买与 AuthoritativeOperations 的参考 HTTP 协议。后端仍是测试实现；真实 code 交换、商店验单、历史归属核对和跨设备验收未完成。支持范围和待验收项见[发布指南](../../Docs/PLATFORM_SDK_AND_RELEASE.zh-CN.md)，复现入口见[QA 指南](../../Docs/TROUBLESHOOTING_AND_QA.zh-CN.md)。
 

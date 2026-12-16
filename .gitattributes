@@ -56,10 +56,12 @@
 *.cubemap filter=lfs diff=lfs merge=lfs -text
 *.unitypackage filter=lfs diff=lfs merge=lfs -text
 
-# Retain upstream NuGet documentation bytes. Existing blobs include CRLF;
-# forcing LF makes a fresh checkout dirty before CI has run any command.
-Assets/Packages/**/*.xml -text
-Assets/Packages/**/PACKAGE.md -text
-
 # Preserve the pinned offline Luban distribution byte-for-byte.
 Sources/ConfigSource/Luban/Tools/** -text
+
+# Keep NuGet inputs byte-identical across the host and sample, including upstream CRLF.
+**/Assets/Packages/**/*.TXT -text
+**/Assets/Packages/**/*.nuspec -text
+
+# Both projects use the same existing Git blob, including on LFS-enabled checkouts.
+**/Assets/Game/Art/Fonts/DouyinSansBold.ttf -filter -diff -merge -text

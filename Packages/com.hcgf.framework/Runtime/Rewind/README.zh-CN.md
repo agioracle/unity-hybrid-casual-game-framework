@@ -50,4 +50,4 @@ public static class PositionHistory
 
 ## 验证
 
-参见 [实现](RewindTimeline.cs) 和 [测试](../../Tests/Rewind/RewindTests.cs)。在 HCGF 仓库根目录运行 `python3 Tools/verify_combinations.py --case rewind`。组合示例位于 `Assets/Game/Features/Gameplay/Scripts/Simulation/` 下的 LocalHistory 和 RewindExample。
+参见 [实现](RewindTimeline.cs) 和 [测试](../../Tests/Rewind/RewindTests.cs)。在 HCGF 仓库根目录运行 `python3 Tools/verification/verify_combinations.py --case rewind`。组合示例位于 `Assets/Game/Features/Gameplay/Scripts/Simulation/` 下的 LocalHistory 和 RewindExample。

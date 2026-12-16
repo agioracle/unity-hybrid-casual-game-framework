@@ -10,7 +10,7 @@ Applied ordering is: persist the terminal source receipt → stage target snapsh
 
 Results expose the migration ID. `PendingRecovery` retains evidence; refresh credentials and resume, or restart after a model-install/schema failure. The source stays blocked on unknown persistence, network loss, cancellation, mismatched receipts and missing queries. Migration metadata uses the existing snapshot budget; oversized records fail before dispatch or retain the existing freeze. The client does not claim that local files or HMAC make guest balances authoritative.
 
-`Tools/reference_backend/server.py` is a runnable loopback SQLite protocol example with test-only identity issuance. `python3 Tools/verify_cloud_protocol.py` runs actual UnityWebRequest protocol checks in both isolated SDK projects and records evidence. It is separate from deterministic Unity fault tests. Production authentication, provider tokens, cloud hosting, store receipt verification and device/network acceptance remain integration work; the reference backend is not a production service.
+`Tools/reference_backend/server.py` is a runnable loopback SQLite protocol example with test-only identity issuance. `python3 Tools/verification/verify_cloud_protocol.py` runs actual UnityWebRequest protocol checks in both isolated SDK projects and records evidence. It is separate from deterministic Unity fault tests. Production authentication, provider tokens, cloud hosting, store receipt verification and device/network acceptance remain integration work; the reference backend is not a production service.
 
 
 ## Ordinary login, switching and logout

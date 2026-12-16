@@ -464,14 +464,17 @@ def main():
     action.add_argument('--check', action='store_true')
     action.add_argument('--source-dir', action='store_true', help='Print the active source directory without generating outputs.')
     parser.add_argument('--bindings', action='store_true', help='Include expected Unity field and asset paths in the report.')
+    if (ROOT / 'Samples/Sources/ConfigSource').is_dir():
+        parser.add_argument('--sample', action='store_true', help='Use the reference game sources and outputs.')
     args = parser.parse_args()
+    project = ROOT / 'Samples' if getattr(args, 'sample', False) else ROOT
     try:
         if args.source_dir:
-            mode, _ = inputs(ROOT / SOURCE)
+            mode, _ = inputs(project / SOURCE)
             print('JSON' if mode == 'json' else 'Luban/Excels')
             return 0
         report = {'bindings': []} if args.bindings else {}
-        drift = generate(ROOT, args.check, report.get('bindings'))
+        drift = generate(project, args.check, report.get('bindings'))
         report.update(status='Drift' if args.check and drift else 'Passed', changed=drift)
         print(json.dumps(report, ensure_ascii=False))
         return 1 if args.check and drift else 0

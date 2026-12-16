@@ -1,49 +1,28 @@
 ---
 name: hcgf-feature-scaffold
-description: >-
-  Scaffolds or refactors vertical game feature slices (Model, Domain Service, Passive View, Presenter,
-  Game.Core contracts, and EditMode unit tests) in HCGF projects. Use whenever the user asks to add a
-  new gameplay or meta-game feature, UI screen, popup, shop, upgrade, or progression system under Assets/Game/.
+description: Build or extend an HCGF game feature, presenter, gameplay state or reward flow in an initialized game or Samples. Use for 新增玩法、界面、状态、任务或奖励 and tracing DI or UI wiring.
 ---
 
-# HCGF Feature Scaffolding Runbook
+# Deliver a vertical feature
 
-Follow this procedure whenever adding or modifying a vertical feature slice under `Assets/Game/Features/<FeatureName>/`.
+Read [project rules](../../../AGENTS.md) and [the score walkthrough](../../../Docs/FEATURE_COOKBOOK.md). Resolve paths relative to the active Unity project.
 
-## 1. Pre-Flight Context Check
+## Choose the owner
 
-1. Read [Docs/CHEATSHEET.md](../../../Docs/CHEATSHEET.md) for `BootOrder`, `UILayer` settings, and built-in `struct` events.
-2. Read [Docs/FEATURE_COOKBOOK.md](../../../Docs/FEATURE_COOKBOOK.md) (Recipe 1) for canonical C# templates.
+- Inspect `game-profile.json`, `.hcgf-profile.json`, asmdefs and GameLifetimeScope. Target copies receive shared edits through sync. For a demonstration use `Samples/Assets/Game`. Leave the uninitialized root unchanged unless the task explicitly changes the starter.
+- Name the user action, success state, rejection path and lifetime. Find a comparable feature in the same game. The starter has Startup. The sample includes Home, Gameplay, Result, Shop, HeroUpgrade and LiveOps.
+- Check actual service installation and readiness. A selected assembly can contain inactive services. Never rerun Create Game to add a feature.
 
-## 2. File Placement & Peer Isolation Rules
+## Make one path work end to end
 
-- **Directory Layout**:
-  - Standard feature (`<= 6` scripts): `Assets/Game/Features/<FeatureName>/Scripts/` + `Prefabs/` (omit `Prefabs/` if logic-only).
-  - Shared contracts/events needed by `>= 2` sibling features (e.g., `Home` opening `<FeatureName>`): place interfaces and `readonly struct` events in `Assets/Game/Core/Contracts/` (`Game.Core.asmdef`) and wire navigation in `Assets/Game/Bootstrap/GameFlowNavigator.cs`.
-  - **Hard Rule**: Never add `using Game.Features.<OtherSibling>;` inside any file under `Assets/Game/Features/<FeatureName>/` (enforced by `GameEditModeTests.PeerFeatures_HaveZeroCrossSiblingNamespaceReferences`).
+1. Place rules and data in `Assets/Game/Features/<Name>/Scripts/`. Extract only genuinely shared contracts into Game.Core. Check asmdef references in both directions before adding one. Use an existing domain service for routine actions. Avoid a second state machine for a popup.
+2. For persistence register a unique SaveKey, initialize after load, mutate DTOs and expose read-only projections. For a claim prepare the flag, cost, quest changes and reward in one SaveBatch with a stable claim ID. Inspect every commit. On PendingRecovery retain the original operation and recover before accepting a repeat.
+3. For a screen wire a passive ViewBase with serialized controls, safe area, Canvas, CanvasGroup and GraphicRaycaster. Bind inputs in OnBind with Bindings and observations in OnOpenAsync with OpenBindings. Capture OpenToken before awaiting. Keep operations with observed commercial effects owned by the service.
+4. Check the asset path. The starter's LocalAssets has a specific startup guard. Add a reachable address and prefab reference as in the walkthrough. In Samples update the serialized catalog. For YooAsset check collector address and lease lifetime. Keep GUIDs paired.
+5. In the composition root register services, presenters or states before use. Annotate injected parameterized constructors directly for IL2CPP. Use typed window arguments. Schedule lifecycle transitions with DeferStateChange. Keep the existing entry and Boot scene unless replacing the flow deliberately.
 
-## 3. Implementation Checklist (Anti-Overengineering & IL2CPP Safety)
+## Prove it
 
-1. **Model (`SaveableModel<TDto>`)**:
-   - Declare `[Serializable]` DTO with `public int version = 1;`.
-   - Set a globally unique, non-empty `SaveKey` (e.g., `"game.<snake_name>"`).
-   - Expose `ReadOnlyReactiveProperty<T>` publicly; mutate ordinary data through `Mutate(data => ...)` (automatic revision/dirty). Prepare related claims/rewards/debits through one detached `SaveBatch` owned by the domain service.
-   - Implement `IDisposable` to dispose owned `ReactiveProperty<T>` fields.
-2. **Domain Service**:
-   - Write direct domain methods returning `UniTask<OperationResult>` where persistence or external outcomes can be unknown. Callers must inspect Completed/Rejected/Unavailable/Cancelled/PendingRecovery; never discard a critical result with Forget.
-   - **Do NOT** create `XxxCommand` + `XxxCommandHandler` boilerplate unless Undo/Redo (`IUndoableCommand`) or serialized async queuing (`AsyncCommandQueue`) is required.
-   - **MANDATORY**: Annotate every parameterized constructor with `[UnityEngine.Scripting.Preserve]` so WebGL `ManagedStrippingLevel.High` never strips it.
-   - **NEVER** inject `IObjectResolver` or `IContainerBuilder`.
-   - Keep stable claim IDs in the business operation, not Presenter open/click callbacks. Capture owner/epoch before external awaits; required quest progress and reward belong in the same batch.
-   - Commercial authority mirrors opt out of ordinary cloud replication (`SyncEligible = false`). Do not clear old transaction IDs to bypass historical reconciliation.
-3. **View (`ViewBase`) & Presenter (`Presenter<TView>` / `Presenter<TView, TArgs>`)**:
-   - `ViewBase` holds serialized UI widget fields only (zero service/model references); place HUD/interactive elements inside `UIRoot.CreateSafeAreaContainer` / `SafeAreaFitter`.
-   - Annotate `Presenter` constructor with `[UnityEngine.Scripting.Preserve]`.
-   - Wire button clicks in `OnBind()` with `.AddTo(Bindings)`; wire model/event subscriptions in `OnOpenAsync` with `.AddTo(OpenBindings)`; capture and pass `OpenToken` to window-owned waits. Already accepted purchases and observed rewards remain service-owned even after the UI closes.
-4. **Composition Root (`Assets/Game/Bootstrap/GameLifetimeScope.cs`)**:
-   - Register via `builder.RegisterSaveable<TModel>()`, `builder.Register<TService>(Lifetime.Singleton).As<ITService>()`, and `builder.RegisterWindow<TPresenter>(new UIWindowConfig(...))`.
+Run focused EditMode tests for valid and invalid input. Exercise Boot, open, close, reopen, rapid repeat input and cancellation in PlayMode. If the first screen changes update its assertion while retaining the second load and awaited shutdown. For persistent effects restart and verify the exact balance, owner and claim count. Check failed writes and replay. Run asset validation.
 
-## 4. Mandatory Verification
-
-1. Add an EditMode unit test in `Assets/Game/Tests/Editor/GameEditModeTests.cs` testing model persistence across reload + service edge cases.
-2. Run isolated verification using the `hcgf-minigame-verify` skill (reviewed plan-sync/apply-sync + EditMode/affected PlayMode + MiniGameAssetValidator) to confirm `0` test failures, `0` peer-reference violations, and `0` IL2CPP DI stripping errors. Run Tools/verify_contracts.py and Tools/verify_dependencies.py; do not refresh fixed baselines to hide a breaking change.
+For sample work run `python3 Tools/verification/verify_sample.py` from the clean repository. For starter changes review affected seed hashes and run `python3 Tools/verification/verify_creation.py --case host --case standard`. If public contracts change follow [QA](../../../Docs/TROUBLESHOOTING_AND_QA.md). Report the working project, registration and address, tests, manual prefab work still needed and unverified targets.

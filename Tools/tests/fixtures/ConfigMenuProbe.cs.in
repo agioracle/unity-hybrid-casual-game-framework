@@ -1,0 +1,65 @@
+using System;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+
+// Installed only into disposable projects by verify_creation.py --case config-menu.
+public static class ConfigMenuProbe
+{
+    const string Key = "ConfigMenuProbe.Step";
+    static int Step { get => SessionState.GetInt(Key, 0); set => SessionState.SetInt(Key, value); }
+
+    [InitializeOnLoadMethod]
+    static void Listen() => Application.logMessageReceived += Observe;
+
+    public static void Run() => EditorApplication.delayCall += Next;
+
+    static void Next()
+    {
+        if (EditorApplication.isCompiling || EditorApplication.isUpdating) { Run(); return; }
+        var tool = Type.GetType("Game.Editor.ConfigManifestRefreshTool, HCGF.Project.Editor");
+        if (!File.Exists("Sources/ConfigSource/export_configs.py")) { Finish(tool == null); return; }
+        if (tool == null) { Finish(false); return; }
+        if (Step == 4)
+        {
+            // Check platform permissions without launching a file browser or changing any asset.
+            const string marker = ".hcgf-profile.json";
+            if (File.Exists(marker)) { Finish(false); return; }
+            File.WriteAllText(marker, "{}");
+            bool restricted;
+            try
+            {
+                const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.Static;
+                restricted = !(bool)tool.GetMethod("CanAuthor", flags).Invoke(null, null) &&
+                    (bool)tool.GetMethod("Available", flags).Invoke(null, null);
+            }
+            finally { File.Delete(marker); }
+            Finish(restricted);
+            return;
+        }
+        string[] commands = { "Open Config Source", "Validate Configs", "Export Configs", "Validate Configs" };
+        if (!EditorApplication.ExecuteMenuItem("HCGF/Config/" + commands[Step])) Finish(false);
+    }
+
+    static void Observe(string message, string stack, LogType type)
+    {
+        if (!message.StartsWith("[HCGF/Config")) return;
+        bool ok = Step switch
+        {
+            0 => message.StartsWith("[HCGF/Config] Source "),
+            1 => type == LogType.Error && message.Contains("Drift") &&
+                 File.ReadAllText(File.ReadAllText("probe-table.txt")) == "[]",
+            _ => message.StartsWith("[HCGF/Config] Validated ")
+        };
+        if (!ok) { EditorApplication.delayCall += () => Finish(false); return; }
+        Step++;
+        Run();
+    }
+
+    static void Finish(bool ok)
+    {
+        Debug.Log("ConfigMenuProbe " + (ok ? "passed" : "failed at step " + Step));
+        EditorApplication.Exit(ok ? 0 : 1);
+    }
+}

@@ -1,0 +1,8 @@
+<!--
+  Minimal IL2CPP stripping config (important for <4MB WeChat / Douyin Mini-Game subpackages).
+  HCGF & Template DI services mark their constructors with [VContainer.Inject] / [Preserve] instead of locking
+  entire assemblies with preserve="all", allowing UnityLinker High Stripping to dead-strip unused classes & methods.
+-->
+<linker>
+  <assembly fullname="R3" preserve="all" />
+</linker>

@@ -1,9 +1,11 @@
-import importlib.util
+import sys
 from pathlib import Path
 import unittest
 import tempfile
-spec = importlib.util.spec_from_file_location('contracts', Path(__file__).resolve().parents[1] / 'verify_contracts.py')
-contracts = importlib.util.module_from_spec(spec); spec.loader.exec_module(contracts)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from verification import verify_contracts as contracts
+
+
 class ContractBaselineTests(unittest.TestCase):
     def test_sdk_contract_requires_active_adapter_and_defines(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -50,4 +50,4 @@ Use `ceil(seconds / fixedStep) + 1` slots. Five seconds at 50 Hz require 251 fra
 
 ## Verification
 
-See [implementation](RewindTimeline.cs) and [tests](../../Tests/Rewind/RewindTests.cs). Run `python3 Tools/verify_combinations.py --case rewind` from the HCGF repository. LocalHistory and RewindExample live under `Assets/Game/Features/Gameplay/Scripts/Simulation/`.
+See [implementation](RewindTimeline.cs) and [tests](../../Tests/Rewind/RewindTests.cs). Run `python3 Tools/verification/verify_combinations.py --case rewind` from the HCGF repository. LocalHistory and RewindExample live under `Assets/Game/Features/Gameplay/Scripts/Simulation/`.

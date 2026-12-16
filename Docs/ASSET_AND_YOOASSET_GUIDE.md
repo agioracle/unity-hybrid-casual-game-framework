@@ -1,100 +1,38 @@
-# HCGF YooAsset, Subpackages & Mini-Game Font Guide
+# From a resource address to a live object
 
-English | [简体中文](ASSET_AND_YOOASSET_GUIDE.zh-CN.md)
+[简体中文](ASSET_AND_YOOASSET_GUIDE.zh-CN.md)
 
-Step-by-step production guide for graduating a game from HCGF's zero-asset procedural starter (`ProceduralSampleAssetService`) to real **YooAsset `2.3.x`** bundles, WeChat/Douyin virtual file-system caching, `<4 MB` first-package budgets, and WebGL CJK fonts.
+Check `GameLifetimeScope.RegisterCustomAssetBackend` before configuring a collector. The backend decides what an address means. UI registration maps a presenter to an address. It does not make that address loadable.
 
----
+## Choose the resource path
 
-## 1. Graduating from Procedural Starter to Real `YooAssetService`
+- [Starter LocalAssets](../Assets/Game/Bootstrap/LocalAssets.cs) constructs `UI/Startup` from a font and resolves table TextAssets from the manifest. Follow [the score example](FEATURE_COOKBOOK.md) to add a local prefab.
+- [Samples](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) uses serialized address/prefab pairs. Inspect Boot and confirm the exact address, expected View type, child references and font. Direct Boot references pull their dependencies into the player.
+- Returning `true` after registering a custom backend retains pool, preload and memory services. It skips both default YooAsset and scene registrations. A custom backend needing gameplay scenes must supply its own `ISceneService` and shutdown handling.
 
-The starter project overrides `GameLifetimeScope.RegisterCustomAssetBackend` so `Boot.unity` runs immediately on a fresh clone without binary prefabs. Once your real prefabs and audio exist:
+## Migrate a game to YooAsset
 
-1. Build or configure your YooAsset collector groups (Section 2 below).
-2. Remove the `RegisterCustomAssetBackend` override in `GameLifetimeScope.cs`. Keep `GameConfigBootStep.Register(builder, Manifest)` in `ConfigureGame` to register the manifest and boot step independently. The counter uses procedural UI. Provide a matching asset or disable its menu when removing the prototype.
-3. Assign `Assets/Settings/FrameworkSettings_App.asset` (for iOS/Android) or `FrameworkSettings_MiniGame.asset` (for WebGL Mini-Games) on `GameLifetimeScope` in `Boot.unity`.
+1. Inventory window addresses, table constants, scene locations and optional audio. Record the first frame that needs each asset. Build real prefabs for any generated view that you keep.
+2. Set up YooAsset 2.3.x collectors in the game. Match `AssetSettings.packageName`, default `DefaultPackage`. Use stable unique locations for loadable prefabs, scenes and table assets. Keep dependent textures, materials and fonts referenced by GUID. Avoid duplicate collection, including across shared atlases.
+3. Replace the custom registration with the preset default path. Remove the override or return `false` without registering another backend. Keep `InstallAssets` and boot initialization. Remove obsolete direct Boot dependencies only after resolving all addresses and checking config bindings.
+4. Inspect [AssetSettings](../Packages/com.hcgf.framework/Runtime/Assets/AssetSettings.cs). Test EditorSimulate first, then Offline with actual built-in content, or Host/Web with deployed manifests and bundles. Configure `hostServer` and `fallbackHostServer`, download tags, concurrency and retry policy. Replace loopback addresses. Validate the exact target package on a cold cache.
+5. Keep only Boot enabled in Build Settings. Load other scenes via `ISceneService.LoadSceneAsync`. For additive scenes track the address and await `UnloadSceneAsync`. Verify cancellation and unload failures do not release dependencies still in use.
 
----
+## Manage ownership
 
-## 2. Recommended YooAsset Collector Configuration
-
-Align YooAsset's **AssetBundle Collector** window with [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) so `.cs` scripts and raw sub-assets under `Assets/Game/Art/` are never accidentally exposed as top-level addressable entries:
-
-| Directory | `CollectorType` | `PackRule` | `AddressRule` | Tags | Purpose |
-|---|---|---|---|---|---|
-| `Assets/Game/Shared/Prefabs` | `MainAssetCollector` | `PackDirectory` | `UI/<FileName>` or `AddressByFileName` | `boot;common` | Common popups, Toast, FlyingIcon prefab (`<4 MB` budget) |
-| `Assets/Game/Data/Configs/Tables` | `MainAssetCollector` | `PackDirectory` | `Configs/Tables/<FileName>` | `boot` | `Configs/Tables/levels`, `Configs/Tables/shop` |
-| `Assets/Game/Features/Home/Prefabs` | `MainAssetCollector` | `PackDirectory` | `UI/<FileName>` | `boot` | First-screen Lobby UI (`UI/HomeView`) |
-| `Assets/Game/Features/<Meta>/Prefabs` | `MainAssetCollector` | `PackDirectory` | `UI/<FileName>` | `feature_<name>` | On-demand meta popups (`UI/ShopPopupView`, `UI/ResultPopupView`) |
-| `Assets/Game/Features/Gameplay/Prefabs` | `MainAssetCollector` | `PackDirectory` | `UI/GameplayHudView` / `UI/GameplayPausePopupView` / `VFX/<FileName>` | `feature_gameplay` | Combat HUD & pooled entities |
-| `Assets/Game/Features/Gameplay/Levels` | `MainAssetCollector` | `PackSeparately` | `Levels/<FileName>` | `level_01`..`level_NN` | Per-stage prefab bundles |
-| `Assets/Game/Features/Gameplay/Scenes` | `MainAssetCollector` | `PackTopDirectory` | `Scenes/<FileName>` | `level_01`..`level_NN` | Per-stage `.unity` scenes (**never check in Build Settings!**) |
-| `Assets/Game/Art/Audio/BGM` | `MainAssetCollector` | `PackSeparately` | `Audio/Music/<FileName>` | `audio_bgm` | Streamed Vorbis music tracks |
-| `Assets/Game/Art/Audio/SFX` | `MainAssetCollector` | `PackDirectory` | `Audio/Sfx/<FileName>` | `boot` or `feature_gameplay` | Short ADPCM sound effects |
-| `Assets/Game/Art/Shaders` | `StaticAssetCollector` | `PackDirectory` | — | `boot` | Shared shader bundle preventing duplicate shader compilation across bundles |
-| `Assets/Game/Art/Textures/Atlases` | `StaticAssetCollector` | `PackSeparately` | — | `boot` / `common` | Shared `SpriteAtlas` bundles |
-
-> **Sub-Asset Rule**: Leave `Assets/Game/Art/{Models,Materials,Textures}` out of YooAsset collectors—YooAsset tracks their GUID dependencies automatically when referenced by Prefabs/Scenes/Atlases.
-
----
-
-## 3. Plugging In WeChat & Douyin YooAsset File Systems
-
-On WeChat and Douyin Mini Games, standard browser IndexedDB (`CreateDefaultWebRemoteFileSystemParameters`) cannot use native `wx.env.USER_DATA_PATH` / `ttfile://user` LRU caching. Import YooAsset's official **MiniGame** extension sample inside each isolated mini-game workspace and override `CreateYooParametersFactory()` in `GameLifetimeScope`:
+A lease must outlive the last reader. This short-lived example reads text while the lease is valid. For a sprite displayed over many frames hold the lease until the image releases its reference.
 
 ```csharp
-using HCGF.Assets;
-using YooAsset;
-
-public sealed class MiniGameYooParametersFactory : DefaultYooInitParametersFactory
-{
-    protected override InitializeParameters CreateWeb(AssetSettings settings)
-    {
-        var remote = CreateRemoteServices(settings);
-#if HCGF_WECHAT_MINIGAME && HCGF_WECHAT_SDK_INSTALLED
-        var packageRoot = $"{WeChatWASM.WX.env.USER_DATA_PATH}/__GAME_FILE_CACHE/yoo";
-        return new WebPlayModeParameters
-        {
-            WebServerFileSystemParameters = WechatFileSystemCreater.CreateFileSystemParameters(packageRoot, remote),
-        };
-#elif HCGF_DOUYIN_MINIGAME && HCGF_DOUYIN_SDK_INSTALLED
-        return new WebPlayModeParameters
-        {
-            WebServerFileSystemParameters = TiktokFileSystemCreater.CreateFileSystemParameters("yoo", remote),
-        };
-#else
-        return base.CreateWeb(settings);
-#endif
-    }
-}
+using var lease = await assets.LoadAsync<UnityEngine.TextAsset>(location, ct);
+string text = lease.Asset.text;
 ```
 
-Then in `GameLifetimeScope`:
-```csharp
-protected override IYooInitParametersFactory CreateYooParametersFactory() => new MiniGameYooParametersFactory();
-```
+`InstantiateAsync` ties instance lifetime to its release handling. Destroy the instance through its owner. For frequent objects use `IGameObjectPool`. Prewarm before bursts, prefer `RentAsync` or `TryRent`, and dispose the rental once. A stale generation cannot return the next renter's instance. Reset listeners and state between uses. Trim inactive objects under pressure.
 
----
+Check `GetDownloadBytes` before prompting. Inspect the boolean from `DownloadAsync`. Handle missing content, network denial, failed fallback and a retry after partial download. Call `UnloadUnusedAsync` at a transition after releasing handles. Keep large windows uncached and inspect actual memory after ten open/close cycles.
 
-## 4. Subpackage Streaming & Background Preload Strategy (`<3s` First Screen)
+## Art and delivery checks
 
-1. **Zero Boot Blocking on Mini-Games**: Keep `FrameworkSettings_MiniGame.assets.bootDownloadTags = []` and `downloadAllOnBootForApp = false` so `AssetsBootStep` only fetches the lightweight manifest and enters `HomeState` in `< 3s`.
-2. **Idle Lobby Preloading**: In `HomeState.EnterAsync`, enqueue upcoming tags on `IPreloadService`:
-   ```csharp
-   _preload.EnqueueTags("feature_gameplay", $"level_{nextLevel:D2}");
-   _preload.Resume();
-   ```
-3. **Pause During Gameplay**: In `GameplayState.EnterAsync`, call `_preload.Pause()` so CDN downloads never compete with frame time or audio streaming.
+Keep raw art and audio masters outside Assets. Avoid Resources. Disable texture Read/Write, cap textures at 2048 px and prefer 1024 px on mini-games. Compress clips longer than two seconds. Check licensing, missing Chinese glyphs, fallback fonts and safe-area clipping on the smallest screen.
 
----
-
-## 5. WebGL & Mini-Game CJK (Chinese) Font Best Practices
-
-> **Critical WebGL Gotcha**: Unity WebGL **cannot** read OS system fonts directly, and Unity's built-in `LegacyRuntime.ttf` contains **zero Chinese/Japanese/Korean glyphs** (rendering `□□□` boxes).
-
-Recommended production setup:
-1. **Use TextMeshPro (`TMP_FontAsset`) for Production UI**:
-   - Subclass `LocalizedTextViewBase` (in `HCGF.UI`) to create a `TmpLocalizedTextView` writing to `TMP_Text.text`, and subclass `ToastViewBase` (in `HCGF.Template.UI`) for your TMP Toast prefab.
-2. **Keep First-Package Font Size `< 800 KB`**:
-   - Generate a **Static `TMP_FontAsset`** containing your game's localization character set (extracted from `Assets/Game/Data/Configs/Localization/*.json` + digits + ASCII, typically `1,500–2,500` glyphs -> `~500 KB` atlas), placed in `Assets/Game/Art/Fonts/` as a `StaticAssetCollector` (`Tag: boot`).
-   - For player nicknames / chat containing arbitrary characters, attach a secondary dynamic fallback font or use WeChat SDK's `WX.GetWXFont` callback to hydrate dynamic `Font` / `TMP_FontAsset` after entering `HomeState`.
+Run **HCGF → Validate Mini-Game Assets**. Compare the final package and subpackages against the [delivery budget](PLATFORM_SDK_AND_RELEASE.md). Check first load, warm start, CDN failure, cache upgrade and rollback on the device.

@@ -14,7 +14,7 @@ using UnityEngine;
 
 namespace HCGF.Tests
 {
-    /// <summary>Invoked only by Tools/verify_cloud_protocol.py against a private, ephemeral reference backend.</summary>
+    /// <summary>Invoked only by Tools/verification/verify_cloud_protocol.py against a private, ephemeral reference backend.</summary>
     public static partial class ReferenceProtocolValidation
     {
         [Serializable] private sealed class Login { public string gameId; public string platformId; public string ownerId; public bool guest; }

@@ -25,6 +25,9 @@ namespace HCGF.Bootstrap
 
         protected FrameworkSettings Settings => settings != null ? settings : (settings = ScriptableObject.CreateInstance<FrameworkSettings>());
 
+        /// <summary>Stable storage namespace for this scope. Override only to isolate independent environments.</summary>
+        protected virtual string SessionGameId => Settings.gameId;
+
         protected override BootSettings BootConfiguration => new BootSettings(Settings.maxStepRetries, Settings.retryDelaySeconds);
 
         protected override void InstallFrameworkModules(IContainerBuilder builder)
@@ -35,7 +38,8 @@ namespace HCGF.Bootstrap
             // 2. Platform defaults + conditional mini-game adapter overrides
             new PlatformInstaller(cfg.platform).Install(builder);
             InstallPlatformOverrides(builder, cfg.platform);
-            builder.Register(r => new SessionSettings(cfg.gameId, SessionPlatformId(r.Resolve<IPlatformService>().Kind)), Lifetime.Singleton);
+            var sessionGameId = SessionGameId;
+            builder.Register(r => new SessionSettings(sessionGameId, SessionPlatformId(r.Resolve<IPlatformService>().Kind)), Lifetime.Singleton);
             SessionInstaller.InstallWithRegisteredSettings(builder);
 
             // 3. Network, Assets (+MemoryPressure/Preload/Pool), Config (+RemoteConfig/Loc), Save, Audio, UI (+RedDot/PopupQueue)

@@ -4,29 +4,29 @@ import argparse
 import json
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 
-from create_game import generate, plan, project_plan, publish
-from game_plan import destination as new_folder
+sys.dont_write_bytecode = True
+from creation.generator import generate, project_plan, publish
+from creation.game_plan import destination as new_folder, require_current_profile
 
 
 def upgrade(source, destination=None, cloud=False):
     source = Path(source).resolve(strict=True)
+    if (source / '.hcgf-profile.json').exists() or (source / '.hcgf/initializing').exists():
+        raise ValueError('Upgrade a fully initialized main game, never a platform copy.')
     if (source / 'Temp/UnityLockfile').exists():
         raise ValueError('Close the source editor before copying.')
     profile = json.loads((source / 'game-profile.json').read_text())
-    if 'schemaVersion' in profile:
-        if profile['schemaVersion'] != 2 or profile.get('generatorVersion') != '2.0':
-            raise ValueError('Missing generator baseline. Merge manually.')
-        options = profile['requestedModules']
-        def rebuild(selection):
-            return project_plan(profile['gameId'], selection, profile['platform'],
-                                profile['configSource'], profile['displayName'])
-        installed = profile['resolvedModules']
-    else:
-        options = installed = profile['modules']
-        def rebuild(selection):
-            return plan(profile['game'], profile['gameId'], selection, profile['platform'])
+    require_current_profile(profile)
+    options = profile['requestedModules']
+    installed = profile['resolvedModules']
+
+    def rebuild(selection):
+        return project_plan(profile['gameId'], selection, profile['platform'],
+                            profile['configSource'], profile['displayName'])
+
     if 'ads' not in installed or 'account' in installed:
         raise ValueError('Choose a generated offline ad game without account or purchases.')
     original = rebuild(options)

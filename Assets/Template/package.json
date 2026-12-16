@@ -1,0 +1,7 @@
+{
+  "name": "com.hcgf.template",
+  "displayName": "HCGF Feature Kits",
+  "version": "0.2.0",
+  "unity": "2022.3",
+  "dependencies": { "com.hcgf.framework": "0.2.0" }
+}

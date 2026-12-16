@@ -39,7 +39,7 @@ The test store is local-only: `/v1/test/purchases/dispatch|query` also requires 
 - POST `/v1/purchases/confirm`: `{transactionId}` or `{observation}`; this reference channel requires a durable server grant.
 - GET `/v1/authority`: complete authoritative mirror. POST `/v1/authority/spend`: `{operationId,baseRevision,action:"buy_life"}` atomically spends 10 coins and grants 1 life. Exact retries return the original result; stale revisions return Conflict. The client cannot choose grant/cost quantities.
 
-`python3 Tools/verify_cloud_protocol.py` runs real UnityWebRequest→HTTP→SQLite integration including post-migration purchases, lost responses after server fulfillment, restart mirror recovery, confirmation and spend conflicts. Its adapter exists only in the Editor test assembly. Reusable AuthoritativeOperations, complete-mirror refund/revocation reconciliation and lost-response recovery are covered by the reference protocol. Production verification and device acceptance remain pending.
+`python3 Tools/verification/verify_cloud_protocol.py` runs real UnityWebRequest→HTTP→SQLite integration including post-migration purchases, lost responses after server fulfillment, restart mirror recovery, confirmation and spend conflicts. Its adapter exists only in the Editor test assembly. Reusable AuthoritativeOperations, complete-mirror refund/revocation reconciliation and lost-response recovery are covered by the reference protocol. Production verification and device acceptance remain pending.
 
 See the [release guide](../../Docs/PLATFORM_SDK_AND_RELEASE.md) for support scope and open gates, and the [QA guide](../../Docs/TROUBLESHOOTING_AND_QA.md) for reproduction commands.
 

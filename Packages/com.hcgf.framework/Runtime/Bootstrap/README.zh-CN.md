@@ -17,3 +17,5 @@
 等待 `scope.ShutdownAsync(waitCancellation)`：依次排空启动、FSM、弹窗队列、UI、音频、预加载、对象池和默认场景，再释放容器并销毁根节点。取消仅结束调用方等待，可再次调用继续等待或重试失败清理。排空期间不得销毁根节点。自定义异步持有者须在 Installer 注册关闭步骤。系统杀进程依赖持久化恢复。可选云、账号、迁移和购买 Installer 注册其拥有的关闭步骤；旧原始 KV 云适配器不得绕过快照协调器。
 
 Ready 进度表示启动步骤结束。需要等待首屏时，让入口等待窗口打开并监听 `GameEntryCompletedEvent`。入口异常发布步骤为 `IGameEntry` 的 `BootFailedEvent` 并继续抛出。自定义预设可复用 `SessionPlatformId` 保持平台存储空间稳定。
+
+预设装配根的 `SessionGameId` 默认使用 `Settings.gameId`。仅在独立环境中覆写此属性，例如示例的编辑器沙盒。同一正式游戏必须保持 ID 不变。

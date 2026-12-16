@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,8 +11,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import project_files
-from game_plan import ROOT, TARGETS
+from common import project_files
+from creation.game_plan import ROOT, TARGETS
 from sync_profiles import SHARED, sync, sync_all
 from upgrade_game import upgrade
 
@@ -31,10 +32,33 @@ class ProfileWorkflowTests(unittest.TestCase):
                 shutil.copy2(f, self.root / name)
 
     def initialize(self, *args, ok=True):
-        result = subprocess.run([sys.executable, 'Tools/init_game.py', '--id', 'com.test.puzzle', *args],
+        result = subprocess.run([sys.executable, 'Tools/create_game.py', '--id', 'com.test.puzzle', *args],
                                 cwd=self.root, capture_output=True, text=True)
         self.assertEqual(ok, result.returncode == 0, result.stderr)
         return result
+
+    def test_editor_roundtrip(self):
+        payload = dict(name='项目 A', id='game.test', targets=[], config='json', modules=['quests'])
+
+        def invoke(*args, ok=True):
+            proc = subprocess.run([sys.executable, 'Tools/create_game.py', '--editor', *args],
+                                  cwd=self.root, env=dict(os.environ, HCGF_REQUEST=json.dumps(payload)),
+                                  capture_output=True, text=True)
+            self.assertEqual(ok, proc.returncode == 0, proc.stderr)
+            if ok:
+                return json.loads(proc.stdout)
+
+        settings = self.root / 'ProjectSettings/ProjectSettings.asset'
+        before = settings.read_bytes()
+        plan = invoke('--resolve')
+        preview = invoke('--preview')
+        payload['token'] = 'stale'
+        invoke(ok=False)
+        self.assertFalse((self.root / 'game-profile.json').exists())
+        payload['token'] = preview['token']
+        self.assertEqual(plan, invoke())
+        self.assertEqual('项目 A', json.loads((self.root / 'game-profile.json').read_text())['displayName'])
+        self.assertEqual(before, settings.read_bytes())  # Unity owns PlayerSettings in editor mode.
 
     def test_no_target_until_first_switch_and_no_repeat_initialization(self):
         user = self.root / 'Assets/Game/Features/UserNotes.txt'
@@ -59,6 +83,17 @@ class ProfileWorkflowTests(unittest.TestCase):
             self.assertEqual(i, len([f for f in self.profiles.iterdir() if not f.name.startswith('.')]))
             self.assertEqual(0, sync(target, self.root)['updated'])
             self.assertEqual(profile, json.loads((self.profiles / target / 'game-profile.json').read_text()))
+
+    def test_sync_excludes_framework_maintenance_but_keeps_game_tools(self):
+        self.initialize()
+        custom = 'Tools/verify_my_game.py'
+        (self.root / custom).write_text('# project check')
+        target = Path(sync('Android', self.root)['output'])
+        self.assertEqual('# project check', (target / custom).read_text())
+        for path in ('tests', 'reference_backend', 'creation', 'verification', 'common', 'create_game.py', 'sync_profiles.py', 'upgrade_game.py'):
+            self.assertFalse((target / 'Tools' / path).exists())
+            self.assertTrue((self.root / 'Tools' / path).exists())
+        self.assertEqual(0, sync('Android', self.root)['updated'])
 
     def test_multiselect_and_partial_failure_recovery(self):
         self.initialize('--platform', 'Android', '--platform', 'WeChat', '--platform', 'WeChat')
@@ -124,7 +159,7 @@ class ProfileWorkflowTests(unittest.TestCase):
             sync('WeChat', self.root)
 
     def test_douyin_editor_settings_are_local_across_migration(self):
-        from verify_generated_platforms import copy_sdk_input
+        from common.platform_sdk import copy_sdk_input
         from sync_profiles import STARK_SETTINGS
         self.initialize()
         donor = self.root.parent / 'donor'
@@ -169,6 +204,17 @@ class ProfileWorkflowTests(unittest.TestCase):
         self.assertIn('Modified starter', self.initialize(ok=False).stderr)
         self.assertEqual('// modified', custom.read_text())
         self.assertFalse((self.root / 'game-profile.json').exists())
+
+    def test_documentation_links_survive_kit_trimming(self):
+        self.initialize('--config', 'none')
+        for doc in (ROOT / 'Docs').glob('*.md'):
+            for link in re.findall(r'\]\(\.\./(Assets/[^)#]+)', doc.read_text()):
+                self.assertTrue((self.root / link).exists(), f'{doc.name}: {link}')
+
+    def test_upgrade_rejects_platform_copy(self):
+        self.initialize('--module', 'ads', '--platform', 'Android')
+        with self.assertRaisesRegex(ValueError, 'platform copy'):
+            upgrade(self.profiles / 'Android')
 
     def test_shared_upgrade_keeps_platform_tools(self):
         custom = self.root / 'Assets/Game/Editor/MyLevelEditor.cs'

@@ -1,13 +1,14 @@
-import importlib.util
+import json
+import sys
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 from subprocess import CompletedProcess
 
-SPEC = importlib.util.spec_from_file_location('verify_minigames', Path(__file__).parents[1] / 'verify_minigames.py')
-v = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(v)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from verification.platforms import minigames as v
+
 
 class VerificationTests(unittest.TestCase):
     def setUp(self):
@@ -19,24 +20,52 @@ class VerificationTests(unittest.TestCase):
         (self.project / 'ProjectSettings/ProjectVersion.txt').write_text('m_EditorVersion: '+v.VERSION+'\n')
         (self.project / 'Assets/WX-WASM-SDK-V2').mkdir(parents=True)
 
-    def test_classic_sync_uses_game_fixture_and_respects_local_settings(self):
-        fixture = self.root / 'Samples/Classic/Assets/Game'
+    def test_workspace_cleanup_and_retained_export(self):
+        logs = self.root / 'logs'
+        unity = self.root / 'Unity'
+        unity.touch()
+        with v.workspace() as base:
+            project = base / 'IsolatedProjects/WeChatMiniGame'
+            exporter = project / 'Assets/MiniGameVerification/Editor/WeChatBatchExporter.cs'
+            exporter.parent.mkdir(parents=True)
+            exporter.touch()
+            output = base / 'IsolatedProjects/Builds/WeChatMiniGame/minigame'
+            output.mkdir(parents=True)
+            (output / 'game.js').write_text('probe')
+            result = dict(status='Passed', output=str(output))
+            with patch.object(v, 'preflight', return_value=project), patch.object(v, 'run_process', return_value=0), \
+                    patch.object(v, 'export_result', return_value=result):
+                self.assertEqual(0, v.run_exports(base, ['wechat'], unity, logs=logs, retain_builds=True))
+        self.assertFalse(base.exists())
+        check = json.loads(next(logs.glob('exports-*/report.json')).read_text())['checks'][0]
+        self.assertEqual('probe', (Path(check['output']) / 'game.js').read_text())
+
+    def test_workspace_cleanup_on_failure(self):
+        with self.assertRaisesRegex(RuntimeError, 'failed probe'):
+            with v.workspace() as base:
+                (base / 'Library').mkdir()
+                raise RuntimeError('failed probe')
+        self.assertFalse(base.exists())
+        self.assertTrue(self.project.exists())
+
+    def test_sample_sync_uses_game_fixture_and_respects_local_settings(self):
+        fixture = self.root / 'Samples/Assets/Game'
         fixture.mkdir(parents=True)
-        (fixture / 'classic.cs').write_text('fixture')
+        (fixture / 'sample.cs').write_text('fixture')
         (self.root / 'Assets/Game').mkdir(parents=True)
         (self.root / 'Assets/Game/host.cs').write_text('host')
         settings = 'Assets/Settings/FrameworkSettings_App.asset'
-        for directory, value in [(self.root, 'default'), (self.project, 'provisioned')]:
+        for directory, value in [(self.root / 'Samples', 'default'), (self.project, 'provisioned')]:
             (directory / settings).parent.mkdir(parents=True)
             (directory / settings).write_text(value)
         with patch.object(v, 'SYNC_PATHS', ['Assets/Game', 'Assets/Settings']), patch.object(v, 'preflight', return_value=self.project):
             full = v.make_plan(self.root, ['wechat'])
             self.assertIn(settings, [x['path'] for x in full['changes']])
             plan = v.make_plan(self.root, ['wechat'], keep_settings=True)
-            self.assertEqual(['Assets/Game/classic.cs'], [x['path'] for x in plan['changes']])
+            self.assertEqual(['Assets/Game/sample.cs'], [x['path'] for x in plan['changes']])
             v.apply_plan(self.root, plan)
             self.assertEqual('provisioned', (self.project / settings).read_text())
-            self.assertEqual('fixture', (self.project / 'Assets/Game/classic.cs').read_text())
+            self.assertEqual('fixture', (self.project / 'Assets/Game/sample.cs').read_text())
 
     def test_missing_required_project_is_blocked(self):
         with self.assertRaises(v.Blocked): v.preflight(self.root, 'douyin', False)
@@ -160,8 +189,31 @@ snapshot_kib=64 backend=memory samples=100 p50_ms=1.002 p95_ms=2.000 p99_ms=3.00
         p.write_text('<test-run result="Passed" total="2" passed="2" failed="0" skipped="0"/>')
         self.assertEqual('Passed',v.test_result(p,0)['status'])
 
+    def test_missing_sample_never_falls_back_to_host_game(self):
+        (self.root / 'Assets/Game').mkdir(parents=True)
+        with patch.object(v, 'SYNC_PATHS', ['Assets/Game']), patch.object(v, 'preflight', return_value=self.project):
+            with self.assertRaisesRegex(v.Blocked, 'missing'):
+                v.make_plan(self.root, ['wechat'])
+            (self.root / 'game-profile.json').touch()
+            with self.assertRaisesRegex(v.Blocked, 'uninitialized'):
+                v.make_plan(self.root, ['wechat'])
+
+    def test_evidence_is_separate_for_ci_attempts(self):
+        with patch.dict('os.environ', HCGF_VERIFY_RUN='123-2'):
+            self.assertEqual(self.root / 'IsolatedProjects/VerificationLogs/123-2', v.evidence_root(self.root))
+        with patch.dict('os.environ', HCGF_VERIFY_RUN='../other'):
+            with self.assertRaises(ValueError):
+                v.evidence_root(self.root)
+
+    def test_unfiltered_sdk_suite_needs_an_executed_platform_case(self):
+        xml = self.root / 'tests.xml'
+        xml.write_text('<test-run result="Passed" total="1" passed="1"><test-case fullname="Tests.WeChatSdkEditModeTests.Boot" />'
+                       '<output>DouyinSdkEditModeTests</output></test-run>')
+        self.assertEqual('Passed', v.test_result(xml, 0, sdk='wechat')['status'])
+        self.assertEqual('Failed', v.test_result(xml, 0, sdk='douyin')['status'])
+
     def test_changed_target_rejects_reviewed_plan_before_any_write(self):
-        src=self.root/'Assets/Game/a.cs';src.parent.mkdir(parents=True);src.write_text('new')
+        src=self.root/'Samples/Assets/Game/a.cs';src.parent.mkdir(parents=True);src.write_text('new')
         dest=self.project/'Assets/Game/a.cs';dest.parent.mkdir();dest.write_text('old')
         with patch.object(v,'SYNC_PATHS',['Assets/Game']), patch.object(v,'preflight',return_value=self.project):
             plan=v.make_plan(self.root,['wechat'])
@@ -170,7 +222,7 @@ snapshot_kib=64 backend=memory samples=100 p50_ms=1.002 p95_ms=2.000 p99_ms=3.00
             self.assertEqual('independent change',dest.read_text())
 
     def test_sync_backs_up_replacements_and_does_not_touch_sdk(self):
-        src=self.root/'Assets/Game/a.cs';src.parent.mkdir(parents=True);src.write_text('new')
+        src=self.root/'Samples/Assets/Game/a.cs';src.parent.mkdir(parents=True);src.write_text('new')
         dest=self.project/'Assets/Game/a.cs';dest.parent.mkdir();dest.write_text('old')
         sdk=self.project/'Assets/WX-WASM-SDK-V2/keep';sdk.write_text('sdk')
         with patch.object(v,'SYNC_PATHS',['Assets/Game']), patch.object(v,'preflight',return_value=self.project):

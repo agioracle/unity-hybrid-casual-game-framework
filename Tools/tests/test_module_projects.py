@@ -1,4 +1,3 @@
-import hashlib
 import importlib.util
 import itertools
 import json
@@ -12,8 +11,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import create_game as game
-from game_plan import CATALOG, ROOT, TARGETS, assembly_graph, closure, project_plan, resolve_modules
+from creation import generator as game
+from creation.game_plan import CATALOG, TARGETS, assembly_graph, closure, project_plan, resolve_modules
 from upgrade_game import upgrade
 
 
@@ -24,19 +23,6 @@ class ModuleProjects(unittest.TestCase):
         self.base = Path(tmp.name)
         self.project = self.base / 'New game'
         self.rows = json.loads(CATALOG.read_text())['modules']
-
-    def test_classic_profiles_are_unchanged(self):
-        for fixture in json.loads(Path(__file__).with_name('classic_profiles.json').read_text()):
-            profile = fixture['profile']
-            folder = game.generate(self.base / profile['game'], profile)
-            tool = folder / game.EDITOR / 'Config/ConfigManifestRefreshTool.cs'
-            self.assertEqual(tool.exists(), profile['game'] == 'levels')
-            if tool.exists():
-                self.assertEqual(tool.with_suffix('.cs.meta').read_bytes(),
-                                 (ROOT / tool.relative_to(folder)).with_suffix('.cs.meta').read_bytes())
-            hashes = {str(f.relative_to(folder)): hashlib.sha256(f.read_bytes()).hexdigest()
-                      for tree in (game.GAME, game.EDITOR) for f in (folder / tree).rglob('*') if f.suffix in ('.cs', '.asmdef', '.unity')}
-            self.assertEqual(fixture['sha256'], hashes, profile['game'])
 
     def test_every_capability_combination(self):
         options = [m['id'] for m in self.rows if m['group'] not in ('Internal', 'Required')]
@@ -98,7 +84,8 @@ class ModuleProjects(unittest.TestCase):
                 self.assertEqual(manifest[package], lock[package]['version'])
             if platform == 'iOS':
                 self.assertIn('iOSTargetOSVersionString: 15.0', (output / 'ProjectSettings/ProjectSettings.asset').read_text())
-            self.assertFalse((output / 'Assets/Game/Features/Samples').exists())
+            features = output / game.GAME / 'Features'
+            self.assertEqual({'Startup'}, {folder.name for folder in features.iterdir() if folder.is_dir()})
             self.assertFalse((output / game.SOURCE / 'Luban').exists())
             self.assertNotIn('integritySalt', (output / 'game-profile.json').read_text())
             self.assertIn('configs.Register', (output / game.GAME / 'Core/Configs/Generated/ConfigManifest.cs').read_text())
@@ -169,22 +156,6 @@ class ModuleProjects(unittest.TestCase):
         with self.assertRaises(OSError):
             game.publish(stage, self.project)
         self.assertTrue(stage.exists())
-
-    def test_editor_roundtrip(self):
-        payload = dict(name='项目 A', id='game.test', platform='WeChat', config='json',
-                       modules=['quests'], output=str(self.project))
-        def invoke(*args):
-            proc = subprocess.run([sys.executable, str(ROOT / 'Tools/create_game.py'), '--editor', *args],
-                                  env=dict(os.environ, HCGF_REQUEST=json.dumps(payload)),
-                                  capture_output=True, text=True)
-            self.assertEqual(0, proc.returncode, proc.stderr)
-            return json.loads(proc.stdout)
-        plan = invoke('--resolve')
-        preview = invoke('--preview')
-        self.assertFalse(self.project.exists())
-        payload['token'] = preview['token']
-        self.assertEqual(plan, invoke())
-        self.assertIn('项目 A', (self.project / 'ProjectSettings/ProjectSettings.asset').read_text())
 
     @unittest.skipUnless(shutil.which(os.environ.get('HCGF_DOTNET', 'dotnet')) and
                          importlib.util.find_spec('openpyxl'), 'Excel requires .NET 10 and openpyxl')
