@@ -115,7 +115,7 @@ builder.RegisterWindow<ScorePresenter>(new UIWindowConfig("UI/Score", UILayer.Sc
 
 若计分页就是首屏，把 `GameEntry.OnBootCompletedAsync` 的启动窗口调用替换成 `await _ui.OpenAsync<ScorePresenter>(ct);`。停用原首屏时移除不再使用的 StartupMessage 依赖。只保留一个 `IGameEntry`。需要参数的窗口使用 `Presenter<TView,TArgs>` 和 `OpenAsync<TPresenter,TArgs>(args, ct)`。
 
-在游戏副本修改 [StarterPlayTests](../Assets/Game/Tests/PlayMode/StarterPlayTests.cs)。保留两次 Boot 加载和等待关闭的逻辑。等待 `IsOpen<ScorePresenter>()`，查找 ScoreView，断言初始为 0，触发两次点击后为 2。通过 IUIService 关闭再打开，点击一次应为 3。第二次启动应为 0。分别测试漏绑预制体和错误 View 类型。在目标配置上执行资产检查。
+在游戏副本修改 `Assets/Game/Tests/PlayMode/StarterPlayTests.cs`。保留两次 Boot 加载和等待关闭的逻辑。等待 `IsOpen<ScorePresenter>()`，查找 ScoreView，断言初始为 0，触发两次点击后为 2。通过 IUIService 关闭再打开，点击一次应为 3。第二次启动应为 0。分别测试漏绑预制体和错误 View 类型。在目标配置上执行资产检查。
 
 ## 6. 按业务需求扩展
 

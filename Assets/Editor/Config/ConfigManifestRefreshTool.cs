@@ -36,7 +36,8 @@ namespace Game.Editor
         private static bool CanAuthor() => Available() && !File.Exists(Path.Combine(Root, ".hcgf-profile.json"));
 
         [MenuItem(ValidateMenu, true)]
-        private static bool Available() => !busy && SessionState.GetString(Pending, "").Length == 0 &&
+        private static bool Available() => File.Exists(Path.Combine(Root, "game-profile.json")) &&
+            !busy && SessionState.GetString(Pending, "").Length == 0 &&
             !EditorApplication.isCompiling && !EditorApplication.isUpdating &&
             !EditorApplication.isPlayingOrWillChangePlaymode && File.Exists(Path.Combine(Root, Script));
 

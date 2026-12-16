@@ -458,6 +458,11 @@ def generate(root, check=False, binding_report=None):
     return drift
 
 
+def require_game(project):
+    if (project / 'Tools/creation/host-seed.json').is_file() and not (project / 'game-profile.json').exists():
+        raise ValueError('Run Create Game before exporting configs. Use --sample for the reference game.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group()
@@ -473,6 +478,7 @@ def main():
             mode, _ = inputs(project / SOURCE)
             print('JSON' if mode == 'json' else 'Luban/Excels')
             return 0
+        require_game(project)
         report = {'bindings': []} if args.bindings else {}
         drift = generate(project, args.check, report.get('bindings'))
         report.update(status='Drift' if args.check and drift else 'Passed', changed=drift)

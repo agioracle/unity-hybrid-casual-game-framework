@@ -1,0 +1,7 @@
+namespace Game.Bootstrap
+{
+    public sealed class StartupMessage
+    {
+        public string Read() => "Framework ready";
+    }
+}

@@ -4,6 +4,8 @@
 
 Use HCGF to build games for Android, iOS, WeChat Mini Games and Douyin Mini Games with Unity **2022.3.62f3**. Start with offline play. Add economy, live events, ads, purchases and cloud saves as needed. The repository contains an uninitialized Unity project and a separate playable example.
 
+Before initialization, `Assets/Game` contains only the camera scene `Scenes/Boot.unity` and Unity metadata. Play shows no game UI yet. After creation and compilation, reopen Boot and press Play.
+
 ## Choose the project before opening Unity
 
 | Goal | Open | First action |

@@ -6,7 +6,7 @@ Before you configure a collector, check which backend `GameLifetimeScope.Registe
 
 ## Choose the resource path
 
-- [Starter LocalAssets](../Assets/Game/Bootstrap/LocalAssets.cs) constructs `UI/Startup` from a font and resolves table TextAssets from the manifest. Follow [the score example](FEATURE_COOKBOOK.md) to add a local prefab.
+- [Starter LocalAssets](../Tools/creation/templates/Game/Bootstrap/LocalAssets.cs) constructs `UI/Startup` from a font and resolves table TextAssets from the manifest. Follow [the score example](FEATURE_COOKBOOK.md) to add a local prefab.
 - [Samples](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) uses serialized address/prefab pairs. In Boot, check the exact address, expected View type, child references and font. Direct Boot references pull their dependencies into the player.
 - Returning `true` after registering a custom backend retains pool, preload and memory services. It skips both default YooAsset and scene registrations. A custom backend needing gameplay scenes must supply its own `ISceneService` and shutdown handling.
 

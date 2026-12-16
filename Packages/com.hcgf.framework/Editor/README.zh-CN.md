@@ -14,6 +14,8 @@
 
 运行 **HCGF → Validate Mini-Game Assets**。构建前检查 `MiniGameAssetValidator` 的报告。
 
+创建游戏前，宿主只检查媒体、资源路径、构建场景和依赖注入规则。创建后再检查启动作用域、存档盐与商业化配置。所有构建都要求有效的启动作用域。
+
 1. 检查纹理 `Read/Write`、`maxTextureSize > 2048` 和超过 2 秒的 PCM 音频。这些设置会触发警告。
 2. 移出 `Assets/**/Resources/` 中的项目资源。项目违规会触发错误，第三方 SDK 资源可能触发警告。
 3. 在 `EditorBuildSettings.scenes` 中只启用 Boot。不要添加 `Features/` 下的玩法场景。

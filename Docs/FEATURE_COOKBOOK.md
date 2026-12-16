@@ -115,7 +115,7 @@ builder.RegisterWindow<ScorePresenter>(new UIWindowConfig("UI/Score", UILayer.Sc
 
 For a dedicated first screen, replace the startup open call in `GameEntry.OnBootCompletedAsync` with `await _ui.OpenAsync<ScorePresenter>(ct);`. Remove the unused StartupMessage dependency when retiring that screen. Keep exactly one `IGameEntry`. For a screen requiring arguments use `Presenter<TView,TArgs>` and `OpenAsync<TPresenter,TArgs>(args, ct)`.
 
-Update [StarterPlayTests](../Assets/Game/Tests/PlayMode/StarterPlayTests.cs) in the game copy. Keep the two Boot loads and awaited shutdown. Wait for `IsOpen<ScorePresenter>()`, find ScoreView, assert 0, invoke the button twice, assert 2. Close and reopen via IUIService, tap once and expect 3. On the second boot expect 0. Test an unassigned prefab and a wrong View type separately. Run the asset validator on the built configuration.
+Update `Assets/Game/Tests/PlayMode/StarterPlayTests.cs` in the game copy. Keep the two Boot loads and awaited shutdown. Wait for `IsOpen<ScorePresenter>()`, find ScoreView, assert 0, invoke the button twice, assert 2. Close and reopen via IUIService, tap once and expect 3. On the second boot expect 0. Test an unassigned prefab and a wrong View type separately. Run the asset validator on the built configuration.
 
 ## 6. Extend only when the rule changes
 

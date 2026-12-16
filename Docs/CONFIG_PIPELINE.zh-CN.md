@@ -4,9 +4,11 @@
 
 编辑配置表前，先选定工程。游戏主工程使用 `Sources/ConfigSource/`，示例工程使用 `Samples/Sources/ConfigSource/`。同一工程的配置表和翻译必须使用**同一种格式**。选择 `none` 时，游戏不会注册配置表。仅添加文件无法启用配表。
 
+未初始化的宿主禁用配置菜单，命令行也会拒绝就地导出和格式转换。在宿主运行 `python3 -m unittest Tools.tests.test_host_skeleton -v`，通过临时工程验证默认配置。
+
 ## 写入前先检查
 
-在仓库根目录运行[导出工具](../Sources/ConfigSource/export_configs.py)。处理示例工程时，给每条命令都追加 `--sample`。第一条命令使用 `--source-dir` 显示相对路径 `JSON` 或 `Luban/Excels`。第二条命令使用 `--check --bindings` 比对输出并列出预期的 Unity 绑定，不写入文件。
+在已启用配置的游戏主工程根目录运行[导出工具](../Sources/ConfigSource/export_configs.py)。处理示例工程时，给每条命令都追加 `--sample`。第一条命令使用 `--source-dir` 显示相对路径 `JSON` 或 `Luban/Excels`。第二条命令使用 `--check --bindings` 比对输出并列出预期的 Unity 绑定，不写入文件。
 
 ```sh
 python3 Sources/ConfigSource/export_configs.py --source-dir

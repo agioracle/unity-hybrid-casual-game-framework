@@ -2,7 +2,7 @@
 
 [English](ARCHITECTURE.md)
 
-装配入口决定要安装哪些服务。各功能通过构造函数接收所需的接口。最小游戏的注册方式见[启动工程的作用域](../Assets/Game/Bootstrap/GameLifetimeScope.cs)。导航、模拟服务和套件的注册方式见[示例工程的作用域](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs)。
+装配入口决定要安装哪些服务。各功能通过构造函数接收所需的接口。最小游戏的注册方式见[启动工程的作用域](../Tools/creation/templates/Game/Bootstrap/GameLifetimeScope.cs)。导航、模拟服务和套件的注册方式见[示例工程的作用域](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs)。
 
 ## 装配与生命周期
 

@@ -6,7 +6,7 @@
 
 ## 选择资源路径
 
-- [新工程 LocalAssets](../Assets/Game/Bootstrap/LocalAssets.cs) 用字体动态创建 `UI/Startup`，通过清单解析配置 TextAsset。增加本地预制体可参考[计分示例](FEATURE_COOKBOOK.zh-CN.md)。
+- [新工程 LocalAssets](../Tools/creation/templates/Game/Bootstrap/LocalAssets.cs) 用字体动态创建 `UI/Startup`，通过清单解析配置 TextAsset。增加本地预制体可参考[计分示例](FEATURE_COOKBOOK.zh-CN.md)。
 - [Samples](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) 使用序列化地址与预制体配对。检查 Boot 中的地址、View 类型、子组件引用及字体。Boot 直接引用的依赖会随包进入构建。
 - 注册自定义后端并返回 `true` 会保留池、预加载和内存服务，同时跳过默认 YooAsset 和场景服务。自定义后端若需要玩法场景，须自行提供 `ISceneService` 和关闭流程。
 

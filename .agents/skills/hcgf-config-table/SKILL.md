@@ -9,7 +9,7 @@ Use [the pipeline guide](../../../Docs/CONFIG_PIPELINE.md) and [exporter](../../
 
 ## Locate the source
 
-1. For a game, work in the initialized main project. For Samples, run the root exporter with `--sample` on every invocation. For framework defaults change the neutral source only when specifically requested. An isolated target receives generated data from the main game.
+1. For a game, work in the initialized main project. For Samples, run the root exporter with `--sample` on every invocation. For framework defaults change the neutral source only when specifically requested. Run `python3 -m unittest Tools.tests.test_host_skeleton -v` to check defaults in isolation. Never export into the uninitialized host. An isolated target receives generated data from the main game.
 2. Inspect `game-profile.json` when present and `Sources/ConfigSource` under the chosen root. For `none` stop table generation and determine whether the request includes adding a config pipeline. Do not create a second source tree to make a check pass.
 3. Run `python3 Sources/ConfigSource/export_configs.py --source-dir` and `python3 Sources/ConfigSource/export_configs.py --check --bindings` with the chosen target. Record pre-existing drift. Preserve unrelated changes.
 

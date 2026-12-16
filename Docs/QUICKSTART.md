@@ -6,6 +6,8 @@
 
 **To create a game**, use a separate copy of the framework. Initialization replaces starter files and removes unselected kits in that copy.
 
+Before initialization, `Assets/Game` contains only the camera scene `Scenes/Boot.unity` and Unity metadata. Play shows no game UI yet. After creation and compilation, reopen Boot and press Play.
+
 ## 1. Prepare the working copy
 
 1. Check out a fresh copy with Git LFS. Keep hidden files, `LICENSE`, Unity metadata, Packages, Sources and Tools. Exclude Library, Temp, logs and existing isolated projects. Save a clean revision before initialization.

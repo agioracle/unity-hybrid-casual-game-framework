@@ -228,9 +228,6 @@ def main():
             check = runpy.run_path(str(ROOT / 'Sources/ConfigSource/export_configs.py'))['generate']
             if check(ROOT / 'Samples', check=True):
                 raise Blocked('Sample configuration has drifted.')
-            generated = subprocess.run([sys.executable, str(ROOT / 'Sources/ConfigSource/export_configs.py'), '--check'], capture_output=True, text=True)
-            if generated.returncode:
-                raise Blocked('Generated configs are invalid or have drifted. Run Sources/ConfigSource/export_configs.py --check for details.')
         if args.action == 'check':
             for t in targets:
                 print(f'Passed preflight: {preflight(ROOT, t)}')

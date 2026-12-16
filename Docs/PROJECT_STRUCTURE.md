@@ -12,6 +12,8 @@ Use the files in the table to identify the project before you edit it. Resolve `
 | Target copy | `IsolatedProjects/Profiles/<target>/.hcgf-profile.json` | Only target-owned SDK inputs and local build artifacts. |
 | SDK verification project | `IsolatedProjects/WeChatMiniGame` or `DouyinMiniGame` | Provisioned SDKs, platform tests and exporters for framework QA. |
 
+The host keeps only a camera in Boot and Unity metadata under `Assets/Game`. Preserve script, font, folder and configuration GUIDs in the [game templates](../Tools/creation/templates/Game). Create Game replaces scene contents while keeping the host scene GUID. It renders installers, assembly references and startup tests from the selection. JSON and Excel use the exporter to populate Core and Data. With `none`, both folders and the config boot step are omitted. The graph below describes initialized games.
+
 ## Follow one-way dependencies
 
 ```text
@@ -36,11 +38,11 @@ These are dependency directions. Refer directly to the contracts a class consume
 
 Create `Assets/Game/Features/<Name>/Scripts/` and `Prefabs/` as needed. A larger feature can add `Scripts/Core`, `Scripts/UI`, `Scripts/Entities`, `Scenes` or `Levels`. Move reused widgets to `Assets/Game/Shared/` when there is a second consumer. Project-only tools belong in an Editor-only assembly in `Assets/Game/Editor/`.
 
-Enable only `Assets/Game/Scenes/Boot.unity` in Build Settings. Keep the camera and `GameLifetimeScope` in Boot. Load gameplay scenes through a registered `ISceneService`.
+Enable only `Assets/Game/Scenes/Boot.unity` in Build Settings. After creation keep the camera and `GameLifetimeScope` in Boot. Load gameplay scenes through a registered `ISceneService`.
 
 Put imported art in `Art/` and runtime tables in `Data/`. Keep original artwork in `Sources/ArtSource/` and table sources in `Sources/ConfigSource/`, outside Assets. Never add a `Resources` folder. When you move a Unity asset, move its `.meta` file with it.
 
-Keep tests in `Tests/Editor/` or an EditMode test assembly and `Tests/PlayMode/`. Follow [the sample](../Samples/Assets/Game) for optional structure. The clean host intentionally contains only a Startup feature and a small PlayMode test.
+Keep tests in `Tests/Editor/` or an EditMode test assembly and `Tests/PlayMode/`. Follow [the sample](../Samples/Assets/Game) for optional structure. Create Game generates Startup and its PlayMode tests.
 
 ## Maintain the tool boundary
 

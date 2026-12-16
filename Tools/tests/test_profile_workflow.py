@@ -56,12 +56,19 @@ class ProfileWorkflowTests(unittest.TestCase):
         invoke(ok=False)
         self.assertFalse((self.root / 'game-profile.json').exists())
         payload['token'] = preview['token']
+        template = self.root / 'Tools/creation/templates/Game/Bootstrap/GameEntry.cs'
+        template.write_text(template.read_text() + '// template change')
+        invoke(ok=False)
+        self.assertFalse((self.root / 'Assets/Game/Bootstrap').exists())
+        payload['token'] = invoke('--preview')['token']
         self.assertEqual(plan, invoke())
+        self.assertIn('// template change', (self.root / 'Assets/Game/Bootstrap/GameEntry.cs').read_text())
         self.assertEqual('项目 A', json.loads((self.root / 'game-profile.json').read_text())['displayName'])
         self.assertEqual(before, settings.read_bytes())  # Unity owns PlayerSettings in editor mode.
 
     def test_no_target_until_first_switch_and_no_repeat_initialization(self):
         user = self.root / 'Assets/Game/Features/UserNotes.txt'
+        user.parent.mkdir()
         user.write_text('keep me')
         self.initialize('--preview', '--module', 'quests')
         self.assertFalse((self.root / 'game-profile.json').exists())
@@ -200,6 +207,14 @@ class ProfileWorkflowTests(unittest.TestCase):
 
     def test_modified_host_is_not_replaced(self):
         custom = self.root / 'Assets/Game/Bootstrap/SelectionInstaller.cs'
+        custom.parent.mkdir()
+        custom.write_text('// user code')
+        self.assertIn('Existing file collision', self.initialize(ok=False).stderr)
+        self.assertEqual('// user code', custom.read_text())
+        self.assertFalse((self.root / 'game-profile.json').exists())
+
+    def test_modified_boot_is_not_replaced(self):
+        custom = self.root / 'Assets/Game/Scenes/Boot.unity'
         custom.write_text('// modified')
         self.assertIn('Modified starter', self.initialize(ok=False).stderr)
         self.assertEqual('// modified', custom.read_text())
@@ -233,6 +248,7 @@ class ProfileWorkflowTests(unittest.TestCase):
         self.assertFalse((target / 'IsolatedProjects').exists())
 
     def test_transaction_restores_prior_bytes_on_io_error(self):
+        self.initialize()
         copy = Path(sync('Android', self.root)['output'])
         paths = ['Assets/Game/Bootstrap/GameEntry.cs', 'Assets/Game/Bootstrap/GameLifetimeScope.cs']
         before = [f.read_bytes() for f in (copy / path for path in paths)]

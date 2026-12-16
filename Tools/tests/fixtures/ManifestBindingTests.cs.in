@@ -1,0 +1,34 @@
+using System.IO;
+using System.Reflection;
+using Game.Editor;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+
+namespace Game.Tests
+{
+    public sealed class ManifestBindingTests
+    {
+        [Test]
+        public void ManifestChecksSerializedNamesTypesAndAssetPaths()
+        {
+            var asset = AssetDatabase.LoadAssetAtPath<ScriptableObject>("Assets/Game/Data/ConfigManifest.asset");
+            using var manifest = new SerializedObject(asset);
+            var validate = typeof(ConfigManifestRefreshTool).GetMethod("ValidateBinding",
+                BindingFlags.Static | BindingFlags.NonPublic);
+            const string path = "Assets/Game/Data/Configs/Tables/settings.json";
+            void Check(string name, string expected) => validate.Invoke(null, new object[] { manifest, name, expected });
+            void Reject(string name, string expected) =>
+                Assert.IsInstanceOf<InvalidDataException>(Assert.Throws<TargetInvocationException>(
+                    () => Check(name, expected)).InnerException);
+            Check("settingsJson", path);
+            Reject("missing", path);
+            Reject("m_Name", path);
+            Reject("m_Script", path);
+            Reject("locEnJson", path);
+            using var field = manifest.FindProperty("settingsJson");
+            field.objectReferenceValue = null;
+            Reject("settingsJson", path);
+        }
+    }
+}

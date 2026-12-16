@@ -65,3 +65,4 @@ Sources/ConfigSource/Luban/Tools/** -text
 
 # Both projects use the same existing Git blob, including on LFS-enabled checkouts.
 **/Assets/Game/Art/Fonts/DouyinSansBold.ttf -filter -diff -merge -text
+Tools/creation/templates/Game/Art/Fonts/DouyinSansBold.ttf -filter -diff -merge -text

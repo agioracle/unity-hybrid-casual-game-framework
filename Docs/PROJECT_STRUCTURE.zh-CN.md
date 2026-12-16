@@ -12,6 +12,8 @@
 | 游戏平台副本 | `IsolatedProjects/Profiles/<target>/.hcgf-profile.json` | 仅平台专属 SDK 输入与本地构建产物。 |
 | SDK 验证工程 | `IsolatedProjects/WeChatMiniGame` 或 `DouyinMiniGame` | 框架验证所需的 SDK、平台测试与导出器。 |
 
+宿主的 `Assets/Game` 只保留相机版 Boot 和元数据。修改[游戏模板](../Tools/creation/templates/Game)时，保留脚本、字体、文件夹和配置绑定的 GUID。创建器用模板替换场景内容，保留宿主场景的 GUID，按模块渲染安装代码、程序集引用与启动测试。JSON 和 Excel 模式通过导出器生成 Core 和 Data。选择 `none` 时省略这两个目录和配置启动步骤。以下依赖图适用于建项后的游戏。
+
 ## 沿单向依赖组织代码
 
 ```text
@@ -36,11 +38,11 @@ Packages/com.hcgf.framework HCGF.* runtime assemblies
 
 按需创建 `Assets/Game/Features/<Name>/Scripts/` 和 `Prefabs/`。大型功能可增加 `Scripts/Core`、`Scripts/UI`、`Scripts/Entities`、`Scenes` 或 `Levels`。出现第二个使用方后，再将复用组件提取到 `Assets/Game/Shared/`。游戏专用编辑工具放在 `Assets/Game/Editor/` 的 Editor 专用程序集。
 
-在 Build Settings 中只启用 `Assets/Game/Scenes/Boot.unity`。在 Boot 中保留相机和 `GameLifetimeScope`。通过已注册的 `ISceneService` 加载玩法场景。
+在 Build Settings 中只启用 `Assets/Game/Scenes/Boot.unity`。建项后在 Boot 中保留相机和 `GameLifetimeScope`。通过已注册的 `ISceneService` 加载玩法场景。
 
 将导入的美术资源放在 `Art/`，运行时配置表放在 `Data/`。美术原稿和配置源文件放在 Assets 外，分别存入 `Sources/ArtSource/` 和 `Sources/ConfigSource/`。禁止新增 `Resources` 目录。移动 Unity 资源时，一并移动对应的 `.meta` 文件。
 
-测试放在 `Tests/Editor/` 或 EditMode 测试程序集，以及 `Tests/PlayMode/`。可选结构参考[示例工程](../Samples/Assets/Game)。干净宿主只提供 Startup 功能和小型 PlayMode 测试。
+测试放在 `Tests/Editor/` 或 EditMode 测试程序集，以及 `Tests/PlayMode/`。可选结构参考[示例工程](../Samples/Assets/Game)。Startup 和 PlayMode 测试随游戏生成。
 
 ## 维护工具边界
 

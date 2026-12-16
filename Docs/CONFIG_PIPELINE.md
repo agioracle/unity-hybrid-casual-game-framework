@@ -4,9 +4,11 @@
 
 Select the project before you edit a table. Use `Sources/ConfigSource/` for the main game and `Samples/Sources/ConfigSource/` for the example. Use **one format** for all tables and translations in each project. With `none`, the game skips table registration. Adding files alone cannot enable tables.
 
+The uninitialized host disables configuration menus and rejects in-place export and conversion. Run `python3 -m unittest Tools.tests.test_host_skeleton -v` there to validate default configuration in a disposable game.
+
 ## Inspect before writing
 
-Run the [exporter](../Sources/ConfigSource/export_configs.py) from the repository root. For Samples, append `--sample` to each command. The first command uses `--source-dir` to print the relative path to `JSON` or `Luban/Excels`. The second uses `--check --bindings` to compare outputs and list expected Unity bindings without writing files.
+Run the [exporter](../Sources/ConfigSource/export_configs.py) from the initialized game root with configuration enabled. For Samples, append `--sample` to each command. The first command uses `--source-dir` to print the relative path to `JSON` or `Luban/Excels`. The second uses `--check --bindings` to compare outputs and list expected Unity bindings without writing files.
 
 ```sh
 python3 Sources/ConfigSource/export_configs.py --source-dir

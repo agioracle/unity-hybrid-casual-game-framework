@@ -10,7 +10,7 @@ Read [project rules](../../../AGENTS.md) and [the score walkthrough](../../../Do
 ## Choose the owner
 
 - Inspect `game-profile.json`, `.hcgf-profile.json`, asmdefs and GameLifetimeScope. Target copies receive shared edits through sync. For a demonstration use `Samples/Assets/Game`. Leave the uninitialized root unchanged unless the task explicitly changes the starter.
-- Name the user action, success state, rejection path and lifetime. Find a comparable feature in the same game. The starter has Startup. The sample includes Home, Gameplay, Result, Shop, HeroUpgrade and LiveOps.
+- Name the user action, success state, rejection path and lifetime. Find a comparable feature in the same game. The generated game has Startup. The clean host keeps only the camera scene and metadata. Edit shared starter templates under `Tools/creation/templates/Game/`. The sample includes Home, Gameplay, Result, Shop, HeroUpgrade and LiveOps.
 - Check actual service installation and readiness. A selected assembly can contain inactive services. Never rerun Create Game to add a feature.
 
 ## Make one path work end to end

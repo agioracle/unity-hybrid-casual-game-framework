@@ -1,0 +1,15 @@
+using UnityEngine;
+using VContainer;
+
+namespace Game.Bootstrap
+{
+    public sealed partial class GameLifetimeScope
+    {
+        private const bool EnableAds = @ADS@;
+@CONFIG_FIELD@        private TextAsset ResolveTable(string location) => @RESOLVER@;
+
+        private void InstallSelection(IContainerBuilder builder)
+        {
+@INSTALLERS@        }
+    }
+}

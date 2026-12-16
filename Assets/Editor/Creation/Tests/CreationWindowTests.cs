@@ -6,6 +6,8 @@ using System.Reflection;
 using Game.Editor;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine.SceneManagement;
 using UnityEngine;
 using UnityEngine.TestTools;
 
@@ -14,25 +16,25 @@ namespace Game.Tests
     public sealed class CreationWindowTests
     {
         [Test]
-        public void ManifestChecksSerializedNamesTypesAndAssetPaths()
+        public void HostHasOnlyCameraAndNoConfigAuthoring()
         {
-            var asset = AssetDatabase.LoadAssetAtPath<ScriptableObject>("Assets/Game/Data/ConfigManifest.asset");
-            using var manifest = new SerializedObject(asset);
-            var validate = typeof(ConfigManifestRefreshTool).GetMethod("ValidateBinding",
-                BindingFlags.Static | BindingFlags.NonPublic);
-            const string path = "Assets/Game/Data/Configs/Tables/settings.json";
-            void Check(string name, string expected) => validate.Invoke(null, new object[] { manifest, name, expected });
-            void Reject(string name, string expected) =>
-                Assert.IsInstanceOf<InvalidDataException>(Assert.Throws<TargetInvocationException>(
-                    () => Check(name, expected)).InnerException);
-            Check("settingsJson", path);
-            Reject("missing", path);
-            Reject("m_Name", path);
-            Reject("m_Script", path);
-            Reject("locEnJson", path);
-            using var field = manifest.FindProperty("settingsJson");
-            field.objectReferenceValue = null;
-            Reject("settingsJson", path);
+            const string path = "Assets/Game/Scenes/Boot.unity";
+            var scene = SceneManager.GetSceneByPath(path);
+            bool opened = !scene.isLoaded;
+            if (opened) scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+            try
+            {
+                var roots = scene.GetRootGameObjects();
+                Assert.AreEqual(1, roots.Length);
+                Assert.IsNotNull(roots[0].GetComponent<Camera>());
+                Assert.AreEqual(0, roots[0].transform.childCount);
+                Assert.AreEqual(0, GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(roots[0]));
+                Assert.IsFalse(Directory.Exists("Assets/Game/Data"));
+                var available = typeof(ConfigManifestRefreshTool).GetMethod("Available",
+                    BindingFlags.Static | BindingFlags.NonPublic);
+                Assert.IsFalse((bool)available.Invoke(null, null));
+            }
+            finally { if (opened) EditorSceneManager.CloseScene(scene, true); }
         }
 
         [UnityTest]

@@ -6,6 +6,8 @@
 
 **创建游戏**时，请使用单独的框架副本。初始化会替换副本中由框架管理的启动文件，并删除未选择的套件。
 
+初始化前，`Assets/Game` 只有带相机的 `Scenes/Boot.unity` 和 Unity 元数据。此时点击 Play 不会显示游戏界面。创建完成并等待编译后，重新打开 Boot 场景再运行。
+
 ## 1. 准备工作副本
 
 1. 使用 Git LFS 重新检出一份工程。保留隐藏文件、`LICENSE`、Unity 元数据、Packages、Sources 和 Tools。不要复制 Library、Temp、日志或已有的隔离工程。初始化前，保存一个可以回退的干净版本。

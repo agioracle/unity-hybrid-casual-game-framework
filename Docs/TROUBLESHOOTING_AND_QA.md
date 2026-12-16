@@ -26,7 +26,7 @@ For a game, use Unity Test Runner in the game copy. Run EditMode, PlayMode for c
 Install the [Excel prerequisites](CONFIG_PIPELINE.md) for full coverage and Node.js for the bridge. The local backend tests need loopback access. Inspect skips explicitly.
 
 ```sh
-python3 Sources/ConfigSource/export_configs.py --check
+python3 -m unittest Tools.tests.test_host_skeleton -v
 python3 Sources/ConfigSource/export_configs.py --sample --check
 python3 Tools/verification/verify_dependencies.py
 python3 -m unittest discover -s Tools/tests -v
@@ -46,7 +46,7 @@ python3 Tools/verification/verify_combinations.py
 ```
 
 - Sample checks include the illustrated game, asset validation and contracts. The first three C# blocks of both [feature guides](FEATURE_COOKBOOK.md) compile as consumers. Separately check scene wiring in PlayMode.
-- Creation defaults to `host`, `standard`, `full`, `no-config`, `xlsx`, `daily`, `offline` and `store`. `--case` selects a subset. `--mac-player` adds a guest save, ad-to-hybrid upgrade, resume and restart. `config-menu`, `workflow`, `generated` and `ios` require explicit selection.
+- Creation defaults to `host`, `standard`, `full`, `no-config`, `xlsx`, `daily`, `offline` and `store`. The host checks the camera scene, wizard and assets. Generated games exercise Boot and reload. Standard JSON and Excel games also check serialized manifest bindings. `--case` selects a subset. `--mac-player` adds a guest save, ad-to-hybrid upgrade, resume and restart. `config-menu`, `workflow`, `generated` and `ios` require explicit selection.
 - Run module combinations to check that creation removes unused dependencies. Use `--case iaa --case hybrid` for a quick comparison. Omit the filters for full coverage. The runner removes temporary projects even if a test fails. For debugging, use `--keep-project`. Clean up only the copy you kept for this run.
 
 ### Provisioned SDK regression

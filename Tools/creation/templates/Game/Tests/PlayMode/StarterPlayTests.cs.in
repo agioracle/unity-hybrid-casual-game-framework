@@ -28,7 +28,7 @@ namespace Game.Tests.PlayMode
                 Assert.IsNotNull(view);
                 Assert.IsTrue(view.GetComponentInChildren<UnityEngine.UI.Text>().text.Contains(Application.productName));
                 Assert.IsNotNull(scope.Container.Resolve<HCGF.Save.ISaveService>());
-                var shutdown = scope.ShutdownAsync();
+@CHECKS@                var shutdown = scope.ShutdownAsync();
                 while (!shutdown.Status.IsCompleted() && Time.realtimeSinceStartup < end) yield return null;
                 Assert.IsTrue(shutdown.Status.IsCompleted());
                 shutdown.GetAwaiter().GetResult();

@@ -21,6 +21,18 @@ SOURCE = Path('Sources/ConfigSource')
 TEMPLATES = ROOT / 'Tools/creation/templates'
 
 
+def input_path(rel, profile):
+    """Map a staged Unity path to the exact input hashed by preview and copied by write_game."""
+    if not rel.is_relative_to(GAME) or rel in (GAME / 'Scenes.meta', GAME / 'Scenes/Boot.unity.meta'):
+        return ROOT / rel
+    path = TEMPLATES / rel.relative_to('Assets')
+    if rel in (GAME / 'Bootstrap/SelectionInstaller.cs', GAME / 'Tests/PlayMode/StarterPlayTests.cs'):
+        return path.with_suffix('.cs.in')
+    if rel == GAME / 'Bootstrap/StartupMessage.cs' and profile['configSource'] == 'none':
+        return path.with_suffix('.plain.cs.in')
+    return path
+
+
 def inputs(p):
     yield from map(Path, ['ProjectSettings', 'Packages/manifest.json', 'Packages/packages-lock.json',
                           'Packages/com.hcgf.framework', 'Assets/Packages', 'Assets/packages.config',
@@ -32,7 +44,7 @@ def inputs(p):
         yield EDITOR / 'Platforms/PlatformSyncWindow.cs'
     for item in ['Scenes/Boot.unity', 'Art/Fonts', 'Features/Startup', 'Features/Game.Features.asmdef',
                  'Bootstrap/GameLifetimeScope.cs', 'Bootstrap/GameEntry.cs', 'Bootstrap/LocalAssets.cs',
-                 'Bootstrap/Game.Bootstrap.asmdef', 'Bootstrap/SelectionInstaller.cs',
+                 'Bootstrap/Game.Bootstrap.asmdef', 'Bootstrap/SelectionInstaller.cs', 'Bootstrap/StartupMessage.cs',
                  'Tests/PlayMode/Game.Tests.PlayMode.asmdef',
                  'Tests/PlayMode/StarterPlayTests.cs', 'Tests/PlayMode/IsolatedGameTest.cs']:
         yield GAME / item
@@ -40,9 +52,8 @@ def inputs(p):
         yield Path('Assets/Template/Modules') / kit
     if p['configSource'] != 'none':
         yield EDITOR / 'Config/ConfigManifestRefreshTool.cs'
-        for item in ['Core/Game.Core.asmdef', 'Bootstrap/GameConfigBootStep.cs', 'Bootstrap/StartupMessage.cs',
-                     'Data/ConfigManifest.asset.meta',
-                     'Core/Configs/Generated/ConfigManifest.cs.meta']:
+        for item in ['Core/Game.Core.asmdef', 'Bootstrap/GameConfigBootStep.cs',
+                     'Data', 'Core/Configs']:
             yield GAME / item
         for item in ['JSON', 'export_configs.py', 'registration.enabled']:
             yield SOURCE / item
@@ -53,7 +64,7 @@ def inputs(p):
 
 def files(profile):
     for rel in inputs(profile):
-        path = ROOT / rel
+        path = input_path(rel, profile)
         if not path.exists() or path.resolve() != path:
             raise ValueError('Missing or linked input: ' + str(rel))
         candidates = path.rglob('*') if path.is_dir() else [path]
@@ -61,15 +72,16 @@ def files(profile):
             if child.is_symlink():
                 raise ValueError('Linked input: ' + str(child))
             if child.is_file() and child.name not in ('.gitkeep', '.DS_Store') and '__pycache__' not in child.parts:
-                yield child.relative_to(ROOT)
+                yield rel / child.relative_to(path)
         if not rel.is_relative_to('Assets'):
             continue
         for entry in [rel, *rel.parents]:
             if entry == Path('Assets'):
                 break
             meta = Path(str(entry) + '.meta')
-            if (ROOT / meta).is_file():
-                if (ROOT / meta).is_symlink():
+            metadata = input_path(meta, profile)
+            if metadata.is_file():
+                if metadata.resolve() != metadata:
                     raise ValueError('Linked metadata: ' + str(meta))
                 yield meta
 
@@ -82,7 +94,7 @@ def preview(profile, target, *, current=False):
     templates = [TEMPLATES / (name + '.cs.in') for name in template_names(profile)]
     if profile['simulations']:
         templates.append(TEMPLATES / 'DevelopmentAdapterGuard.cs.in')
-    for f in [CATALOG, Path(__file__).resolve(), ROOT / 'Tools/creation/game_plan.py', *templates, *(ROOT / r for r in paths)]:
+    for f in [CATALOG, Path(__file__).resolve(), ROOT / 'Tools/creation/game_plan.py', *templates, *(input_path(r, profile) for r in paths)]:
         if f.is_symlink():
             raise ValueError('Refusing linked template: ' + str(f))
         digest.update(str(f.relative_to(ROOT)).encode())
@@ -127,7 +139,7 @@ def template_names(p):
             yield name
 
 
-def install(p):
+def install(p, template):
     enabled = p['resolvedModules']
     rows = {m['id']: m for m in json.loads(CATALOG.read_text())['modules']}
     statements = []
@@ -144,14 +156,22 @@ def install(p):
         statements.append(statement)
         if key == 'config':
             statements.append('GameConfigBootStep.Register(builder, configManifest);')
-    code = (ROOT / GAME / 'Bootstrap/SelectionInstaller.cs').read_text()
-    code = code.replace('EnableAds = false', 'EnableAds = ' + str('ads' in enabled).lower())
-    if 'config' not in enabled:
-        code = re.sub(r'        \[SerializeField\].*\n', '', code).replace('configManifest.ResolveByLocation(location)', 'null')
-    anchor = '            new HCGF.Config.ConfigInstaller().Install(builder);\n            GameConfigBootStep.Register(builder, configManifest);\n'
-    if code.count(anchor) != 1:
-        raise ValueError('Check the neutral installation template')
-    return code.replace(anchor, ''.join('            ' + x + '\n' for x in statements))
+    config = 'config' in enabled
+    return render(template,
+                  ADS=str('ads' in enabled).lower(),
+                  CONFIG_FIELD='        [SerializeField] private Game.Core.Configs.ConfigManifest configManifest;\n' if config else '',
+                  RESOLVER='configManifest.ResolveByLocation(location)' if config else 'null',
+                  INSTALLERS=''.join('            ' + x + '\n' for x in statements))
+
+
+def render(path, **values):
+    code = path.read_text()
+    for key, value in values.items():
+        marker = '@' + key + '@'
+        if code.count(marker) != 1:
+            raise ValueError(f'Expected one {marker} in {path}')
+        code = code.replace(marker, value)
+    return code
 
 
 def export(project, config):
@@ -189,7 +209,7 @@ def prepare_platform(project, platform):
 def write_game(project, profile):
     for rel in sorted(set(files(profile))):
         (project / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / rel, project / rel)
+        shutil.copy2(input_path(rel, profile), project / rel)
     modules = profile['resolvedModules']
     config = profile['configSource']
     game = project / GAME
@@ -221,14 +241,6 @@ def write_game(project, profile):
         export(project, config)
     else:
         replace(game / 'Scenes/Boot.unity', r'^  configManifest: .*\n', '')
-        write(game / 'Bootstrap/StartupMessage.cs', '''namespace Game.Bootstrap
-{
-    public sealed class StartupMessage
-    {
-        public string Read() => "Framework ready";
-    }
-}
-''')
     for path in sorted(game.rglob('*.asmdef')):
         spec = json.loads(path.read_text())
         refs = set(spec['references'])
@@ -244,20 +256,21 @@ def write_game(project, profile):
                 refs.add('Game.Core')
         spec['references'] = sorted(refs)
         path.write_text(json.dumps(spec, indent=2) + '\n')
-    write(game / 'Bootstrap/SelectionInstaller.cs', install(profile))
+    installer = game / 'Bootstrap/SelectionInstaller.cs'
+    write(installer, install(profile, installer))
     for name in template_names(profile):
-        source = (TEMPLATES / (name + '.cs.in')).read_text()
+        template = (TEMPLATES / (name + '.cs.in')).read_text()
         cloud = '            new CloudSaveInstaller(backend).Install(builder);' if 'cloud' in modules else ''
-        source = source.replace('@CLOUD@', cloud).replace('@PLATFORM@', platform).replace('@SWITCH@', TARGETS.get(platform, ''))
+        template = template.replace('@CLOUD@', cloud).replace('@PLATFORM@', platform).replace('@SWITCH@', TARGETS.get(platform, ''))
         folder = project / EDITOR / 'Platforms' if name == 'ApplyTarget' else game / 'Bootstrap'
-        write(folder / (name + '.cs'), source)
+        write(folder / (name + '.cs'), template)
     if profile['simulations']:
         (project / EDITOR / 'Validation.meta').write_text(
             'fileFormatVersion: 2\nguid: 43a49f53d5a64cc685f4203b1eb583de\nfolderAsset: yes\n')
         write(project / EDITOR / 'Validation/DevelopmentAdapterGuard.cs', (TEMPLATES / 'DevelopmentAdapterGuard.cs.in').read_text())
     test = game / 'Tests/PlayMode/StarterPlayTests.cs'
     checks = service_checks(modules)
-    replace(test, '^                var shutdown = scope.ShutdownAsync\\(\\);$', checks + '                var shutdown = scope.ShutdownAsync();')
+    write(test, render(test, CHECKS=checks))
     summary = ', '.join(modules)
     action = 'Sync to Target Platforms' if platform == 'Shared' else f'Apply {platform} Profile'
     for filename, text in [('README.md', 'Open Assets/Game/Scenes/Boot.unity and press Play. Replace the startup window in GameEntry.cs. LocalAssets serves the startup view and bundled tables. Configure YooAsset before adding external assets. Keep the ID and save salt stable.'),
@@ -288,6 +301,9 @@ def service_checks(modules):
 
 
 def validate_files(project):
+    for path in (project / GAME).rglob('*'):
+        if path.suffix != '.meta' and not Path(str(path) + '.meta').is_file():
+            raise ValueError('Missing game metadata: ' + str(path))
     guids = set()
     for meta in (project / 'Assets').rglob('*.meta'):
         match = re.search(r'^guid: ([a-f0-9]{32})$', meta.read_text(), re.M)

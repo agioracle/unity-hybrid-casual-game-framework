@@ -2,7 +2,7 @@
 
 [简体中文](ARCHITECTURE.zh-CN.md)
 
-The composition root selects the services. Each feature receives the interfaces it needs through its constructor. See the [starter scope](../Assets/Game/Bootstrap/GameLifetimeScope.cs) for a minimal game. See the [sample scope](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) for navigation, simulations and kit registration.
+The composition root selects the services. Each feature receives the interfaces it needs through its constructor. See the [starter scope](../Tools/creation/templates/Game/Bootstrap/GameLifetimeScope.cs) for a minimal game. See the [sample scope](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) for navigation, simulations and kit registration.
 
 ## Composition and lifetime
 

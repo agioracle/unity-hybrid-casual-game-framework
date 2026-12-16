@@ -6,10 +6,17 @@ import json
 import shutil
 import tempfile
 from pathlib import Path
-import openpyxl
-from openpyxl.styles import Alignment, Font, PatternFill
 
 import export_configs as config
+
+if __name__ == '__main__':
+    try:
+        config.require_game(config.ROOT)
+    except ValueError as error:
+        raise SystemExit(str(error))
+
+import openpyxl
+from openpyxl.styles import Alignment, Font, PatternFill
 
 
 def write(path, fields, rows):

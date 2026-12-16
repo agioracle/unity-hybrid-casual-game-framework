@@ -26,7 +26,7 @@
 完整覆盖需要[Excel 依赖](CONFIG_PIPELINE.zh-CN.md)，桥接测试需要 Node.js，本机后端测试需要回环访问。单独核查跳过项。
 
 ```sh
-python3 Sources/ConfigSource/export_configs.py --check
+python3 -m unittest Tools.tests.test_host_skeleton -v
 python3 Sources/ConfigSource/export_configs.py --sample --check
 python3 Tools/verification/verify_dependencies.py
 python3 -m unittest discover -s Tools/tests -v
@@ -46,7 +46,7 @@ python3 Tools/verification/verify_combinations.py
 ```
 
 - 示例检查包括游戏运行、资产和契约。中英文[功能指南](FEATURE_COOKBOOK.zh-CN.md)前三段 C# 会作为消费方编译。场景接线仍需单独在 PlayMode 检查。
-- 创建验证默认覆盖 `host`、`standard`、`full`、`no-config`、`xlsx`、`daily`、`offline`、`store`。`--case` 选择子集。`--mac-player` 增加游客存档、广告版升级、读档和重启。`config-menu`、`workflow`、`generated`、`ios` 需要显式选择。
+- 创建验证默认覆盖 `host`、`standard`、`full`、`no-config`、`xlsx`、`daily`、`offline`、`store`。宿主验证相机场景、向导和资产。其余工程运行启动与重载测试，标准 JSON 和 Excel 工程另测清单绑定。`--case` 选择子集。`--mac-player` 增加游客存档、广告版升级、读档和重启。`config-menu`、`workflow`、`generated`、`ios` 需要显式选择。
 - 测试不同模块组合，检查建项工具是否删除了未使用的依赖。快速对比时使用 `--case iaa --case hybrid`，完整验证时去掉筛选条件。即使测试失败，验证工具也会删除临时工程。调试时可用 `--keep-project` 保留副本。调试结束后，只清理本次保留的副本。
 
 ### 已配置 SDK 的回归

@@ -318,12 +318,21 @@ def run(args, directory):
                 export(project, 'json')
                 test = project / 'Assets/Game/Tests/PlayMode/StarterPlayTests.cs'
                 test.write_text(test.read_text().replace('Contains(Application.productName)', 'Contains("Table reload verified")'))
-            xml = logs / (case + '.xml')
-            code = launch(project, case, ['-runTests', '-testPlatform', 'PlayMode', '-testFilter', 'StarterPlayTests', '-testResults', str(xml)])
-            record(case, **test_result(xml, code))
+            if case in ('standard', 'xlsx'):
+                tests = project / 'Assets/Editor/Tests'
+                tests.mkdir()
+                shutil.copy2(ROOT / 'Assets/Editor/Creation/Tests/HCGF.Project.Editor.Tests.asmdef', tests)
+                shutil.copy2(TEMPLATES / 'ManifestBindingTests.cs.in', tests / 'ManifestBindingTests.cs')
+            if case != 'host':
+                xml = logs / (case + '.xml')
+                code = launch(project, case, ['-runTests', '-testPlatform', 'PlayMode', '-testFilter', 'StarterPlayTests', '-testResults', str(xml)])
+                record(case, **test_result(xml, code))
             step = case + '-assets'
             code = launch(project, step, ['-quit', '-executeMethod', 'HCGF.Editor.MiniGameAssetValidator.ValidateProjectAssetsBatch'])
-            record(step, **asset_result(logs / (step + '.log'), code))
+            log = logs / (step + '.log')
+            if ('[HCGF Validator] Camera-only host.' in log.read_text(errors='replace')) != (case == 'host'):
+                raise RuntimeError('Wrong asset validation scope: ' + case)
+            record(step, **asset_result(log, code))
             step = case + '-edit'
             xml = logs / (step + '.xml')
             code = launch(project, step, ['-runTests', '-testPlatform', 'EditMode', '-testResults', str(xml)])

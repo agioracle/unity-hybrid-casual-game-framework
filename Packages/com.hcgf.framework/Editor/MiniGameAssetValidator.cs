@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
@@ -58,11 +59,21 @@ namespace HCGF.Editor
             var warnings = new List<string>();
             var errors = new List<string>();
 
-            RunUnifiedAudit(isReleaseBuild: false, includeMediaScan: true, errors, warnings);
+            // Only the manual host audit can omit the game. Builds always require a valid composition.
+            bool host = File.Exists("Tools/creation/host-seed.json") &&
+                        File.Exists("Assets/Editor/Creation/CreateGameWindow.cs") &&
+                        !File.Exists("game-profile.json") && !File.Exists(".hcgf-profile.json");
+            if (host)
+            {
+                Debug.Log("[HCGF Validator] Camera-only host. Run Create Game to validate the game composition.");
+                AuditSharedAssets(true, errors, warnings);
+            }
+            else RunUnifiedAudit(isReleaseBuild: false, includeMediaScan: true, errors, warnings);
 
             if (errors.Count == 0 && warnings.Count == 0)
             {
-                Debug.Log("[HCGF Validator] All asset, save-salt, monetization, IL2CPP DI, and DI-boundary checks passed! 0 issues found.");
+                if (host) Debug.Log("[HCGF Validator] Scan Report (0 error(s), 0 warning(s)) — host assets only.");
+                else Debug.Log("[HCGF Validator] All asset, save-salt, monetization, IL2CPP DI, and DI-boundary checks passed! 0 issues found.");
                 return;
             }
 
@@ -83,6 +94,12 @@ namespace HCGF.Editor
         /// </summary>
         internal static void RunUnifiedAudit(bool isReleaseBuild, bool includeMediaScan, List<string> errors, List<string> warnings)
         {
+            AuditSharedAssets(includeMediaScan, errors, warnings);
+            AuditAllProjectFrameworkSettings(isReleaseBuild, errors, warnings);
+        }
+
+        private static void AuditSharedAssets(bool includeMediaScan, List<string> errors, List<string> warnings)
+        {
             if (includeMediaScan)
             {
                 AuditProjectMediaAssets(warnings);
@@ -90,7 +107,6 @@ namespace HCGF.Editor
 
             AuditProjectResourcesAssets(errors, warnings);
             AuditBuildSettingsScenes(errors);
-            AuditAllProjectFrameworkSettings(isReleaseBuild, errors, warnings);
             ScanRuntimeAssembliesForIl2CppDi(errors);
             ScanRuntimeAssembliesForDiBoundary(errors);
         }

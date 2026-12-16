@@ -14,6 +14,8 @@ Use the game project's **HCGF → Sync to Target Platforms** window to open a ta
 
 Run **HCGF → Validate Mini-Game Assets**. Review the report from `MiniGameAssetValidator` before you build.
 
+Before Create Game, the host checks media, resource paths, build scenes and DI rules. Initialized projects also check the boot scope, save salt and monetization settings. Every build requires a valid boot scope.
+
 1. Check texture `Read/Write`, `maxTextureSize > 2048` and PCM audio longer than 2 seconds. The validator reports warnings for these settings.
 2. Remove project assets from `Assets/**/Resources/`. Project violations cause errors. Third-party SDK resources can cause warnings.
 3. Enable only Boot in `EditorBuildSettings.scenes`. Do not include gameplay scenes from `Features/`.
