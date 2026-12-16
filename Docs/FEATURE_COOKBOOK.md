@@ -2,7 +2,7 @@
 
 [简体中文](FEATURE_COOKBOOK.zh-CN.md)
 
-Start in an **initialized game**, with or without tables. The screen starts at zero. Each tap adds one. Closing and reopening retains the score until the game scope ends. This exercise needs no economy, store or network.
+Build a score screen in an **initialized main game**. You can use a game with or without tables. The score starts at zero and increases by one per tap. It survives window closure and resets when the game scope ends. This exercise needs no economy, store or network services.
 
 Create the next three files in `Assets/Game/Features/Score/Scripts/` under `Game.Features`. Keep that assembly's references to `HCGF.UI`, `UniTask`, `R3.Unity` and `UnityEngine.UI`. The contract runner compiles these three blocks together.
 
@@ -103,7 +103,7 @@ if (IsInitialized && !_disposed && location == "UI/Score" &&
     return UniTask.FromResult(new AssetLease<T>(score as T, Borrowed.Instance));
 ```
 
-## 5. Register, open and verify
+## 5. Register, open and test the score screen
 
 Import `Game.Features.Score` in the scope and entry. In `ConfigureGame` keep `InstallSelection(builder)` and the existing entry registration. Add these lines before resolving any windows.
 

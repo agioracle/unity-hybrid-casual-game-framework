@@ -2,7 +2,7 @@
 
 [English](CHEATSHEET.md)
 
-路径以当前游戏工程为准。`Tools/verification` 下的回归命令从干净框架运行。注入可选服务前核对[模块选择](INTRODUCTION.zh-CN.md)。
+游戏路径以当前 Unity 工程为起点。请在未初始化的框架根目录执行 `Tools/verification` 下的回归命令。注入可选服务前，先核对[模块选择](INTRODUCTION.zh-CN.md)。
 
 ## 入口与文件
 

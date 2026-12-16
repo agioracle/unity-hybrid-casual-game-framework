@@ -1,23 +1,19 @@
 # HCGF.Platform.WeChat
 
-English | [简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md)
 
-WeChat Mini Game (`WeChatWASM.WX`) adapter package. Compiled only when `HCGF_WECHAT_MINIGAME` and `HCGF_WECHAT_SDK_INSTALLED` are active (automatically synchronized whether the official WeChat SDK is installed via UPM `com.qq.weixin.minigame` or `.unitypackage` `Wx.asmdef`).
+The adapter connects `WeChatWASM.WX` to framework services. Never install the WeChat and Douyin SDKs together. Their WebGL templates, `.jslib` plugins and export hooks can conflict.
 
-## Implementations
+## Activate WeChat
 
-- **`WeChatStorage`**: Synchronous `WX.StorageSetStringSync` / `WX.StorageGetStringSync` to avoid WebGL IndexedDB data loss on swipe-kill.
-- **`WeChatPlatformService`**:
-  - Bridges `WX.OnShow` / `WX.OnHide` -> `AppPauseEvent` and `WX.OnMemoryWarning` -> `MemoryWarningEvent`.
-  - Computes safe area below the top-right WeChat menu capsule (`WX.GetMenuButtonBoundingClientRect()`).
-  - Binds `WX.Login`, `WX.ShareAppMessage`, `WX.TriggerGC`, and `WX.SetPreferredFramesPerSecond`.
-- **`WeChatAdProvider`**: Multi-placement `WXRewardedVideoAd` & `WXInterstitialAd` slots with single-subscription `OnClose`/`OnError` handling (prevents listener leaks and frequency-cap hangs).
-- **`WeChatHapticsService`**: Maps `HapticStyle` to `WX.VibrateShort` (`light` / `medium` / `heavy`).
+1. Open the WeChat copy from **HCGF → Sync to Target Platforms** or use a dedicated Git worktree.
+2. Follow the [WeChat installation guide](https://developers.weixin.qq.com/minigame/dev/guide/game-engine/unity-webgl-transform/Design/SDKInstaller.html). Check the UPM package `com.qq.weixin.minigame` or the imported `Wx.asmdef`.
+3. Check both `HCGF_WECHAT_MINIGAME` and `HCGF_WECHAT_SDK_INSTALLED`. The editor updates the SDK symbol after detection. The adapter requires both symbols. `FrameworkLifetimeScope` then installs `WeChatPlatformInstaller` automatically.
 
-## Activation (Isolated Project Required)
+## Check behavior
 
-> **Important — SDK Mutual Exclusion**: WeChat and Douyin Mini-Game SDKs conflict (WebGL templates, `.jslib` plugins, exporter hooks) and **must never be imported into the same Unity project**. Always build WeChat Mini Games from an isolated project workspace or `git worktree` containing only the WeChat SDK.
-
-1. Install the official WeChat Mini-Game Unity SDK following the [WeChat Mini-Game SDK Installation Guide](https://developers.weixin.qq.com/minigame/dev/guide/game-engine/unity-webgl-transform/Design/SDKInstaller.html).
-2. Click **HCGF -> WeChat 平台工程 (WebGL)**.
-3. `FrameworkLifetimeScope` installs `WeChatPlatformInstaller` automatically.
+- `WeChatStorage` uses synchronous storage to reduce data loss on forced exit. The WebGL player uses `MiniGameSyncStorage`. The SDK path uses `WX.StorageSetStringSync` and `WX.StorageGetStringSync`.
+- `WeChatPlatformService` maps `WX.OnShow` and `WX.OnHide` to `AppPauseEvent`. It maps `WX.OnMemoryWarning` to `MemoryWarningEvent`. It uses `WX.GetMenuButtonBoundingClientRect()` to keep controls below the menu capsule.
+- The service uses `WX.Login`, `WX.ShareAppMessage`, `WX.TriggerGC` and `WX.SetPreferredFramesPerSecond`.
+- `WeChatAdProvider` manages `WXRewardedVideoAd` and `WXInterstitialAd` per placement. Each slot subscribes once to `OnClose` and `OnError` to avoid duplicate callbacks and waits after a frequency limit.
+- `WeChatHapticsService` maps `HapticStyle` to `WX.VibrateShort` with `light`, `medium` or `heavy` intensity.

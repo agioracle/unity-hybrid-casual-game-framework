@@ -1,26 +1,55 @@
-# Optional cloud saves and guest binding
+# HCGF.Cloud
 
-Install `CloudSaveInstaller(ICloudSaveTransport)` after Save and Session. Install `AccountMigrationInstaller(IAccountMigrationTransport)` only for App guest-to-account binding. Each installer registers its shutdown step; a local IAA build needs neither. A transport is an explicit composition choice, not an SDK discovered at runtime. HTTP adapters use `IHttpService` configured with the same HTTPS origin; only loopback tests permit HTTP. Pass per-call `CloudRequestContext` captured from the authenticated owner; tokens never enter save records or URLs.
+[简体中文](README.zh-CN.md)
 
-`SyncAsync` journals the exact operation/body before upload. A lost response keeps that intent for exact replay. `Synchronized` means the acknowledged content matches current committed business data; `PendingUpload` means local content changed during upload. Metadata acknowledgements do not change content identity. `Conflict` requires `ResolveConflictAsync(KeepLocal|KeepRemote)`; no automatic balance merge. Remote application preserves absent modules/local recovery records and rejects ownership or reset-policy changes and older reset epochs. The save service must recover an unknown local commit before another upload. These are replica semantics, not authoritative paid-consumable accounting.
+A local ad-only build needs no cloud or migration installer. Select transports explicitly. Each installer registers its shutdown step.
 
-For guest binding call `BeginAsync(sourceProof, targetContext)` after authenticated proofs for both subjects are available. The coordinator persists a source freeze before transport, then binds every retry to the same migration ID, source content and target. After restart call `ContinueAsync` with refreshed proofs for those same owners. `Query`/`Abort` and cancellation do not release the freeze without a durable `Aborted` receipt. If Abort returns `Applied`, complete the account switch. `Conflict` preserves both data sets; the explicit `keepRemote: true` import consumes the guest source once without adding its balance to the existing account. Keep source proof acquisition in the identity provider; do not issue test identities in production.
+## Authenticate the owner
 
-Applied ordering is: persist the terminal source receipt → stage target snapshot and receipt → persist active binding → change the session generation → install all target model DTOs → publish projections. The binding boot step runs after local identity and before Save. Source records remain frozen after a successful import, including if the optional migration module is mistakenly removed. Never roll back to a binary that ignores those records. Do not use this flow for normal WeChat/Douyin platform login or unrelated account switching; those integrations require their own authenticated session flow.
+1. Install `AccountSessionInstaller(IAccountAuthenticator)` for platform login and account changes. The adapter exchanges the short-lived platform code with the backend. It returns `AuthenticatedAccount` with a stable `account:` owner ID and an access token. Never use a login code as a storage namespace.
+2. The shared binding step runs after local identity initialization and before Save. It restores offline ownership only. Call `LoginAsync` with fresh proof before `CaptureRequest` or other online operations. The binding does not restore tokens or authentication.
+3. Use `IHttpService` with the same HTTPS origin. Only loopback tests permit HTTP. Capture a `CloudRequestContext` for each call from the authenticated owner. Keep tokens out of save records and URLs.
 
-Results expose the migration ID. `PendingRecovery` retains evidence; refresh credentials and resume, or restart after a model-install/schema failure. The source stays blocked on unknown persistence, network loss, cancellation, mismatched receipts and missing queries. Migration metadata uses the existing snapshot budget; oversized records fail before dispatch or retain the existing freeze. The client does not claim that local files or HMAC make guest balances authoritative.
+To switch accounts, the coordinator prepares the target snapshot without guest import. It saves the current scope and blocks old callbacks. It commits the active owner pointer before rebinding models. `RecoverSwitch` retries the original pointer if the write result is unknown. Logout creates a new empty `guest:` scope. This prevents reuse of a guest balance after import. Reserve both `guest:` and `account:` prefixes.
 
-`Tools/reference_backend/server.py` is a runnable loopback SQLite protocol example with test-only identity issuance. `python3 Tools/verification/verify_cloud_protocol.py` runs actual UnityWebRequest protocol checks in both isolated SDK projects and records evidence. It is separate from deterministic Unity fault tests. Production authentication, provider tokens, cloud hosting, store receipt verification and device/network acceptance remain integration work; the reference backend is not a production service.
+## Synchronize ordinary progress
 
+Install `CloudSaveInstaller(ICloudSaveTransport)` after Save and Session. `SyncAsync` records the exact operation and body before upload. A lost response leaves this record available for identical replay. Metadata acknowledgements do not change content identity.
 
-## Ordinary login, switching and logout
+- `Synchronized` means the acknowledged content matches the current committed data.
+- `PendingUpload` means local content changed during upload.
+- `Conflict` requires `ResolveConflictAsync(KeepLocal|KeepRemote)`. The service never merges balances automatically.
 
-Install `AccountSessionInstaller(IAccountAuthenticator)` for platform/backend authentication and ordinary account switching. The adapter exchanges the short-lived platform code with the backend and returns `AuthenticatedAccount` with the stable `account:` owner ID and an access token. Never use a login code as a save namespace. The shared active binding restores offline data ownership before Save loads; it deliberately does **not** restore authenticated status or tokens. Call `LoginAsync` with fresh proof before `CaptureRequest` and online operations.
+Applying remote data retains absent modules and local recovery records. It rejects changes to ownership or reset policy and rejects older reset epochs.
 
-Switching first validates/prepares the target snapshot without importing guest data, saves the current scope, fences old callbacks, commits the active-owner pointer, then rebinds models. `RecoverSwitch` retries the same uncertain pointer; it does not invent another identity. Logout writes a new empty `guest:` scope so previously imported guest balances cannot become spendable again. Ordinary login never silently imports the guest balance: use the explicit migration coordinator and conflict choice when import is intended. Both installers share one binding boot step. `guest:` and `account:` are reserved owner prefixes.
+Resolve uncertain local commits before uploading again. For an uncertain upload intent, acknowledgement or conflict decision, retry `SyncAsync` with the original valid context and coordinator. The coordinator first retries its own candidate for that generation. A confirmed acknowledgement prevents another upload. Other coordinators retain their own pending writes.
 
-A production build checks the **selected** authenticator/cloud/migration adapters for target-specific `ProductionAdapter` declarations. The declaration is an integration attestation, not evidence that server authentication or device acceptance passed. The loopback reference adapters intentionally do not declare it.
+## Import an app guest once
 
-Commercial entitlements use schema 6 with `SyncEligible = false`. Schema 4 data and legacy transaction IDs are preserved, but ordinary cloud snapshots cannot restore revoked entitlements. Policy changes require an explicit schema upgrade. Unreconciled legacy purchase history blocks new purchases, replay and guest binding through `IPurchaseHistoryGuard`; retain the owning module until authoritative reconciliation completes.
+Use `AccountMigrationInstaller(IAccountMigrationTransport)` only for explicit app guest binding. Normal WeChat or Douyin login and unrelated account switches require their own authenticated flow. Both account installers share one binding step.
 
-After an ambiguous local push intent or acknowledgement, retry `SyncAsync` on the same coordinator with the original valid context. It first retries its own candidate for that player generation. A successful acknowledgement prevents another upload. After a conflict decision with an uncertain local write, retry sync to finish the original decision. Unrelated pending writes remain with their owning coordinator.
+1. Obtain proofs for both owners from the identity provider. Never issue test identities in production. Call `BeginAsync(sourceProof, targetContext)`. The coordinator saves the source freeze before contacting the server.
+2. Keep the same migration ID, source content and target on every retry. After restart, refresh both proofs for the original owners. Call `ContinueAsync`. Results include the migration ID.
+3. `Conflict` preserves both data sets. Explicit `keepRemote: true` consumes the guest source once without adding its balance to the account.
+4. `Query`, `Abort` and cancellation cannot release the freeze without a durable `Aborted` receipt. If abort returns `Applied`, complete the switch.
+
+After a successful import, the coordinator performs these steps in order.
+
+1. Save the final source receipt.
+2. Stage the target snapshot and receipt.
+3. Save the active binding.
+4. Change the session generation.
+5. Install all target model DTOs.
+6. Publish projections.
+
+The source stays frozen after import even if the migration module disappears. Never restore a build that ignores these records. Network loss, cancellation, uncertain writes, missing query results and mismatched receipts also keep the source blocked. `PendingRecovery` retains evidence.
+
+Refresh credentials before resuming. Restart after a schema or model installation failure. Migration metadata counts toward the snapshot budget. Oversized records prevent dispatch or leave an existing freeze intact.
+
+## Limit commercial access
+
+Local files and HMAC cannot prove a guest balance to the server. Ordinary progress sync cannot guarantee paid balances. Entitlement schema 6 sets `SyncEligible = false`. It retains schema 4 data and legacy transaction IDs. Progress snapshots cannot restore revoked rights. Policy changes require explicit migration.
+
+`IPurchaseHistoryGuard` blocks purchases, replay and guest binding until the server reconciles old transactions. Keep the owning module until then. Production builds check the selected authentication, cloud and migration adapters for a target-specific `ProductionAdapter` declaration. That declaration does not prove server authentication or device acceptance.
+
+`Tools/reference_backend/server.py` provides a local SQLite server with test identities. Its adapters omit the production declaration. Run `python3 Tools/verification/verify_cloud_protocol.py` for UnityWebRequest tests on both isolated platforms. These checks complement deterministic fault tests. Production tokens, hosting, store verification and device network tests still require separate integration.

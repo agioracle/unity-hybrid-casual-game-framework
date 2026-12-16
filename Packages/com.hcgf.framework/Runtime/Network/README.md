@@ -1,18 +1,12 @@
 # HCGF.Network
 
-English | [简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md)
 
-WebGL & Mini-Game safe HTTP client built on `UnityWebRequest` and `UniTask`. Never uses `System.Net.Http.HttpClient` (which is incompatible with single-threaded WASM runtimes).
+`NetworkInstaller` registers `NetworkSettings` and `IHttpService`. `UnityWebRequestHttpService` uses `UnityWebRequest` and `UniTask` on WebGL and mini-games. Do not use `System.Net.Http.HttpClient` on single-threaded WebAssembly.
 
-## Key Components
+## Send a request
 
-- **`IHttpService` / `UnityWebRequestHttpService`**:
-  - Supports `GetAsync`, `PostJsonAsync`, and strongly typed `PostJsonAsync<TRequest, TResponse>`.
-  - Automatic timeout (`NetworkSettings.timeoutSeconds`), default auth headers (`SetDefaultHeader`), and exponential retry on transient errors (`ConnectionError`, `429`, `5xx`).
-  - **Idempotency safety**: `GetAsync` defaults to `allowRetry = true`; `PostJsonAsync` defaults to `allowRetry = false` so non-idempotent endpoints (IAP receipt validation, gift claims) never double-submit on timeout.
-- **`NetworkInstaller`**: Registers `NetworkSettings` and `IHttpService`.
-
-## Quick Usage
+Set the timeout in `NetworkSettings.timeoutSeconds`. Use `SetDefaultHeader` for shared headers. Choose `GetAsync`, `PostJsonAsync` or the typed `PostJsonAsync<TRequest, TResponse>` overload.
 
 ```csharp
 _http.SetDefaultHeader("Authorization", $"Bearer {token}");
@@ -24,6 +18,12 @@ var res = await _http.GetAsync("/v1/config", cancellationToken: ct);
 var receipt = await _http.PostJsonAsync<VerifyReq, VerifyRes>("/v1/iap/verify", req, cancellationToken: ct);
 ```
 
-## Credentials and retries
+## Protect credentials
 
-Each call captures URL, default headers and request headers before awaiting; retries never pick up a different account's new default token. Authorization/Cookie/X-API-Key and configured sensitiveHeaders require the baseUrl origin and disable automatic redirects. Credentials require HTTPS, except loopback HTTP for reference tests. Public CDN requests may still use other origins. POST retry stays opt-in; idempotent retries must reuse the persisted operation ID and body. The owning coordinator still checks account/session/epoch before applying a callback.
+Each call captures the URL, default headers and request headers before the first await. Retries keep the original credentials even if another account changes the default token. Check the owner, session and epoch before applying a response.
+
+Requests with `Authorization`, `Cookie`, `X-API-Key` or headers in `sensitiveHeaders` must use the `baseUrl` origin. The client disables automatic redirects for those requests. Credentials require HTTPS. Only local loopback tests permit HTTP. Public CDN requests without credentials can use other origins.
+
+## Retry policy
+
+GET defaults to `allowRetry = true`. The client increases the delay exponentially for transient errors such as `ConnectionError`, `429` and `5xx`. POST defaults to `allowRetry = false`. Keep this default for non-idempotent claims and receipt checks. Enable retries only with an idempotent protocol. Reuse the saved operation ID and request body.

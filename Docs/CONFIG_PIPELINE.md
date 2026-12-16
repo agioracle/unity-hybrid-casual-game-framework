@@ -2,11 +2,11 @@
 
 [简体中文](CONFIG_PIPELINE.zh-CN.md)
 
-Choose the game first. The main game owns `Sources/ConfigSource/`. The reference game owns `Samples/Sources/ConfigSource/`. Each uses **one** format including translations. A game created with `none` has no table registration path. Adding a file alone cannot enable it.
+Select the project before you edit a table. Use `Sources/ConfigSource/` for the main game and `Samples/Sources/ConfigSource/` for the example. Use **one format** for all tables and translations in each project. With `none`, the game skips table registration. Adding files alone cannot enable tables.
 
 ## Inspect before writing
 
-From the root with the [exporter](../Sources/ConfigSource/export_configs.py) run the following. Add `--sample` to every command when working on Samples. `--source-dir` prints the relative folder JSON or Luban/Excels. `--check --bindings` compares outputs without writing and lists expected Unity bindings.
+Run the [exporter](../Sources/ConfigSource/export_configs.py) from the repository root. For Samples, append `--sample` to each command. The first command uses `--source-dir` to print the relative path to `JSON` or `Luban/Excels`. The second uses `--check --bindings` to compare outputs and list expected Unity bindings without writing files.
 
 ```sh
 python3 Sources/ConfigSource/export_configs.py --source-dir
@@ -63,7 +63,7 @@ if (rule == null || rule.maxMoves <= 0)
 
 ## Excel and Luban
 
-Use the wizard's Excel mode with `openpyxl==3.1.5`, .NET 10 runtime and the bundled Luban compiler. Check `python3 -m pip show openpyxl` and `dotnet --list-runtimes`. `HCGF_DOTNET` names the executable. Verify the editor uses the same Python as the shell.
+For Excel, select Excel in the wizard. Install `openpyxl==3.1.5` and the .NET 10 runtime. Use the bundled Luban compiler. Run `python3 -m pip show openpyxl` and `dotnet --list-runtimes` to inspect the installed versions. Set `HCGF_DOTNET` to the path of the .NET executable if necessary. Use the same Python interpreter in Unity and the shell.
 
 1. In `Luban/Excels/` keep `__tables__.xlsx`, `__beans__.xlsx` and `__enums__.xlsx`. Maintain native definitions and the `#HCGF` binding row together. Check `#Languages` and `#FieldOptions` for language mapping, defaults and references.
 2. Copy a similar workbook under `Tables/` or `Local/`. Names follow `1-StageRule-Example.xlsx`. Keep a single sheet with rows `##var`, `##type`, `##group`, `##`, then data. Group values are `c`, `s` or `c,s`. Use a key for each Excel data table. Save and close workbooks before export.

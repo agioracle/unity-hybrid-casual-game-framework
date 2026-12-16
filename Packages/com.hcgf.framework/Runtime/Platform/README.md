@@ -1,21 +1,19 @@
 # HCGF.Platform
 
-English | [简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md)
 
-Platform-neutral contracts and default Native App / Editor implementations for cross-platform games (iOS, Android, WebGL, WeChat Mini Game, Douyin Mini Game).
+Use these interfaces in game code for the Editor, Android, iOS, WebGL, WeChat and Douyin. The platform installer selects the implementation. Check the active provider before testing a channel.
 
-## Key Interfaces
+## Choose an interface
 
-| Interface | Responsibility |
-|---|---|
-| `IPlatformService` | Host lifecycle, `GetSafeArea()`, `LoginAsync`, `ShareAsync`, `TriggerGC()`, frame rate, screen wake lock. |
-| `IAdsService` / `IAdProvider` | Game-facing ad facade (`AdsService`: audio interruption, interstitial cooldown, analytics) + swappable SDK provider (`MockAdProvider`, MAX, WX, TT). |
-| `IIapService` | Store purchase & restore abstraction (StoreKit, Google Play, Midas, Douyin Pay). |
-| `IHapticsService` | Tactile feedback (`Light`, `Medium`, `Heavy`, `Success`, `Warning`, `Failure`). |
-| `IAnalyticsService` | Event & user property telemetry sink. |
-| `IGameRecorderService` | Gameplay video recording (active on Douyin Mini Game, no-op elsewhere). |
-| `ISidebarService` | Mini-game retention entry points (Douyin sidebar revisit / shortcut). |
+- `IPlatformService` handles lifecycle events, `GetSafeArea()`, `LoginAsync`, `ShareAsync`, `TriggerGC()`, frame rate and screen wake locks.
+- `IAdsService` exposes ads to the game. `AdsService` manages audio interruptions, interstitial cooldown and analytics. `IAdProvider` separates providers such as `MockAdProvider` from SDK integrations such as MAX, WX or TT.
+- `IIapService` abstracts purchase and restore callbacks for stores such as StoreKit, Google Play, Midas and Douyin Pay. Use `IPurchaseService` for verified fulfillment. A callback alone cannot prove ownership.
+- `IHapticsService` provides `Light`, `Medium`, `Heavy`, `Success`, `Warning` and `Failure` feedback. `IAnalyticsService` records events and user properties.
+- `IGameRecorderService` records gameplay on Douyin. Other default implementations do nothing. `ISidebarService` supports sidebar revisits and shortcuts.
 
-`PlatformSettings` supports per-placement ad unit ID overrides (`rewardedPlacements`, `interstitialPlacements`) with fallback to default IDs.
+## Configure ad placements
 
-For a dispatched rewarded ad, cancelling the observer leaves the slot busy until the host reports a terminal outcome. Use `PlatformSettings.mockRewardedResult` and `mockAdDelaySeconds` to test development outcomes.
+Set `rewardedPlacements` and `interstitialPlacements` in `PlatformSettings` to override the default unit IDs for specific placements. Other placements use the default IDs.
+
+After dispatch, canceling the observer does not release the rewarded slot. The slot stays busy until the host reports a final result. Use `PlatformSettings.mockRewardedResult` and `mockAdDelaySeconds` to test development outcomes.

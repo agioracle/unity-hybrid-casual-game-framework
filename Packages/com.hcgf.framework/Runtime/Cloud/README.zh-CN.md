@@ -1,26 +1,55 @@
-# 可选云存档与匿名绑定
+# HCGF.Cloud
 
-在 Save、Session 之后显式安装 `CloudSaveInstaller(ICloudSaveTransport)`。仅 App 匿名绑定账号时安装 `AccountMigrationInstaller(IAccountMigrationTransport)`。两者各自注册关闭步骤；纯本地 IAA 均不需要。传输适配器由装配根选择，不做运行时 SDK 发现。HTTP 适配器使用同源 HTTPS 的 `IHttpService`，仅本机回环测试允许 HTTP。每次传入从已认证主体捕获的 `CloudRequestContext`，令牌不进入存档或 URL。
+[English](README.md)
 
-`SyncAsync` 在上传前持久化固定 operation/body。响应丢失后重放同一请求；`Synchronized` 表示已确认内容等于当前已提交业务数据，`PendingUpload` 表示上传期间又产生本地变化。仅确认元数据不会改变内容 ID。`Conflict` 必须显式调用 `ResolveConflictAsync(KeepLocal|KeepRemote)`，不自动合并余额。远端应用保留缺席模块和本地恢复记录，拒绝改变所属模块、重置策略或越过较新的重置 epoch。本地提交结果不明时先恢复存档再继续上传。这是副本同步，不是付费消耗品的权威账本。
+本地纯广告游戏无需安装云存档或迁移模块。显式选择传输实现。每个安装器都会注册自己的关闭步骤。
 
-取得源匿名主体和目标账号的认证证明后调用 `BeginAsync(sourceProof, targetContext)`。协调器先持久化源冻结，再发送固定迁移 ID、源内容和目标账号的请求。重启后以相同主体的新凭据调用 `ContinueAsync`。查询、撤销和取消等待都不能代替持久化 `Aborted` 回执解除冻结；若撤销返回 `Applied`，继续完成账号切换。冲突保留双方数据；显式 `keepRemote: true` 导入只消费匿名来源一次，不把余额加到已有账号。源证明由身份提供者获取，生产环境不能使用测试身份签发。
+## 验证存档主体
 
-成功顺序为：持久化源终态回执 → 提交目标快照及回执 → 持久化活动账号绑定 → 更新会话代次 → 安装全部目标 DTO → 发布投影。绑定启动步骤位于本地身份之后、Save 之前。成功导入后源记录永久冻结，即使误移除迁移模块也不能恢复源资产写入。禁止回滚到忽略这些记录的旧二进制。本流程不用于微信/抖音普通平台登录或任意账号切换；这些集成需要各自的认证会话流程。
+1. 平台登录与切换账号使用 `AccountSessionInstaller(IAccountAuthenticator)`。适配器向后端提交短期平台登录码，取得 `AuthenticatedAccount`，其中包含稳定的 `account:` 主体 ID 和访问令牌。禁止用登录码作为存储命名空间。
+2. 共享绑定步骤在本地身份初始化后、Save 加载前运行，只恢复离线数据归属，不恢复令牌或认证状态。调用 `CaptureRequest` 或执行其他在线操作前，先用新凭据调用 `LoginAsync`。
+3. 通过 `IHttpService` 访问同源 HTTPS 服务。仅本机回环测试允许 HTTP。每次请求都从已认证主体获取 `CloudRequestContext`。禁止将令牌写入存档或 URL。
 
-结果携带 migrationId。`PendingRecovery` 保留证据，刷新凭据后继续恢复；模型安装或 schema 失败后需要修复并重启。写入不明、网络丢失、取消、回执不匹配和查询缺失均不会开放源写入。迁移元数据复用快照容量预算，超限时在发送前拒绝或保留既有冻结。客户端不将本地文件或 HMAC 当作匿名余额可信证明。
+切换账号时，协调器先准备目标快照，不导入游客数据。随后保存当前作用域，阻止旧回调。提交当前主体指针后再重新绑定模型。若写入结果未知，`RecoverSwitch` 重试原指针。退出登录会新建空的 `guest:` 作用域，防止再次使用已导入的游客余额。`guest:` 和 `account:` 均为保留前缀。
 
-`Tools/reference_backend/server.py` 是可运行的本机回环 SQLite 协议示例，身份签发仅供测试。`python3 Tools/verification/verify_cloud_protocol.py` 在两个隔离 SDK 工程中执行真实 UnityWebRequest 协议验证并保存证据，独立于确定性的 Unity 故障测试。生产认证、提供者令牌、云部署、商店验单和真机网络验收仍是集成工作；参考后端不是生产服务。
+## 同步普通进度
 
+在 Save 和 Session 之后安装 `CloudSaveInstaller(ICloudSaveTransport)`。`SyncAsync` 在上传前记录确切操作与请求体。响应丢失后仍能按原请求重放。元数据确认不改变内容标识。
 
-## 普通登录、切换与退出
+- `Synchronized` 表示已确认的内容与当前已提交的数据一致。
+- `PendingUpload` 表示上传期间本地内容发生了变化。
+- `Conflict` 需要调用 `ResolveConflictAsync(KeepLocal|KeepRemote)` 明确选择。服务不会自动合并余额。
 
-平台/后端认证与普通账号切换使用 `AccountSessionInstaller(IAccountAuthenticator)`。适配器将短期平台 code 换为后端认证，返回含稳定 `account:` 主体 ID 和访问令牌的 `AuthenticatedAccount`。登录 code 不能作为存档命名空间。共享活动绑定在 Save 加载前恢复离线数据归属，但不会恢复认证状态或令牌；在线操作前须 `LoginAsync` 取得新证明，再调用 `CaptureRequest`。
+应用远端数据时保留缺席模块和本地恢复记录。拒绝变更归属、变更重置策略或使用更早重置代次的数据。
 
-切换先验证并准备目标快照（不导入游客资产）、保存当前作用域、使旧回调失效、提交活动主体指针，再重绑定模型。`RecoverSwitch` 重试同一个未决指针，不生成另一个身份。退出持久化新的空 `guest:` 作用域，避免已导入游客余额重新可花费。普通登录不隐式合并游客资产；需要导入时走显式迁移协调器与冲突选择。两个 Installer 共用一个绑定启动步骤。`guest:` / `account:` 为保留主体前缀。
+再次上传前先处理结果未知的本地提交。上传意图、确认或冲突决策写入结果未知时，使用原协调器与仍有效的原上下文重试 `SyncAsync`。协调器先重试当前代次中自己持有的候选数据。确认成功后不再重复上传。其他待处理写入仍由各自的协调器负责。
 
-正式构建检查实际选中的认证、云与迁移适配器是否声明当前目标的 `ProductionAdapter`。此声明是接入方承诺，不等于服务端认证或设备验收通过。回环参考适配器刻意不声明生产能力。
+## 一次性导入原生应用的游客数据
 
-商业权益使用 schema 6，`SyncEligible = false`。升级保留 schema 4 数据和历史交易 ID，但普通云存档不能复活已撤销权益；改变数据策略必须显式升级 schema。未核对的旧购买历史通过 `IPurchaseHistoryGuard` 阻止新购、重放和匿名绑定；权威核对完成前保留拥有这些历史数据的模块。
+`AccountMigrationInstaller(IAccountMigrationTransport)` 只用于显式绑定原生应用的游客。微信、抖音常规登录和其他账号切换使用各自的认证流程。两种账号安装器共用一个绑定步骤。
 
-上传意图或回执的本地写入结果不确定时，保留原有效上下文，在同一协调器重试 `SyncAsync`。协调器先核对玩家代次，只重试自己提交的数据。回执写入成功后无需重复上传。冲突裁决的本地写入不确定时，重试同步会继续原裁决。其他写入仍由各自的协调器恢复。
+1. 从身份提供方取得双方凭据。生产环境禁止签发测试身份。调用 `BeginAsync(sourceProof, targetContext)`。协调器在联系服务器前持久保存源数据冻结状态。
+2. 重试时保持迁移 ID、源内容与目标不变。重启后为原来的双方更新凭据，调用 `ContinueAsync`。结果包含迁移 ID。
+3. `Conflict` 保留双方数据。显式选择 `keepRemote: true` 会消耗一次游客来源，不把游客余额加到账号中。
+4. 未取得持久的 `Aborted` 回执前，`Query`、`Abort` 和取消操作都不能解除冻结。若中止返回 `Applied`，须完成切换。
+
+导入成功后，协调器按以下顺序处理。
+
+1. 保存来源的最终回执。
+2. 准备目标快照和回执。
+3. 保存当前绑定。
+4. 切换会话代次。
+5. 应用全部目标模型的 DTO。
+6. 发布模型投影。
+
+导入成功后，即使移除迁移模块，来源仍保持冻结。不得回退到忽略这些记录的版本。断网、取消、写入结果未知、查询无结果或回执不匹配时，来源也保持冻结。`PendingRecovery` 保留恢复证据。
+
+继续前刷新凭据。数据版本或模型应用失败后需重启。迁移元数据计入快照容量，超限时禁止派发或维持已有冻结。
+
+## 限制商业数据访问
+
+本地文件与 HMAC 无法向服务器证明游客余额。普通进度同步无法保证付费余额一致。权益数据版本 6 使用 `SyncEligible = false`，保留版本 4 的数据和历史交易 ID。进度快照不能恢复已撤销的权益。策略变化须显式迁移。
+
+服务器核对历史交易前，`IPurchaseHistoryGuard` 阻止购买、重放和游客绑定。在此之前保留原模块。生产构建检查当前认证、云存档和迁移适配器针对目标平台的 `ProductionAdapter` 声明。该声明不能证明服务端认证或设备验收已通过。
+
+`Tools/reference_backend/server.py` 提供带测试身份的本机 SQLite 服务。其适配器不声明生产能力。运行 `python3 Tools/verification/verify_cloud_protocol.py`，在两个隔离平台执行 UnityWebRequest 测试，补充确定性故障测试。生产令牌、托管、商店验单和设备网络测试仍需单独接入和验证。

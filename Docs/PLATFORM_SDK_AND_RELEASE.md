@@ -2,26 +2,28 @@
 
 [简体中文](PLATFORM_SDK_AND_RELEASE.zh-CN.md)
 
-Start by naming the game, target, build configuration and installed capabilities. A build is eligible for release only when each selected capability has evidence on the intended configuration. Keep framework regressions, developer-tool interaction, device results and channel approval separate.
+Record the game, target platform, build configuration and installed capabilities. Before release, collect test evidence for each selected capability on that configuration. Report framework regression results, developer tool checks, device tests and channel approval separately.
 
 ## A. Prepare a game target
 
 1. In the initialized main game run **HCGF → Sync to Target Platforms → Sync All** with targets closed. Check `.hcgf/last-sync.json` for each result. Open the successful `IsolatedProjects/Profiles/{Android,iOS,WeChat,Douyin}` copy. On first open wait for profile application and recompilation.
-2. Confirm Boot references the matching `Assets/Settings/FrameworkSettings_App.asset` or `FrameworkSettings_MiniGame.asset`. Check game ID, project-specific integrity salt, environment endpoints and runtime adapters. Sync can replace or delete managed files. Keep shared changes in the main game.
-3. Install only the target SDK in its copy. Keep release credentials outside source control. Newly provisioned copies can use an available matching SDK donor. An openable project can still use fallback services. Verify activation before interpreting test results.
+2. Check that Boot references the matching `Assets/Settings/FrameworkSettings_App.asset` or `FrameworkSettings_MiniGame.asset`. Check game ID, project-specific integrity salt, environment endpoints and runtime adapters. Sync can replace or delete managed files. Keep shared changes in the main game.
+3. Install only the SDK for that target in its copy. Keep release credentials outside the repository. A new copy can reuse the SDK from a matching project. Unity can open the project even when it uses fallback services. Check which adapter runs before you interpret the results.
 
 | Target | Inspect | Acceptance path |
 |---|---|---|
 | Android | Android Build Support, IL2CPP, package identity and signing | Install release candidate, update over previous build, background and resume. |
-| iOS | iOS Build Support, Xcode, deployment target 15.0+ in generated projects | Compile arm64, verify signing, install on device and exercise store sandbox when needed. |
-| WeChat | WebGL, `Assets/WX-WASM-SDK-V2`, `Wx.asmdef` | Verify WeChat profile and SDK detection, then export and open in WeChat tools. |
-| Douyin | WebGL, `Packages/com.bytedance.starksdk`, `TTSDK.asmdef` | Verify Douyin profile, local Stark settings and SDK detection. Inspect the export in Douyin tools. |
+| iOS | iOS Build Support, Xcode, deployment target 15.0+ in generated projects | Compile arm64, check signing, install on device and exercise store sandbox when needed. |
+| WeChat | WebGL, `Assets/WX-WASM-SDK-V2`, `Wx.asmdef` | Check the WeChat profile and SDK detection, then export and open in WeChat tools. |
+| Douyin | WebGL, `Packages/com.bytedance.starksdk`, `TTSDK.asmdef` | Check the Douyin profile, local Stark settings and SDK detection. Inspect the export in Douyin tools. |
 
-The [profile code](../Packages/com.hcgf.framework/Editor/PlatformBuildMenu.cs) selects `HCGF_WECHAT_MINIGAME` or `HCGF_DOUYIN_MINIGAME`. The corresponding `HCGF_WECHAT_SDK_INSTALLED` or `HCGF_DOUYIN_SDK_INSTALLED` follows SDK detection. Investigate missing assemblies instead of forcing defines. Douyin copies use Newtonsoft Json 3.2.1. The copier omits the separate UnityTools package for TTSDK 6.2.0 and later. Keep `StarkBuilderSetting.asset` and its .meta local.
+The [profile code](../Packages/com.hcgf.framework/Editor/PlatformBuildMenu.cs) selects `HCGF_WECHAT_MINIGAME` or `HCGF_DOUYIN_MINIGAME`. The corresponding `HCGF_WECHAT_SDK_INSTALLED` or `HCGF_DOUYIN_SDK_INSTALLED` follows SDK detection. Investigate missing assemblies instead of forcing defines. Douyin copies use `Newtonsoft.Json` 3.2.1. The copier omits the separate UnityTools package for TTSDK 6.2.0 and later. Keep `StarkBuilderSetting.asset` and its .meta local.
 
-The current mini-game settings are High stripping, engine stripping, single-thread WebGL, ExplicitlyThrownExceptionsOnly, 256 MB initial memory, Unity compression and data caching disabled. Validate the converted artifact. Keep Unity callbacks on the PlayerLoop. Exercise hide/show, capsule safe area, storage quota, denied permissions, weak network, low memory and a terminated session.
+Mini-games use High managed stripping, engine stripping and single-threaded WebGL. They use `ExplicitlyThrownExceptionsOnly` and 256 MB of initial memory. The build disables Unity compression and data caching. Keep Unity callbacks on the PlayerLoop.
 
-## B. Verify framework SDK integration
+Test the converted package. Check background and foreground transitions, the capsule safe area, storage quotas and permission denial. Test weak connections, low memory and process termination.
+
+## B. Check framework SDK integration
 
 Use an uninitialized checkout with the macOS Unity Hub editor. The dedicated, closed SDK projects are `IsolatedProjects/WeChatMiniGame` and `IsolatedProjects/DouyinMiniGame`. Provision the matching SDK plus `Assets/MiniGameVerification/Editor` tests and exporter for each. The [exporter sources](../Tools/verification/platforms/exporters) live outside runtime code. Never put both SDKs in one editor project.
 
@@ -37,6 +39,8 @@ python3 Tools/verification/verify_creation.py --case ios
 ```
 
 For persistent verification projects use a reviewed sync. Run these commands from the framework root. Use a unique plan filename for each review.
+
+By default, the commands below target both platforms. For one platform, add `--target wechat` or `--target douyin` to `check`, `plan-sync`, `test`, `validate` and `export`. The `apply-sync` command uses the targets in the saved plan. A command-line target cannot narrow that plan.
 
 ```sh
 runner=Tools/verification/platforms/minigames.py

@@ -1,15 +1,20 @@
 # HCGF.Template.UI
 
-English | [简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md)
 
-Pluggable Template Feature Kit providing customizable Toast notifications and pooled quadratic-bezier flying-reward animations (note: domain-agnostic `RedDotViewBase` / `RedDotBadgeView` and `LocalizedTextViewBase` / `LocalizedTextView` live in Tier 1 `HCGF.UI`).
+`TemplateUIInstaller` registers `TemplateUISettings`, `IToastService` and `IFlyingRewardService`. Use these services for visual feedback. Keep inventory changes in the game service.
 
-## Key Components
+## Show a notification
 
-- **`IToastService` / `ToastService` (`ToastViewBase`)**:
-  - Renders floating non-blocking notifications on `UILayer.Toast` with smooth fade-out.
-  - Works out-of-the-box with zero assets (procedural fallback bar + optional CJK `TemplateUISettings.customFont`), and swaps cleanly to production art/TMP prefabs via `TemplateUISettings.toastPrefab`.
-- **`IFlyingRewardService` / `FlyingRewardService` (`FlyingRewardRequest`)**:
-  - Pooled quadratic-bezier icon bursts rendered on `UILayer.Overlay`, completely decoupled from economy ledger persistence.
-  - Supports custom `TemplateUISettings.flyingIconPrefab`, per-burst `Sprite` and `Tint`, plus `OnEachArrived` and `OnAllArrived` callbacks for HUD counter roll-ups, punch animations, and throttled SFX.
-- **`TemplateUIInstaller`**: Registers `TemplateUISettings`, `IToastService`, and `IFlyingRewardService`.
+`ToastService` shows a nonblocking message on `UILayer.Toast`. The message fades before it disappears. The service can create the bar without a prefab.
+
+- Set `TemplateUISettings.customFont` for the required glyphs, including Chinese, Japanese or Korean.
+- Assign a `ToastViewBase` prefab to `TemplateUISettings.toastPrefab` for custom art or TextMesh Pro.
+
+## Animate reward icons
+
+`FlyingRewardService` reuses icons on `UILayer.Overlay`. The icons follow quadratic Bézier curves. Assign `TemplateUISettings.flyingIconPrefab` for a custom icon. Set `Sprite` and `Tint` on each `FlyingRewardRequest`.
+
+Use `OnEachArrived` and `OnAllArrived` for counter animations, visual emphasis or sound effects with a rate limit. Never use these callbacks to grant rewards.
+
+`HCGF.UI` contains `RedDotViewBase`, `RedDotBadgeView`, `LocalizedTextViewBase` and `LocalizedTextView`.

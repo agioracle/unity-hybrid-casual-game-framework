@@ -2,28 +2,38 @@
 
 [简体中文](QUICKSTART.zh-CN.md)
 
-**To play the reference game**, open [Samples](../Samples/README.md) directly. **To make your own game**, follow this page in a separate working copy. Creation removes unselected kits and replaces managed starter files in place.
+**To play the example**, open [Samples](../Samples/README.md) directly.
+
+**To create a game**, use a separate copy of the framework. Initialization replaces starter files and removes unselected kits in that copy.
 
 ## 1. Prepare the working copy
 
-1. Use a fresh checkout with Git LFS content available. Keep hidden files, `LICENSE`, Unity metadata, Packages, Sources and Tools. Leave Library, Temp, logs and existing isolated projects behind. Save a clean revision before initialization.
-2. Install Unity **2022.3.62f3** and the build modules for your targets. Start with JSON and Python 3.9+ for the shortest setup. If Unity cannot find Python, set `HCGF_PYTHON` to its executable in the environment that launches the editor. [Excel prerequisites](CONFIG_PIPELINE.md) apply only to Excel.
-3. Open the folder containing `Assets`, `Packages` and `ProjectSettings`. Wait for compilation to finish. An existing `game-profile.json` means initialization has already happened. A `.hcgf-profile.json` marks a target copy. Return to its main game to edit shared code.
+1. Check out a fresh copy with Git LFS. Keep hidden files, `LICENSE`, Unity metadata, Packages, Sources and Tools. Exclude Library, Temp, logs and existing isolated projects. Save a clean revision before initialization.
+2. Install Unity **2022.3.62f3** and the build modules for your targets. For the simplest setup, use JSON and Python 3.9 or later. If Unity cannot find Python, set `HCGF_PYTHON` to the interpreter path before you start Unity. Only Excel users need the [Excel tools](CONFIG_PIPELINE.md).
+3. Open the folder that contains `Assets`, `Packages` and `ProjectSettings`. Wait for compilation to finish. If you find `.hcgf-profile.json`, return to the main game for shared edits. If you find `game-profile.json`, skip initialization.
 
 ## 2. Initialize once
 
-Open **HCGF → Create Game**. Choose one method, editor or CLI.
+Choose **one** method. Both methods change the current copy.
+
+### Unity Editor
+
+Open **HCGF → Create Game**.
 
 1. **Project** — Set display name `Orbit` and a permanent lower-case save ID such as `com.studio.orbit`. Replace the example with your own ID. Leave targets unchecked for now. Click **Next**.
 2. **Modules** — Keep JSON. Select nothing extra for a basic game. For the later ad upgrade example, choose Advertising now. Click **Preview**.
 3. **Review** — Check the output path, inferred modules, kits and simulation warnings. Click **Initialize project**. Wait for reimport. If inputs changed, preview again.
 
-For the CLI close Unity first. From the **game copy** run the preview, read it and only then run the second command. The CLI recalculates the plan. Append the same `--module ads` or repeated `--platform Android --platform WeChat` flags to both commands if needed.
+### Command line
+
+Close Unity. Run the first command from the **game copy root**. Check the plan before you run the second command. The second command calculates the plan again. For ads, append `--module ads` to both commands. For Android and WeChat copies, append `--platform Android --platform WeChat` to both commands.
 
 ```sh
 python3 Tools/create_game.py --id com.studio.orbit --name Orbit --config json --preview
 python3 Tools/create_game.py --id com.studio.orbit --name Orbit --config json
 ```
+
+### Check the result
 
 Expect `game-profile.json` with `platform: Shared`, `game-platforms.json` and local backups under `.hcgf/`. Both settings presets receive the game ID and the same newly generated integrity salt. Retain the identity and salt across updates. If a target failed after creation, retry synchronization only.
 
@@ -31,7 +41,7 @@ Initialization trims kits required by Samples. Use the original uninitialized ch
 
 ## 3. Prove your game reads its own data
 
-Open `Assets/Game/Scenes/Boot.unity` and press Play. Expect the product name and a localized ready message. The minimal launch screen is the starting point. Stop Play.
+Open `Assets/Game/Scenes/Boot.unity` and press Play. Expect the product name and a localized ready message. Use this minimal screen as the starting point for your game. Stop Play.
 
 In JSON mode open `Sources/ConfigSource/JSON/Localization/loc_en.json` and `loc_zh.json`. Change the `value` of `startup.ready` in both files to a recognizable test string. Keep `settings.json` pointing to that key. Use **HCGF → Config → Export Configs**, then **Validate Configs**, or run the two commands below. Reopen Boot. The new text should appear after restart.
 
@@ -62,4 +72,4 @@ python3 Tools/upgrade_game.py ../Orbit --cloud
 python3 Tools/upgrade_game.py ../Orbit --cloud --output ../OrbitHybrid
 ```
 
-Review custom wiring conflicts manually. The copy includes the standard Unity inputs, Sources, profiles, Tools and selected root files. Carry over custom top-level material separately. Rebuild platform copies and verify old saves, ownership and recovery before enabling purchases. [Recovery guide](TROUBLESHOOTING_AND_QA.md).
+Review custom wiring conflicts manually. The copy includes the standard Unity inputs, Sources, profiles, Tools and selected root files. Carry over custom top-level material separately. Rebuild platform copies and check old saves, ownership and recovery before enabling purchases. [Recovery guide](TROUBLESHOOTING_AND_QA.md).

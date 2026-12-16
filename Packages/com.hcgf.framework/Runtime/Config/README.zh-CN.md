@@ -1,17 +1,30 @@
 # HCGF.Config
 
-[English](README.md) | 简体中文
+[English](README.md)
 
-只读游戏配置表加载、远程 A/B 配置（云控）与轻量键值多语言模块。
+通过 `IConfigService` 读取游戏表，通过 `IRemoteConfigService` 读取远程参数，通过 `ILocalizationService` 选择语言。
 
-## 核心组件
+## 注册与加载配置表
 
-- **`IConfigService` / `ConfigService`**：在 `ConfigBootStep` 阶段顺序加载并解析所有注册的 `TextAsset`（支持 JSON 与 Luban 二进制），解析完成后立即释放原始 `AssetLease<TextAsset>`。
-- **`IRemoteConfigService` / `RemoteConfigService`**：强类型 `GetInt/GetFloat/GetBool/GetString` 查询与默认值回退，随 `ConfigBootStep` 自动并发拉取。
-- **`ILocalizationService` / `LocalizationService`**：轻量字典查表 `Get(key)` / `Format(key, args)`，内置 `"en"` 回退；调用 `SetLanguage(code)` 自动持久化并发布 `LanguageChangedEvent`。
+1. 每个类型只注册一次。确需替换时，在开始加载前调用 `ConfigService.Replace<T>`。加载开始后注册表冻结。
+2. `ConfigBootStep` 依次加载已注册的 `TextAsset` 表。`ConfigService` 使用指定的解析器处理 JSON 或二进制数据，并立即释放每个 `AssetLease<TextAsset>`。
+3. 实现 `IConfigReferenceValidator` 的表根据完整候选数据校验引用。同步使用传入的查询接口。不要保留该接口，也不要在校验期间读取上一版数据。
+4. 服务串行加载，一次性发布全部表。失败时保留上一版完整数据。解析器须像示例生成代码一样返回不可变表或独立副本。框架不会通过反射复制任意解析结果。
 
-配置注册拒绝重复类型，首次加载开始后冻结；有意覆盖请在此前调用具体 `ConfigService.Replace<T>`。加载串行执行，全部表成功才一次发布；失败保留上一套完整配置。解析器须返回不可变表或提供防御性副本（生成的示例已实现），框架不会反射复制任意外部解析对象。远程覆盖整批暂存，非有限浮点值使用调用方的默认值。
+## 读取远程参数与译文
 
-运行 `python3 Tools/verification/verify_combinations.py --case iaa` 验证裁剪组合。显式注册 `IRemoteConfigService`，自行触发拉取。该组合不包含表加载、多语言和 ConfigBootStep。
+`ConfigBootStep` 同时获取远程参数。`RemoteConfigService` 一次准备整批覆盖值。调用 `GetInt`、`GetFloat`、`GetBool` 或 `GetString` 时指定默认值。浮点数不是有限值时，接口返回指定的默认值。
 
-表可选实现 `IConfigReferenceValidator`，在发布前检查本批次全部表的引用。仅在同步校验期间使用传入的查询函数，不缓存它，也不查询上一批已发布的数据。参见[配置表管线](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/CONFIG_PIPELINE.zh-CN.md)。
+`LocalizationService` 通过字典实现 `Get(key)` 和 `Format(key, args)`，缺少译文时回退到 `"en"`。`SetLanguage(code)` 保存语言选择并发布 `LanguageChangedEvent`。
+
+```csharp
+// Register a JSON or Luban binary table in ConfigureGame()
+builder.RegisterConfig("Config/levels", asset => JsonUtility.FromJson<LevelTable>(asset.text));
+
+// Read a remote A/B parameter
+float cd = _remoteConfig.GetFloat("ads.interstitial_cd", 45f);
+```
+
+## 只使用远程参数
+
+显式注册 `IRemoteConfigService`。在游戏代码中发起获取请求。此组合不包含本地表、多语言和 `ConfigBootStep`。在框架根目录运行 `python3 Tools/verification/verify_combinations.py --case iaa`。详见 [JSON 与 Excel 配表](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/CONFIG_PIPELINE.zh-CN.md)。

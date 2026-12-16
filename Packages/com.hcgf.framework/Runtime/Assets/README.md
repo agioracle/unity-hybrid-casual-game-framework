@@ -1,21 +1,24 @@
 # HCGF.Assets
 
-English | [简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md)
 
-Reference-counted asset loading, scene management, GameObject pooling, background preloading, and low-memory defense built over **YooAsset 2.3.x**.
+Use `IAssetService` for assets and `ISceneService` for scenes. The default implementations use YooAsset 2.3.x.
 
-## Key Components
+## Select the backend
 
-- **`IAssetService` / `YooAssetService`**:
-  - Supports `EditorSimulate`, `Offline` (StreamingAssets), `Host` (App CDN hot-update), and `Web` (WeChat / Douyin CDN streaming).
-  - Returns RAII `AssetLease<T>` handles (`using var lease = await _assets.LoadAsync<TextAsset>(loc);`) and attaches `AssetReleaseOnDestroy` on instantiated prefabs.
-- **`ISceneService` / `YooSceneService`**: Async single/additive scene loading with automatic `UnloadUnusedAsync()` cleanup.
-- **`IGameObjectPool` / `GameObjectPool`**: Registered as `Lifetime.Singleton` with explicit `PrewarmAsync` / `TrimInactive` lifecycle control; `PrewarmAsync` uses a `2.5 ms/frame` budget to avoid WebGL frame hitches.
-- **`IMemoryPressureService` / `MemoryPressureService`**: Listens to `Application.lowMemory` and `MemoryWarningEvent` (e.g. `WX.OnMemoryWarning`) to shed caches and prevent iOS mini-game Jetsam OOM crashes.
-- **`IPreloadService` / `PreloadService`**: Background YooAsset tag pre-downloader with `Pause()` / `Resume()` during active gameplay.
-- **`IYooInitParametersFactory`**: Override in `FrameworkLifetimeScope.CreateYooParametersFactory()` to plug in YooAsset's WeChat/Douyin MiniGame FileSystem.
+`YooAssetService` supports `EditorSimulate`, `Offline` with StreamingAssets, `Host` with app CDN updates and `Web` for WeChat or Douyin streaming. Override `FrameworkLifetimeScope.CreateYooParametersFactory()` to provide an `IYooInitParametersFactory` for a mini-game file system.
 
-## Quick Usage
+Use `AssetsInstaller` for the full configuration. For a custom backend, register `IAssetService` first. Add `ISceneService` if the game needs scenes. Install `AssetServicesInstaller` for pooling, preloading and memory management. Test this combination with `python3 Tools/verification/verify_combinations.py --case custom-assets`.
+
+## Manage resource lifetimes
+
+- `LoadAsync` returns an `AssetLease<T>`. Keep the lease until the last read. For example, use `using var lease = await _assets.LoadAsync<TextAsset>(loc);` for a local read. Repeated disposal is safe. Reading `AssetLease.Asset` after disposal throws. Instantiated prefabs use `AssetReleaseOnDestroy`.
+- `IPreloadService` and `PreloadService` download bundles by tag. Call `Pause()` during combat and `Resume()` in the lobby.
+- `IMemoryPressureService` and `MemoryPressureService` respond to `Application.lowMemory` and `MemoryWarningEvent`, including warnings from `WX.OnMemoryWarning`. Releasing caches reduces the risk of iOS terminating the process.
+
+## Rent and return objects
+
+`GameObjectPool` implements `IGameObjectPool` as a singleton. `PrewarmAsync` uses a budget of 2.5 ms per frame. Use `TrimInactive` to remove idle instances.
 
 ```csharp
 // Prewarm gameplay VFX across frames (2.5ms budget)
@@ -25,16 +28,16 @@ await _pool.PrewarmAsync("VFX/HitSpark", 24, ct);
 _preload.Pause();
 ```
 
-## Lifecycle boundaries (pre-release revision)
+For a delayed return, retain the `GameObjectRental` from `RentAsync` or `TryRent`. Only the first `TryReturn()` for the active generation succeeds. A stale copy cannot release a later rental. Use `Despawn` only for synchronous local returns because it cannot detect stale callbacks.
 
-Pool disposal cancels pending waiters, rejects new work, destroys owned active/inactive instances and releases late prefab leases. `Clear` rejects active rentals; foreign returns throw. Prefab leases remain retained until owned instances are destroyed. Use `RentAsync` / `TryRent` and capture the returned `GameObjectRental` for delayed returns. `TryReturn()` rejects copied/already-returned or stale generations without returning a newer rental. Raw-object `Despawn` remains a synchronous local convenience and cannot detect stale callbacks.
+Custom pools must implement `IGameObjectRentalOwner`. Check the pool, instance, active state and generation in one atomic operation. Never reuse a generation for the same instance. `Clear` rejects active rentals. Returning an object to a foreign pool throws.
 
-Scene topology changes are serialized. Duplicate owned locations are rejected. A canceled Additive load is drained and unloaded before reporting cancellation; failed unload retains its handle for retry. Single loads check cancellation before starting and report actual completion once started. Await `ISceneService.ShutdownAsync()` before releasing its asset backend during normal scope replacement. It stops new loads and drains owned scenes; failed unloads can be retried. Unity cannot unload the last active scene: establish a replacement scene when needed. The default AssetsInstaller participates in root shutdown; custom backends must register their own steps; synchronous `Dispose` alone is not a drainage guarantee.
+Disposal cancels waiters and rejects new work. The pool destroys all its active and idle instances before releasing their prefab leases. It also releases leases that arrive late.
 
-These are pre-release API/SPI additions: custom `IGameObjectPool` and `ISceneService` implementations must adapt. The API compatibility baseline has not yet been frozen.
+## Change scenes and shut down
 
-## Custom pool ownership
+`YooSceneService` serializes scene changes and rejects duplicate locations. It uses `UnloadUnusedAsync()` for cleanup.
 
-Custom pools issue `GameObjectRental` through `IGameObjectRentalOwner`. The owner must validate pool, instance, active state and generation atomically; only the first return succeeds. Never reuse a generation for the same instance. Delayed callbacks retain the original rental. `AssetLease.Asset` throws after disposal; disposal remains idempotent.
-
-Verify this trimmed configuration with `python3 Tools/verification/verify_combinations.py --case custom-assets`. Register `IAssetService`, optionally provide `ISceneService`, then use `AssetServicesInstaller` for pooling, preload and memory management. Full projects keep `AssetsInstaller`.
+- For `Additive`, the service finishes a canceled load and unloads the scene before reporting cancellation. A failed unload retains its handle for retry.
+- For `Single`, the service checks cancellation before starting. After the load starts, it reports the actual result. Unity requires a replacement before it can unload the last active scene.
+- Await `ISceneService.ShutdownAsync()` before releasing the backend. This blocks new loads and drains owned scenes. Retry failed unloads. The default installer registers this step. Custom backends must register their own steps. Synchronous `Dispose` alone cannot guarantee completion.

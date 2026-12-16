@@ -2,11 +2,11 @@
 
 [English](CONFIG_PIPELINE.md)
 
-先确定目标工程。主游戏使用 `Sources/ConfigSource/`，示例使用 `Samples/Sources/ConfigSource/`。每个工程的配表和翻译只能采用**一种**格式。`none` 工程没有配表注册链路，仅增加文件不会启用配表。
+编辑配置表前，先选定工程。游戏主工程使用 `Sources/ConfigSource/`，示例工程使用 `Samples/Sources/ConfigSource/`。同一工程的配置表和翻译必须使用**同一种格式**。选择 `none` 时，游戏不会注册配置表。仅添加文件无法启用配表。
 
 ## 写入前先检查
 
-从包含[导出器](../Sources/ConfigSource/export_configs.py)的根目录运行下列命令。修改 Samples 时每条命令都加 `--sample`。`--source-dir` 打印相对目录 JSON 或 Luban/Excels。`--check --bindings` 只读比对输出并列出预期的 Unity 绑定。
+在仓库根目录运行[导出工具](../Sources/ConfigSource/export_configs.py)。处理示例工程时，给每条命令都追加 `--sample`。第一条命令使用 `--source-dir` 显示相对路径 `JSON` 或 `Luban/Excels`。第二条命令使用 `--check --bindings` 比对输出并列出预期的 Unity 绑定，不写入文件。
 
 ```sh
 python3 Sources/ConfigSource/export_configs.py --source-dir
@@ -63,7 +63,7 @@ if (rule == null || rule.maxMoves <= 0)
 
 ## Excel 与 Luban
 
-在向导选择 Excel，准备 `openpyxl==3.1.5`、.NET 10 运行时和随仓库提供的 Luban 编译器。运行 `python3 -m pip show openpyxl` 和 `dotnet --list-runtimes`。`HCGF_DOTNET` 指向可执行文件。确认编辑器与终端使用同一 Python。
+使用 Excel 时，在向导中选择 Excel。安装 `openpyxl==3.1.5` 和 .NET 10 运行时，使用仓库自带的 Luban 编译器。运行 `python3 -m pip show openpyxl` 和 `dotnet --list-runtimes` 检查已安装的版本。必要时，将 `HCGF_DOTNET` 设为 .NET 可执行文件的路径。Unity 和终端应使用同一个 Python 解释器。
 
 1. 保留 `Luban/Excels/` 下的 `__tables__.xlsx`、`__beans__.xlsx`、`__enums__.xlsx`。同步维护原生定义和 `#HCGF` 绑定行。语言映射、默认值与引用检查 `#Languages` 和 `#FieldOptions`。
 2. 在 `Tables/` 或 `Local/` 下复制相近工作簿。命名示例为 `1-StageRule-Example.xlsx`。单工作表按 `##var`、`##type`、`##group`、`##` 排列前四行，再填数据。分组为 `c`、`s` 或 `c,s`。每张 Excel 数据表都要有键。导出前保存并关闭工作簿。

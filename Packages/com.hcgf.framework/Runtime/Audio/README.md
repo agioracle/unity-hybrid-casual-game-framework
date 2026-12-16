@@ -1,19 +1,17 @@
 # HCGF.Audio
 
-English | [简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md)
 
-Allocation-free BGM and SFX playback with fixed voice pooling, spam throttling, and automatic pause/ad-interrupt isolation.
+Use `IAudioService` to control background music and sound effects. `AudioService` manages playback, interruptions and cached clips.
 
-## Key Components
+## Playback and memory
 
-- **`IAudioService` / `AudioService`**:
-  - Dedicated looping BGM `AudioSource` with smooth unscaled-time fade-in/out and automatic unloading of previous BGM `AssetLease<AudioClip>` to minimize WASM memory.
-  - Fixed 8-voice SFX pool preferring idle `AudioSource`s first (prevents pitch warping) before round-robin stealing.
-  - Per-clip throttling (`50 ms`) to prevent audio clipping during coin showers.
-  - Independently tracks `_isAppPaused` (`AppPauseEvent`) and `_isAdInterrupted` (`AudioInterruptEvent`) so ad teardown never unmutes audio while backgrounded.
-  - Wired into `IMemoryPressureService` by `FrameworkLifetimeScope` to release cached SFX under low-memory pressure.
+- One `AudioSource` loops the music. Fades use unscaled time. A track change releases the previous `AssetLease<AudioClip>` to reduce WebAssembly memory use.
+- The pool reuses eight sources for sound effects. It selects an idle source first to avoid pitch changes on active clips. When all sources are busy, it reuses them in rotation. The minimum interval for the same clip is 50 ms.
+- `AppPauseEvent` updates `_isAppPaused`. `AudioInterruptEvent` updates `_isAdInterrupted`. An ad that ends while the app is in the background cannot restore playback.
+- The full `FrameworkLifetimeScope` preset connects the cache to `IMemoryPressureService`. A memory warning releases unused sound effects.
 
-## Quick Usage
+## Example with game-defined addresses
 
 ```csharp
 await _audio.PlayMusicAsync("Audio/BGM_Lobby", fadeSeconds: 0.5f, ct);

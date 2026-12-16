@@ -1,54 +1,62 @@
-# Local reference backend
+# Test the backend protocol locally
 
-This is a runnable protocol/fault-test reference, not a production identity, cloud or payment provider. Python standard library and SQLite suffice. Test identities accept caller-supplied owner IDs only through the explicitly enabled test endpoint. The server always binds to loopback; do not expose it through a tunnel or use real account credentials.
+[简体中文](README.zh-CN.md)
+
+Use Python's standard library and SQLite. The server binds only to loopback. Never expose it through a tunnel. Use a test database and test identities only. Never supply real credentials or payment details.
 
 ```sh
 python3 Tools/reference_backend/server.py --db /private/tmp/hcgf-reference.sqlite --port 8765 --allow-test-login
 python3 -m unittest discover -s Tools/reference_backend -p 'test_*.py' -v
 ```
 
-Only test database paths should be used. Startup prints the bound address, never tokens. Restart with the same database to verify durable sessions, receipts and import tombstones. SQLite commits cloud changes, source consumption and migration receipts in the same transaction. No retention/expiry cleanup is applied to operation or source proofs.
+The first command starts the server and prints the bound address without tokens. Run the tests in another terminal. Restart with the same database to check sessions, receipts and import markers. SQLite commits cloud changes, source consumption and migration receipts together. The server does not expire or remove operation or source proofs.
 
 ## Protocol v1
 
-All mutations use POST with JSON. Except the opt-in test login, every route requires `Authorization: Bearer <token>`. Tokens belong to an immutable game/platform/owner tuple. Cross-platform migration is rejected. GET `/v1/cloud` returns `exists`, `version`, `contentId`, `content` for that token's owner.
+Use JSON and POST for all changes. Except for test login, every request requires `Authorization: Bearer <token>`. Each token identifies one immutable game, platform and owner combination. The server rejects migration between platforms.
 
-| Endpoint | Request | Result |
+| POST route | Request | Result |
 |---|---|---|
-| `/v1/test/login` | `gameId`, `platformId`, `ownerId`, optional `guest` | Test token and `scopeId`; unavailable unless explicitly enabled |
-| `/v1/cloud` | `operationId`, `baseVersion`, `contentId`, `content` | Applied with version, Conflict with remote content, or Rejected |
-| `/v1/migration/import` | `migrationId`, `sourceToken`, `contentId`, `content`, optional `resolution: keep_remote` | Applied receipt, Conflict, or an existing Aborted tombstone |
-| `/v1/migration/abort` | Same migration ID, source proof and content ID | Durable Aborted, or the original Applied receipt |
-| `/v1/migration/query` | Same migration ID, source proof and content ID | Existing receipt or NotFound; NotFound never proves termination |
+| `/v1/test/login` | `gameId`, `platformId`, `ownerId` and optional `guest` | Only `--allow-test-login` permits caller-supplied identities. Returns a test token and `scopeId`. |
+| `/v1/session/refresh` | Current session | Rotate only this token. Keep the owner scope. |
+| `/v1/session/logout` | Current session | Revoke only this session. |
+| `/v1/cloud` | `operationId`, `baseVersion`, `contentId`, `content` | `Applied` with a version, `Conflict` with remote content, or `Rejected`. |
+| `/v1/migration/import` | `migrationId`, `sourceToken`, `contentId`, `content` and optional `resolution: keep_remote` | An `Applied` receipt, `Conflict` or an existing `Aborted` marker. |
+| `/v1/migration/abort` | Original migration ID, source proof and content ID | Durable `Aborted` marker or original `Applied` receipt. |
+| `/v1/migration/query` | Original migration ID, source proof and content ID | Existing receipt or `NotFound`. A missing result cannot prove termination. |
 
-Cloud content is `{epoch, entries}`. Entries use the framework snapshot fields (`moduleId`, `saveKey`, `schemaVersion`, `syncEligible`, `payload`). Hashing matches the framework's sorted, length-prefixed SHA-256 content identity; lengths are UTF-16 code units. Local commit generation, format-import proofs, host identity and local recovery records are not sent as cloud gameplay state.
+GET `/v1/cloud` returns `exists`, `version`, `contentId` and `content` for the token owner. Cloud content uses `{epoch, entries}`. Each entry contains `moduleId`, `saveKey`, `schemaVersion`, `syncEligible` and `payload`. Sort fields as the framework does for SHA-256. Length prefixes count UTF-16 code units. Exclude local generations, format import proofs, host identity and recovery records from gameplay data.
 
-The same cloud operation ID must repeat exactly the same body. A successful retry returns the original version without incrementing it. Conflict is also remembered; resolution uses a new operation ID and an explicit remote base version. A lower reset epoch is rejected.
+## Replay and conflict rules
 
-Import and Abort are serialized database transactions. Abort arriving first creates a tombstone even without an earlier Import. Import arriving first permanently owns the terminal Applied receipt. A source can be consumed only once; different account targets or migration IDs cannot import it again. Changed source/target/hash under the same ID is rejected. Existing remote content is preserved by default. `keep_remote` is an explicit discard-of-guest-data decision and consumes that source without merging balances. A production adapter must replace the test issuer and decide whether/how to admit historical local balances; client HMAC is not server authority.
+- Reuse the exact body with the same cloud operation ID. A retry returns the original version without increasing it. The server also remembers conflicts. Resolve a conflict with a new operation ID and an explicit remote base version. The server rejects older reset epochs.
+- SQLite serializes Import and Abort. Abort first creates a permanent marker even without a previous Import. Import first fixes the final Applied receipt. Changing the source, target or hash for one ID fails. A second migration ID or target cannot reuse the source.
+- The server preserves existing remote content by default. `keep_remote` discards guest data and consumes the source without merging balances. A production adapter must replace the test issuer and define how to admit old balances. A client HMAC cannot establish server authority.
 
-Client cloud, migration, account switching and purchase coordinators are implemented and exercised over real loopback HTTP. Production platform authentication and store acceptance remain pending.
+## Test purchases and spending
 
-## Reference purchases and authoritative business operations
+The test store requires `--allow-test-login` and an authenticated test account. The catalog maps `coins` to `test.coins.v1` and `no_ads` to `test.noads.v1` with entitlement `remove_ads`. Synthetic receipts cannot prove production purchases.
 
-The test store is local-only: `/v1/test/purchases/dispatch|query` also requires explicit `--allow-test-login` and an authenticated test account. The backend fixes the catalog: coins → test.coins.v1; no_ads → test.noads.v1 → remove_ads. These synthetic receipts are never production evidence.
+1. POST `{intent}` to `/v1/test/purchases/dispatch` or `/v1/test/purchases/query`. Check `Observed` or `Rejected` and the observation. An attempt cannot change owner or catalog mapping. Querying a missing attempt records a rejection that blocks a later charge.
+2. GET `/v1/purchases/pending` lists unconfirmed observations for this owner. POST `{observation}` to `/v1/purchases/verify` to get the original identity and product mapping.
+3. POST `{observation}` to `/v1/purchases/fulfill`. One transaction checks ownership, prevents duplicate grants, delivers the item and saves an immutable receipt. Read `transactionKey`, `ownerScope`, `revision`, `receiptId` and `snapshot`.
+4. After the server saves the grant, POST `{transactionId}` or `{observation}` to `/v1/purchases/confirm`.
 
-- POST `/v1/test/purchases/dispatch|query`: `{intent}` returns Observed/Rejected and observation. Reusing an attempt cannot change owner or catalog mapping. Querying an absent attempt writes a rejection tombstone, preventing a later dispatch from charging it.
-- GET `/v1/purchases/pending`: unconfirmed observations for the owner. POST `/v1/purchases/verify`: `{observation}` returns original identity and product mapping.
-- POST `/v1/purchases/fulfill`: `{observation}` performs owner verification, unique transaction dedup, server grant and immutable receipt in one SQLite transaction. Returns transactionKey/ownerScope/revision/receiptId/snapshot.
-- POST `/v1/purchases/confirm`: `{transactionId}` or `{observation}`; this reference channel requires a durable server grant.
-- GET `/v1/authority`: complete authoritative mirror. POST `/v1/authority/spend`: `{operationId,baseRevision,action:"buy_life"}` atomically spends 10 coins and grants 1 life. Exact retries return the original result; stale revisions return Conflict. The client cannot choose grant/cost quantities.
+POST `/v1/test/purchases/cancel` permanently cancels an unobserved intent. An observed charge remains recoverable. POST `{observation}` to `/v1/test/purchases/refund` for a fulfilled `no_ads` order. The server saves the refund receipt and updates the complete mirror. Another valid order keeps the entitlement. Replaying old grants or refunds cannot change current state. The endpoint rejects consumable refunds because no debt policy exists.
 
-`python3 Tools/verification/verify_cloud_protocol.py` runs real UnityWebRequest→HTTP→SQLite integration including post-migration purchases, lost responses after server fulfillment, restart mirror recovery, confirmation and spend conflicts. Its adapter exists only in the Editor test assembly. Reusable AuthoritativeOperations, complete-mirror refund/revocation reconciliation and lost-response recovery are covered by the reference protocol. Production verification and device acceptance remain pending.
+GET `/v1/authority` returns the complete mirror. POST `{operationId,baseRevision,action:"buy_life"}` to `/v1/authority/spend`. The server atomically deducts 10 coins and grants 1 life. The client cannot choose either quantity. Exact retries return the original result. Stale revisions return `Conflict`.
 
-See the [release guide](../../Docs/PLATFORM_SDK_AND_RELEASE.md) for support scope and open gates, and the [QA guide](../../Docs/TROUBLESHOOTING_AND_QA.md) for reproduction commands.
+## Inject failures and check results
 
-## Process-level simulation acceptance
+Use `--allow-test-login --allow-test-faults` only in tests. Supported authenticated POST routes cover cloud, migration, dispatch, fulfillment, confirmation, spending and refunds. Supply `X-HCGF-Test-Fault-Id` and one of these fault settings.
 
-Run `python3 -m unittest discover -s Tools/reference_backend -p 'test*.py' -v` for all 34 checks, including 10 black-box HTTP cases. Each black-box case starts a separate loopback server with a temporary SQLite database, kills/restarts the process where required, and asserts durable state through HTTP. No real accounts, money or store credentials are used.
+- `X-HCGF-Test-Fault: fail-before-commit` returns HTTP 503 before the business change.
+- `X-HCGF-Test-Fault: drop-after-commit` closes the socket after the SQLite commit. The HTTP response never reaches the client.
 
-Additional endpoints: POST `/v1/session/refresh` rotates only the current token while retaining owner scope; POST `/v1/session/logout` revokes only that session. POST `/v1/test/purchases/cancel` writes a terminal cancellation for an unobserved intent; an already observed charge stays recoverable. POST `/v1/test/purchases/refund` accepts `{observation}` for a fulfilled `no_ads` order, persists a refund receipt and updates the complete authority projection. Another unrefunded order keeps the entitlement; replaying an old grant/refund cannot change current server state. Consumable refund/debt policy is deliberately unspecified and rejected by this test endpoint.
+Each owner, route, body and ID combination triggers the fault once. Markers survive restarts. Without the fault flag, these requests fail without changing business data.
 
-For fault tests only, start with both `--allow-test-login --allow-test-faults`. Authenticated POSTs to the supported cloud/migration/dispatch/fulfill/confirm/spend/refund routes accept `X-HCGF-Test-Fault: fail-before-commit` (503 before business mutation) or `drop-after-commit` (close the socket after the SQLite commit), plus `X-HCGF-Test-Fault-Id`. Faults fire once per owner, route, body and ID; markers survive restart. Without the explicit fault flag, fault requests fail without changing business state. Fault injection is not a runtime game feature.
+Run `python3 -m unittest discover -s Tools/reference_backend -p 'test*.py' -v` for all 34 checks. The 10 HTTP tests use separate processes and temporary databases. They restart the server as needed and check durable results through HTTP.
 
-`verify_cloud_protocol.py` enables these flags on its ephemeral service. Unity's purchase/spend integration now experiences actual lost HTTP responses rather than an exception thrown after receiving a successful response. Both isolated projects pass 27 checks against this service. This validates the framework protocol under simulated providers, not production authentication, channel refund policy or real-device behavior.
+`python3 Tools/verification/verify_cloud_protocol.py` enables both flags on a temporary server. The Editor adapter exercises UnityWebRequest, HTTP and SQLite on both isolated SDK projects. Each project passed 27 checks with simulated providers. Coverage includes account switching, cloud sync, migration, later purchases, lost responses, restart recovery, confirmation and spending conflicts. `AuthoritativeOperations` also covers complete mirrors, refunds and revocations.
+
+Production authentication, store acceptance, channel refund policies and device behavior require separate checks. See the [release guide](../../Docs/PLATFORM_SDK_AND_RELEASE.md) and [QA guide](../../Docs/TROUBLESHOOTING_AND_QA.md).

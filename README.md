@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-Build an offline game first, then add the features it needs. HCGF targets Android, iOS, WeChat and Douyin with Unity **2022.3.62f3**. The repository contains a clean Unity authoring project and one playable reference game.
+Use HCGF to build games for Android, iOS, WeChat Mini Games and Douyin Mini Games with Unity **2022.3.62f3**. Start with offline play. Add economy, live events, ads, purchases and cloud saves as needed. The repository contains an uninitialized Unity project and a separate playable example.
 
 ## Choose the project before opening Unity
 
@@ -12,11 +12,11 @@ Build an offline game first, then add the features it needs. HCGF targets Androi
 | Start a game | A fresh copy of the repository root | Choose **HCGF → Create Game** once. The wizard edits the current project. |
 | Improve HCGF | The uninitialized checkout | Run isolated checks. Keep the root free of game profiles and SDKs. |
 
-Use Git LFS when checking out the repository. Let Unity resolve locked packages. Python 3.9+ is required for creation and table export. The default JSON path needs no spreadsheet toolchain.
+Use Git LFS to check out the repository. Let Unity restore the package versions from the lock file. Install Python 3.9 or later to create a game or export tables. The default JSON workflow needs no Excel tools.
 
 ## Start here
 
-- [First launch](Docs/QUICKSTART.md) walks through creation, a visible text change, platform copies and upgrade previews. [Module choices](Docs/INTRODUCTION.md) explains what each selection actually installs.
+- [Quickstart](Docs/QUICKSTART.md) walks through creation, a visible text change, platform copies and upgrade previews. [Module selection](Docs/INTRODUCTION.md) explains what each selection actually installs.
 - [Feature walkthrough](Docs/FEATURE_COOKBOOK.md) builds a score screen. Use [project layout](Docs/PROJECT_STRUCTURE.md), [configuration](Docs/CONFIG_PIPELINE.md) and [assets](Docs/ASSET_AND_YOOASSET_GUIDE.md) alongside it.
 - [Architecture](Docs/ARCHITECTURE.md) covers boot, state, persistence and commerce. Keep the [API quick reference](Docs/CHEATSHEET.md) handy.
 - [QA and recovery](Docs/TROUBLESHOOTING_AND_QA.md) defines regression evidence. [Platform delivery](Docs/PLATFORM_SDK_AND_RELEASE.md) lists the work required before distribution. Contributors and agents start with [AGENTS.md](AGENTS.md).

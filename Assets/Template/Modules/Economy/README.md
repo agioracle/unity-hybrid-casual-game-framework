@@ -1,23 +1,24 @@
 # HCGF.Template.Economy
 
-English | [简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md)
 
-Policy-free, zero-cross-kit-dependency Template Feature Kit providing a string-ID persistent inventory, atomic multi-item bundle debits, and multi-resource offline/online regeneration.
+`EconomyInstaller` registers `EconomySettings`, `InventoryModel`, `IEconomyService` and `ResourceRegenTicker`. The kit requires no other kit. The game sets the inventory rules.
 
-## Key Components
+## Read balances and regeneration times
 
-- **`InventoryModel` (`SaveableModel<InventorySaveDto>`)**:
-  - Stores arbitrary currencies, consumables, keys, and shards keyed by `string` IDs (`ItemIds.Coin / Gem / Energy / Ticket`, extensible with any custom string ID without touching framework enums).
-  - Exposes `ReadOnlyReactiveProperty<long> Observe(string itemId)` and `ReadOnlyReactiveProperty<int> ObserveSecondsToNextRegen(string itemId)` via R3.
-  - Evaluates multiple independent `RegenRule` entries (`defaultMax`, `regenSeconds`) with optional dynamic VIP/pass overrides via `EconomySettings.maxCapacityProvider`.
-- **`IEconomyService` / `EconomyService`**:
-  - Direct, zero-generic-bloat domain methods: `Grant`, `GrantBundle`, `TrySpend`, and atomic `TrySpendBundle` (sums duplicate item IDs before deducting).
-  - Publishes `ItemChangedEvent(itemId, delta, balance, source)` on every credit/debit so quests, flying-coin VFX, and analytics subscribe without coupling.
-- **`ResourceRegenTicker`**: `ITickable` ticking `InventoryModel.TickAllRegens()` once per unscaled second via `OfflineRegenClock` (clock-rollback safe).
-- **`EconomyInstaller`**: Registers `EconomySettings`, `InventoryModel`, `IEconomyService`, and `ResourceRegenTicker`.
+`InventoryModel` derives from `SaveableModel<InventorySaveDto>`. Use string IDs for currencies, consumables, keys and shards. Extend `ItemIds.Coin`, `Gem`, `Energy` and `Ticket` with game IDs without changing framework enums.
 
-## Commit and input rules
+- `Observe(string itemId)` returns `ReadOnlyReactiveProperty<long>`.
+- `ObserveSecondsToNextRegen(string itemId)` returns `ReadOnlyReactiveProperty<int>`.
+- Set `defaultMax` and `regenSeconds` for each `RegenRule`. Use `EconomySettings.maxCapacityProvider` for dynamic limits such as pass benefits.
+- Once per unscaled second, `ResourceRegenTicker` calls `InventoryModel.TickAllRegens()`. `OfflineRegenClock` accounts for offline time and clock rollback.
 
-`GrantAsync` / `SpendAsync` return typed results; local implementations may complete immediately. `PrepareGrant` / `PrepareSpend` only edit a supplied batch, committed by the owning domain service. DTOs are authoritative; R3 projections refresh after all data is installed. Synchronous convenience methods are local-only and throw on unresolved persistence; they cannot stand in for remote authority.
+## Change an inventory
 
-Validate all entries before effects: empty IDs, negatives, duplicate-ID sum overflow, balance overflow and null bundles are rejected. Use an explicit empty array for free operations. Empty inventories never receive initialization rewards again. Ordinary regeneration uses `Mutate` to advance revision/dirty automatically. Commits and changed regeneration allocate DTOs; minimum-device performance acceptance remains pending. Events are for presentation/analytics; consistency-critical quest progress joins the batch directly.
+1. Validate the entire bundle before changing balances. Reject empty IDs, negative amounts, null bundles and overflows in totals or balances. Use an explicit empty array for a free operation.
+2. For local changes, `EconomyService` provides `Grant`, `GrantBundle`, `TrySpend` and `TrySpendBundle`. The last method sums duplicate IDs before one atomic debit. Synchronous calls throw if storage cannot confirm the write. They cannot establish remote authority.
+3. Inspect the typed results from `GrantAsync` and `SpendAsync`. A local operation can finish immediately. For linked changes, use `PrepareGrant` or `PrepareSpend` on the same batch as required quest progress. The domain service commits once.
+
+The DTO holds the authoritative state. R3 updates after the service installs all changes. Use `ItemChangedEvent(itemId, delta, balance, source)` for presentation and analytics after credits or debits. An empty inventory does not trigger another initial grant.
+
+Regeneration uses `Mutate` to advance the revision and mark changes. Commits and regeneration changes allocate DTOs. Performance on minimum devices still requires measurement.

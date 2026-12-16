@@ -1,15 +1,20 @@
 # HCGF.Template.Debug
 
-[English](README.md) | 简体中文
+[English](README.md)
 
-仅研发与 QA 测试期生效的可扩展 GM 命令注册表与性能监视浮窗套件。在 Release 与小游戏正式包中自动退化为零开销空实现（`0` 字节 UI 包体开销）。
+使用 `DebugToolsInstaller` 添加开发调试命令和性能显示。安装器依赖 `HCGF.Save` 和 `HCGF.Assets` 接口。
 
-## 核心组件
+## 注册调试命令
 
-- **`IDebugCommandRegistry`**：
-  - 与具体业务完全解耦的 GM 命令注册契约（`IDisposable Register(string group, string label, Action action)`）。
-  - 在 `UNITY_EDITOR || DEVELOPMENT_BUILD` 下激活 `DebugCommandRegistry`，在 Release 构建下自动切换为 `NullDebugCommandRegistry`，业务入口（如 `GameEntry`）可直接注册作弊命令而无需到处编写 `#if` 宏。
-- **`GMDebugOverlay`**：
-  - 自动避让刘海/安全区的左上角可折叠胶囊（`GM | 60 FPS | 42.0 MB`），展开后按分组滚动展示所有 GM 按钮。
-  - 默认内置 `[System] Trigger LowMemory Trim`（模拟小游戏低内存强制回收）与 `[System] Reset All Saves`（一键清空并重载全部存档）。
-- **`DebugToolsInstaller`**：独立安装器，不依赖经济或活动套件。
+1. 在 `GameEntry` 或负责执行命令的服务中注入 `IDebugCommandRegistry`。
+2. 调用 `IDisposable Register(string group, string label, Action action)`。
+3. 所属服务停止时释放注册凭据。
+
+满足 `UNITY_EDITOR || DEVELOPMENT_BUILD` 时，安装器使用 `DebugCommandRegistry`。发布构建使用单例 `NullDebugCommandRegistry`。游戏代码可以直接注册命令，无需添加 `#if`。正式应用和小游戏不包含调试界面。
+
+## 测试内存回收与进度重置
+
+`GMDebugOverlay` 在安全区左上角显示帧率和内存占用。例如，`GM | 60 FPS | 42.0 MB` 表示当前帧率为 60 FPS，内存占用为 42.0 MB。展开面板可查看命令分组。
+
+- `[System] Trigger LowMemory Trim` 调用 `IMemoryPressureService.TrimMemoryAsync(1)`。
+- 仅对测试存档执行 `[System] Reset All Saves`。该命令调用 `ISaveService.DeleteAll()`，重置允许清除的进度，保留受保护记录。

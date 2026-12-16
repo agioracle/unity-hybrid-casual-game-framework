@@ -1,21 +1,19 @@
 # HCGF.Platform.Douyin
 
-[English](README.md) | 简体中文
+[English](README.md)
 
-抖音小游戏（`TTSDK.TT`）平台适配包。仅在同时满足宏 `HCGF_DOUYIN_MINIGAME` 与 `HCGF_DOUYIN_SDK_INSTALLED` 时参与编译（无论通过 UPM `com.bytedance.ttsdk` 还是 `.unitypackage` `TTSDK.asmdef` 导入官方 SDK 均会自动检测并同步该宏）。
+适配器将 `TTSDK.TT` 接入框架服务。禁止在同一工程安装抖音和微信 SDK。两者的 WebGL 模板、`.jslib` 插件和导出钩子可能冲突。
 
-## 核心实现
+## 启用抖音适配器
 
-- **`DouyinStorage`**：同步调用 `TT.Save` / `TT.LoadSaving` 键值存储。
-- **`DouyinPlatformService`**：桥接 `TT.GetAppLifeCycle().OnShow`/`OnHide` -> `AppPauseEvent`（并在 `Dispose()` 中规范反注册），计算安全区并接入 `TT.Login`、`TT.ShareAppMessage` 与 `TT.TriggerGC`。
-- **`DouyinAdProvider`**：按广告位 ID 管理的 `TTRewardedVideoAd` 槽位（单次注册防回调泄漏、支持取消保护）与单次实例化的 `TTInterstitialAd` 插屏广告兜底。
-- **`DouyinGameRecorderService`**：基于 `TT.GetGameRecorder()` 实现 `IGameRecorderService`，支持抖音录屏裂变领奖。
-- **`DouyinSidebarService`**：基于 `LaunchOptions.Scene == "021036"` 与 `TT.NavigateToScene("sidebar")` 实现抖音侧边栏复访（`ISidebarService`）。
+1. 通过 **HCGF → Sync to Target Platforms** 打开抖音副本，或使用独立 Git 工作树。
+2. 按[抖音安装指南](https://developer.open-douyin.com/docs/resource/zh-CN/mini-game/develop/guide/game-engine/rd-to-SCgame/unity-game-access/install-connect/install-sdk)安装 SDK。检查 UPM 包 `com.bytedance.ttsdk` 或导入的 `TTSDK.asmdef`。
+3. 检查 `HCGF_DOUYIN_MINIGAME` 和 `HCGF_DOUYIN_SDK_INSTALLED`。编辑器检测到 SDK 后更新安装宏。两个宏都生效时才会编译适配器，随后 `FrameworkLifetimeScope` 自动安装 `DouyinPlatformInstaller`。
 
-## 启用方式（必须使用隔离工程）
+## 检查运行行为
 
-> **重要提醒 — 小游戏 SDK 互斥**：抖音小游戏 SDK 与微信小游戏 SDK 存在底层冲突（WebGL 模板、`.jslib` 插件、转换导出工具等），**严禁同时导入到同一个 Unity 工程中**。构建抖音小游戏包时，请使用独立的隔离项目或 `git worktree` 仅导入抖音 SDK。
-
-1. 参考 [抖音小游戏 Unity SDK 官方安装指引](https://developer.open-douyin.com/docs/resource/zh-CN/mini-game/develop/guide/game-engine/rd-to-SCgame/unity-game-access/install-connect/install-sdk) 安装抖音小游戏 SDK。
-2. 从 **HCGF → Sync to Target Platforms** 打开对应工程。
-3. `FrameworkLifetimeScope` 将自动注入 `DouyinPlatformInstaller`。
+- `DouyinStorage` 使用同步键值存储。WebGL 运行时使用 `MiniGameSyncStorage`，SDK 路径使用 `TTStorage`。
+- `DouyinPlatformService` 将 `TT.GetAppLifeCycle().OnShow` 和 `OnHide` 转换为 `AppPauseEvent`，在 `Dispose()` 时移除监听。平台服务计算安全区并调用 `TT.Login`、`TT.ShareAppMessage` 和 `TT.TriggerGC`。
+- `DouyinAdProvider` 为每个 `TTRewardedVideoAd` 广告位注册一次监听。服务处理取消与提供方错误，每个 `TTInterstitialAd` 实例只使用一次。
+- `DouyinGameRecorderService` 通过 `TT.GetGameRecorder()` 实现 `IGameRecorderService`，支持录制与分享游戏片段。
+- `DouyinSidebarService` 实现 `ISidebarService`，通过 `LaunchOptions.Scene == "021036"` 判断侧边栏回访，并调用 `TT.NavigateToScene("sidebar")` 跳转到侧边栏。

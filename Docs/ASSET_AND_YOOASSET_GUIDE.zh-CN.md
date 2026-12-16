@@ -2,7 +2,7 @@
 
 [English](ASSET_AND_YOOASSET_GUIDE.md)
 
-配置收集器之前先看 `GameLifetimeScope.RegisterCustomAssetBackend`。地址由当前后端解析。窗口注册只把 Presenter 映射到地址，资源服务还必须能加载该地址。
+配置收集器前，先检查 `GameLifetimeScope.RegisterCustomAssetBackend` 选择了哪个后端。后端负责解析资源地址。注册窗口时，你只为 Presenter 指定了地址。还要检查资源服务能否从该地址加载资源。
 
 ## 选择资源路径
 

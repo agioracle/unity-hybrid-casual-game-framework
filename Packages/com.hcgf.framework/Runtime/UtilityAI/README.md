@@ -1,10 +1,10 @@
 # HCGF.UtilityAI
 
-English | [简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md)
 
-Reference `HCGF.UtilityAI` in the consumer asmdef. This pure C# assembly needs no DI registration. Give each agent its own actions and reasoner. Capture perception once per decision. Game actions own movement, animation and inventory.
+Reference `HCGF.UtilityAI` in the consumer asmdef. This C# library needs no dependency injection. Give each agent its own actions and reasoner. Capture perception once per decision. Game actions control movement, animation and inventory.
 
-## Choosing idle or chase
+## Choose between idle and chase
 
 ```csharp
 using HCGF.UtilityAI;
@@ -28,15 +28,17 @@ public sealed class MoveChoice : UtilityActionBase<float>
 }
 ```
 
-At distance 12, chase scores 0.6 and the example returns 1. At distance 4, idle wins the tie by registration order. A game can decide every 0.2 seconds and tick every simulation step. Stagger initial decisions across agents.
+At distance 12, chase scores 0.6 and the example returns 1. At distance 4, both scores match. Registration order gives idle priority. The game can decide every 0.2 seconds and tick every simulation step. Stagger the first decision across agents.
 
-## Scoring and lifecycle
+## Score and select actions
 
-- Fixed scores must be in [0,1]. Curves normalize over a finite positive range, clamp input to [0,1] and invoke the curve function. Cache delegates such as AnimationCurve.Evaluate in game code.
-- UtilityActionBase requires at least one factor. It caps each score at 1 and multiplies until zero. Nonpositive or nonfinite factors disqualify an action. Keep scoring pure. Selection can stop at the first perfect score.
-- TrySelect only queries. No winner returns false, null and 0. Decide compares object identity and calls Exit before Enter on transitions. Repeated wins keep the same action active. All zero stops the current action. Recheck conditions in Enter before consuming resources once.
-- Suspend Decide and Tick during rewind preview and refresh perception on resume. Stop exits the action, so the next selection can enter again. Stop before pooling. Avoid throwing or re-entering lifecycle callbacks. Current is assigned only after Enter succeeds. On failure the exception propagates, Current stays null and a later Decide can retry. Enter owns cleanup of partially acquired resources.
+1. Keep fixed scores within [0, 1]. Use a finite positive range for normalization. The curve clamps the normalized input to [0, 1] before evaluation. Cache delegates such as `AnimationCurve.Evaluate` in game code.
+2. `UtilityActionBase` needs at least one factor. It caps each score at 1 and multiplies the scores until the product reaches zero. A nonpositive or nonfinite factor disqualifies the action. Avoid side effects because selection can stop at the first perfect score.
+3. `TrySelect` only queries the actions. If no action wins, it returns false, null and 0. `Decide` compares object identity. It calls `Exit` before `Enter` when the winner changes. Repeated wins keep the same action active. All-zero scores stop the current action.
 
-## Verification
+## Handle interruptions
 
-See [implementation](UtilityReasoner.cs) and [tests](../../Tests/UtilityAI/UtilityAITests.cs). Run `python3 Tools/verification/verify_combinations.py --case utility-ai` in the HCGF repository for the standalone composition. The game example lives in `Assets/Game/Features/Gameplay/Scripts/Simulation/Forager.cs`.
+- Check conditions again in `Enter` before consuming resources once. Avoid exceptions and recursive lifecycle calls. `Current` changes to the new action only after entry succeeds. If entry fails, the exception propagates and `Current` remains null. `Decide` can retry later. `Enter` must release any resources it acquired before failure.
+- Suspend `Decide` and `Tick` during rewind preview. Refresh perception on resume. Call `Stop` before returning the agent to a pool. It exits the current action so the next selection can enter again.
+
+See the [implementation](UtilityReasoner.cs) and [tests](../../Tests/UtilityAI/UtilityAITests.cs). Run `python3 Tools/verification/verify_combinations.py --case utility-ai` from the framework root. The example is in `Samples/Assets/Game/Features/Gameplay/Scripts/Simulation/Forager.cs`.

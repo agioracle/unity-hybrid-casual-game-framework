@@ -2,12 +2,12 @@
 
 [简体中文](ASSET_AND_YOOASSET_GUIDE.zh-CN.md)
 
-Check `GameLifetimeScope.RegisterCustomAssetBackend` before configuring a collector. The backend decides what an address means. UI registration maps a presenter to an address. It does not make that address loadable.
+Before you configure a collector, check which backend `GameLifetimeScope.RegisterCustomAssetBackend` selects. The backend resolves each asset address. When you register a window, you associate a Presenter with an address. Check that the asset service can load the asset at that address.
 
 ## Choose the resource path
 
 - [Starter LocalAssets](../Assets/Game/Bootstrap/LocalAssets.cs) constructs `UI/Startup` from a font and resolves table TextAssets from the manifest. Follow [the score example](FEATURE_COOKBOOK.md) to add a local prefab.
-- [Samples](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) uses serialized address/prefab pairs. Inspect Boot and confirm the exact address, expected View type, child references and font. Direct Boot references pull their dependencies into the player.
+- [Samples](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) uses serialized address/prefab pairs. In Boot, check the exact address, expected View type, child references and font. Direct Boot references pull their dependencies into the player.
 - Returning `true` after registering a custom backend retains pool, preload and memory services. It skips both default YooAsset and scene registrations. A custom backend needing gameplay scenes must supply its own `ISceneService` and shutdown handling.
 
 ## Migrate a game to YooAsset
@@ -15,8 +15,8 @@ Check `GameLifetimeScope.RegisterCustomAssetBackend` before configuring a collec
 1. Inventory window addresses, table constants, scene locations and optional audio. Record the first frame that needs each asset. Build real prefabs for any generated view that you keep.
 2. Set up YooAsset 2.3.x collectors in the game. Match `AssetSettings.packageName`, default `DefaultPackage`. Use stable unique locations for loadable prefabs, scenes and table assets. Keep dependent textures, materials and fonts referenced by GUID. Avoid duplicate collection, including across shared atlases.
 3. Replace the custom registration with the preset default path. Remove the override or return `false` without registering another backend. Keep `InstallAssets` and boot initialization. Remove obsolete direct Boot dependencies only after resolving all addresses and checking config bindings.
-4. Inspect [AssetSettings](../Packages/com.hcgf.framework/Runtime/Assets/AssetSettings.cs). Test EditorSimulate first, then Offline with actual built-in content, or Host/Web with deployed manifests and bundles. Configure `hostServer` and `fallbackHostServer`, download tags, concurrency and retry policy. Replace loopback addresses. Validate the exact target package on a cold cache.
-5. Keep only Boot enabled in Build Settings. Load other scenes via `ISceneService.LoadSceneAsync`. For additive scenes track the address and await `UnloadSceneAsync`. Verify cancellation and unload failures do not release dependencies still in use.
+4. Inspect [AssetSettings](../Packages/com.hcgf.framework/Runtime/Assets/AssetSettings.cs). Test EditorSimulate first, then Offline with actual built-in content, or Host/Web with deployed manifests and bundles. Configure `hostServer` and `fallbackHostServer`, download tags, concurrency and retry policy. Replace loopback addresses. Clear the test cache and check the target package.
+5. Keep only Boot enabled in Build Settings. Load other scenes via `ISceneService.LoadSceneAsync`. For additive scenes track the address and await `UnloadSceneAsync`. Check that cancellation and unload failures leave active dependencies intact.
 
 ## Manage ownership
 

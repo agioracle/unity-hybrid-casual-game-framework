@@ -1,26 +1,25 @@
 # HCGF.UI
 
-English | [简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md)
 
-High-performance **Passive View MVP** UI framework built on uGUI, R3, UniTask, and VContainer.
+The UI uses uGUI, R3, UniTask and VContainer. A passive view exposes controls. A presenter connects those controls to game services.
 
-## Key Components
+## Register and open a window
 
-- **`ViewBase` / `IView`**: Passive `MonoBehaviour` attached to a nested `Canvas`; toggles `Canvas.enabled` + `GraphicRaycaster.enabled` + `CanvasGroup.blocksRaycasts` instead of `GameObject.SetActive` to avoid layout rebuilds and GC spikes; supports pluggable `IViewTransition` (`FadeScaleTransition`).
-- **`Presenter<TView>` / `Presenter<TView, TArgs>`**: Pure C# constructor-injected Presenter providing `Bindings` (view lifetime), `OpenBindings` (open scope), and `OpenToken` (auto-canceled on close). `IPresenter<TArgs>` passes struct payloads with zero boxing.
-- **`IUIService` / `UIService`**:
-  - Multi-layer stack (`Background / Screen / Popup / Overlay / Toast / Loading`).
-  - Full-screen occlusion culling (`Fullscreen = true` calls `SetCovered(true)` on covered windows below to eliminate overdraw).
-  - Reference-counted transition `InputBlocker`, safe reopen-while-closing handling, and multi-waiter creation deduplication (`UniTaskCompletionSource`).
-- **`UIRoot` & `SafeAreaFitter`**: Full-bleed (`0..1`) layer canvases paired with inner `UIRoot.CreateSafeAreaContainer` / `SafeAreaFitter` that automatically re-applies on `BootPipeline` SDK init and `AppPauseEvent(false)` (`WX.OnShow` / `TT.OnShow`) without per-frame JS bridge polling, and disposes cleanly with the root `LifetimeScope`.
-- **`IRedDotService` & `RedDotViewBase` (`RedDotBadgeView`)**: O(depth) Trie-based reactive notification badge service and extensible UI binder base class.
-- **`LocalizedTextViewBase` (`LocalizedTextView`)**: Extensible localization text binder refreshing automatically on `LanguageChangedEvent`.
-- **`IPopupQueue` / `PopupQueue`**: Priority-ordered sequential popup scheduler with lazy `canShow` predicates and `Pause / Resume / Clear`.
+1. Derive a concrete view from `ViewBase`, which implements `IView`. Attach the derived component to a nested `Canvas`. The view controls `Canvas.enabled`, `GraphicRaycaster.enabled` and `CanvasGroup.blocksRaycasts` to reduce layout changes. Supply an `IViewTransition` such as `FadeScaleTransition` for animation.
+2. Inject dependencies through the constructor of `Presenter<TView>` or `Presenter<TView, TArgs>`. Keep permanent subscriptions in `Bindings` and per-open subscriptions in `OpenBindings`. Capture `OpenToken` before asynchronous work. The token signals cancellation before opening and after closing.
+3. Register the presenter in `UIRegistry`. The registry copies the configuration and rejects duplicates. Use `Replace` only before the first resolution or `Freeze`. Later changes fail.
+4. For `IPresenter<TArgs>` use `OpenAsync<TPresenter,TArgs>`. This passes struct arguments without boxing. Missing arguments cause failure before asset loading. `HCGF007` reports calls that the checker can identify.
 
-## Lifecycle boundaries (pre-release revision)
+## Concurrent requests and closing
 
-`IPresenter.BeginClose()` cancels the open scope before the hide transition; `OnCloseAsync` remains after hiding. `OpenToken` is canceled before opening and after closing. Capture it before starting async work. Failed factory/binding initialization disposes the presenter and instance. Disposed UI services reject new loading. Custom `IPresenter` implementations must implement `BeginClose` before adopting this pre-release revision.
+`IUIService` and `UIService` share one opening result for identical arguments through `UniTaskCompletionSource`. Conflicting arguments fail while the window opens. Canceling a second caller only ends that caller's wait. A failed factory or binding releases the presenter and instance. After disposal, the service rejects new loads.
 
-`UIRegistry` rejects duplicate registrations. Explicit `Replace` is allowed before first resolution/`Freeze`; later mutation fails. Registered configuration is copied. Windows implementing `IPresenter<TArgs>` require the typed `OpenAsync<TPresenter,TArgs>` overload: missing arguments fail before asset loading; semantic rule HCGF007 diagnoses known call sites.
+Custom presenters must implement `IPresenter.BeginClose()`. It cancels the open scope before the hide transition. `OnCloseAsync` runs after the transition. A request to close an obsolete presenter cannot close the new instance.
 
-Calls opening the same window with equal arguments share the opening result. Conflicting arguments during opening are rejected. A cancelled follower only stops waiting. Closing an obsolete presenter cannot dismiss a newer instance.
+## Layout and notifications
+
+- Layers run from `Background` through `Screen`, `Popup`, `Overlay`, `Toast` and `Loading`. `Fullscreen = true` calls `SetCovered(true)` on windows below. `InputBlocker` counts active transitions.
+- `UIRoot` keeps each layer full-screen. Use `UIRoot.CreateSafeAreaContainer` and `SafeAreaFitter` for interactive content. SDK initialization and `AppPauseEvent(false)` from `WX.OnShow` or `TT.GetAppLifeCycle().OnShow` refresh the safe area. This avoids per-frame JavaScript calls. The root scope cleans up the binding.
+- `IRedDotService` uses a trie with `O(depth)` updates. Bind badges through `RedDotViewBase` or `RedDotBadgeView`. `LocalizedTextViewBase` and `LocalizedTextView` refresh on `LanguageChangedEvent`.
+- `IPopupQueue` and `PopupQueue` show one popup at a time by priority. They evaluate `canShow` before they show a popup and support `Pause`, `Resume` and `Clear`.

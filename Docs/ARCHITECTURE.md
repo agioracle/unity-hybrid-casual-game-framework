@@ -2,13 +2,15 @@
 
 [简体中文](ARCHITECTURE.zh-CN.md)
 
-The composition root decides which services exist. A feature receives explicit contracts through its constructor. Use [the starter scope](../Assets/Game/Bootstrap/GameLifetimeScope.cs) for the smallest wizard game and [the sample scope](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) for navigation, simulation and kit wiring.
+The composition root selects the services. Each feature receives the interfaces it needs through its constructor. See the [starter scope](../Assets/Game/Bootstrap/GameLifetimeScope.cs) for a minimal game. See the [sample scope](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) for navigation, simulations and kit registration.
 
 ## Composition and lifetime
 
-`MinimalFrameworkLifetimeScope` in `HCGF.Bootstrap` is the explicit composition option. `FrameworkLifetimeScope` and `FrameworkSettings` require the `HCGF.Bootstrap.Preset` assembly. The starter overrides `InstallFrameworkModules` and installs selected services through `InstallSelection`. Do not infer availability from preset defaults. When trimming physically, remove preset-dependent editor, test and sample consumers too.
+`MinimalFrameworkLifetimeScope` in `HCGF.Bootstrap` is the explicit composition option. `FrameworkLifetimeScope` and `FrameworkSettings` require the `HCGF.Bootstrap.Preset` assembly. The starter registers base services in `InstallFrameworkModules`. Its `ConfigureGame` override calls `InstallSelection` to register the selected modules. Do not infer availability from preset defaults. When trimming physically, remove preset-dependent editor, test and sample consumers too.
 
-Override `ConfigureGame`. Register one `IGameEntry` and install service dependencies before use. Reserve VContainer for root services, models, steps, states and presenters. Keep builder and resolver in composition code. Use a typed factory or registry for deferred creation. Preserve each parameterized DI constructor directly with `[UnityEngine.Scripting.Preserve]` or `[VContainer.Inject]`. A class annotation alone leaves parameterized constructors vulnerable to stripping.
+Override `ConfigureGame`. Register one `IGameEntry` and install the dependencies before you use each service. Use VContainer for root services, models, boot steps, states and presenters. Keep the builder and resolver in the composition root. For deferred creation, use a typed factory or registry.
+
+Apply `[UnityEngine.Scripting.Preserve]` or `[VContainer.Inject]` directly to each parameterized constructor that DI calls. If you annotate only the class, Unity can strip the constructor.
 
 ## Boot sequence
 
@@ -16,17 +18,21 @@ Override `ConfigureGame`. Register one `IGameEntry` and install service dependen
 
 | Order | Responsibility |
 |---|---|
-| 0, 1, 10 | Platform, UI safe area when installed, then player session. |
+| 0 | Initialize the platform. |
+| 1 | Run `AdsBootStep` and `SafeAreaBootStep` in registration order when present. |
+| 10 | Initialize the player session. |
+| 20 | `AccountBindingBootStep` restores the saved account binding when present. |
 | 100 | Initialize the selected asset backend. |
 | 199, 200 | GameConfigBootStep registers manifest bindings, then ConfigBootStep loads tables. |
 | 300 | SaveBootStep loads the active owner's snapshot. |
-| 400, 1000 | Services and Game are ordering anchors for further steps. |
+| 400, 401 | In the local simulation, sign in to the test account at `BootOrder.Services` and recover test orders at the next step. |
+| 1000 | Use `BootOrder.Game` for game-specific steps. |
 
 Report incremental progress through the provided progress object. Make retries safe before enabling Retryable. `BootProgressEvent(1f, "Ready")` precedes the call to `IGameEntry.OnBootCompletedAsync`. Wait for `GameEntryCompletedEvent` or the actual window before asserting readiness. Inspect `BootFailedEvent` for the failing phase. Treat cancellation separately.
 
 ## A player action crosses three boundaries
 
-1. **Input.** The View exposes controls. A Presenter binds permanent listeners once and scopes subscriptions to each open. It sends the intent to a domain service. Navigation goes through game contracts or registered states. Never await a transition that is queued behind the current Enter or Exit.
+1. **Input.** The View exposes controls. The Presenter binds permanent listeners once and creates subscriptions each time the window opens. It sends user actions to a domain service. Use game interfaces or registered states for navigation. During Enter or Exit, never wait for a transition behind the current one in the queue.
 2. **Decision.** Validate owner, loaded state, configuration and a stable operation ID. For ordinary local changes call `Mutate`. For linked changes use `ISaveService.BeginBatch()` and `batch.Edit(model)` to edit detached drafts. Prepare all costs, claims, quest progress and grants before a single `Commit(batch)`. Discard the draft on validation failure.
 3. **Observation.** Publish struct events and update read-only R3 projections after commitment. An animation or subscriber failure cannot undo a grant. Keep required grants out of listeners. Use direct service calls for ordinary actions, CommandHistory for actual undo and AsyncCommandQueue for serial presentation.
 
@@ -46,9 +52,13 @@ Dirty saves run periodically and on pause/quit. Never rely on a last asynchronou
 
 ## Accounts, purchases and cloud progress
 
-Keep App, WeChat and Douyin identities separate. Native ad play can use an offline guest. Before adding purchases, bind the platform account, freeze the source during import, reconcile an existing destination explicitly and persist the remote receipt before switching. An uncertain import or abort needs a lookup with the original identity.
+Keep accounts and data separate for native apps, WeChat and Douyin. An ad-supported native game can use an offline guest account.
 
-Record intent before store dispatch. Verify the transaction with its original owner, fulfill idempotently and confirm only after durable evidence. Recover pending orders even when new sales stop. A rejected attempt must be persisted before moving on. Never clear transaction IDs to bypass IPurchaseHistoryGuard. A closed window only ends presentation.
+Before you enable purchases, link the account on that platform. Freeze the source during import. If the destination already has progress, resolve the conflict explicitly. Save the server receipt before you switch accounts. If the import or abort result remains unknown, query the server with the original identity.
+
+Record the purchase intent before you contact the store. Verify the transaction against the original owner. Fulfill each transaction only once. Confirm the transaction only after you store durable proof.
+
+Continue to recover pending orders after sales stop. Save each rejection before you process the next order. Never clear transaction IDs to bypass `IPurchaseHistoryGuard`. Closing the window ends only the presentation.
 
 Use `SyncEligible = false` for commercial mirrors. Keep ordinary progress sync revisioned and scoped. A stale acknowledgement must not clear newer changes. Preserve both sides of a CAS conflict. Reconcile lost responses by operation ID. See [the local protocol](../Tools/reference_backend/README.md).
 

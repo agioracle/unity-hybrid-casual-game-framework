@@ -1,23 +1,24 @@
 # HCGF.Template.Economy
 
-[English](README.md) | 简体中文
+[English](README.md)
 
-无策略耦合、零跨套件依赖的商业化经济模板套件，提供字符串 ID 驱动的通用持久化背包、原子组合扣费与多资源离线/在线恢复。
+`EconomyInstaller` 注册 `EconomySettings`、`InventoryModel`、`IEconomyService` 和 `ResourceRegenTicker`。经济套件不依赖其他套件。库存规则由游戏定义。
 
-## 核心组件
+## 读取余额与恢复时间
 
-- **`InventoryModel`（`SaveableModel<InventorySaveDto>`）**：
-  - 按 `string` ID 存储任意货币、消耗品、碎片与门票（内置 `ItemIds.Coin / Gem / Energy / Ticket`，业务层可直接扩展任意自定义字符串 ID，无需修改框架枚举）。
-  - 基于 R3 提供 `ReadOnlyReactiveProperty<long> Observe(string itemId)` 与倒计时 `ObserveSecondsToNextRegen(string itemId)`。
-  - 支持配置多条独立的 `RegenRule`（体力、门票等同时恢复），并支持通过 `EconomySettings.maxCapacityProvider` 动态注入月卡/VIP 上限加成。
-- **`IEconomyService` / `EconomyService`**：
-  - 直观的领域服务方法：`Grant`、`GrantBundle`、`TrySpend` 与全有或全无的原子组合扣费 `TrySpendBundle`（自动合并重复项校验余额）。
-  - 每次增减自动发布 `ItemChangedEvent(itemId, delta, balance, source)`，令每日任务、飞币动效与经济漏斗埋点完全解耦。
-- **`ResourceRegenTicker`**：每秒基于 `OfflineRegenClock`（具备设备时间回拨保护）无 GC 驱动所有可恢复资源更新。
-- **`EconomyInstaller`**：一键注册 `EconomySettings`、`InventoryModel`、`IEconomyService` 与 `ResourceRegenTicker`。
+`InventoryModel` 继承 `SaveableModel<InventorySaveDto>`。货币、消耗品、钥匙和碎片都用字符串 ID。除 `ItemIds.Coin`、`Gem`、`Energy`、`Ticket` 外，游戏可以添加自己的 ID，无需修改框架枚举。
 
-## 提交与输入规则
+- `Observe(string itemId)` 返回 `ReadOnlyReactiveProperty<long>`，表示当前余额。
+- `ObserveSecondsToNextRegen(string itemId)` 返回 `ReadOnlyReactiveProperty<int>`，表示距下次恢复的秒数。
+- 为每条 `RegenRule` 设置 `defaultMax` 和 `regenSeconds`。通行证等动态上限使用 `EconomySettings.maxCapacityProvider`。
+- `ResourceRegenTicker` 每隔 1 秒调用一次 `InventoryModel.TickAllRegens()`，不受游戏时间缩放影响。`OfflineRegenClock` 处理离线时间和时钟回拨。
 
-`GrantAsync` / `SpendAsync` 返回类型化结果，本地实现可立即完成。`PrepareGrant` / `PrepareSpend` 仅修改传入批次；由拥有业务的领域服务统一提交。DTO 为唯一权威，R3 只读投影在所有数据安装后刷新。同步便捷接口仅适用于本地经济，遇到未决持久化抛出错误，不能用于远端权威占位。
+## 修改库存
 
-所有条目先校验：空 ID、负数、重复 ID 汇总溢出、余额溢出及 null bundle 在副作用前拒绝。免费操作使用显式空数组。零库存不会再次获得初始奖励。普通资源恢复通过受控 `Mutate` 自动标记 dirty；提交及有变化的恢复会分配 DTO，最低设备性能验收仍待执行。事件用于显示/分析，必须一致的任务进度直接加入批次。
+1. 修改余额前校验整个资源组。拒绝空 ID、负数、值为 null 的资源组，以及合计或余额溢出。免费操作显式传入空数组。
+2. 本地变更可调用 `EconomyService` 的 `Grant`、`GrantBundle`、`TrySpend` 或 `TrySpendBundle`。最后一个方法先合并重复 ID，再一次性扣除。同步调用无法确认写入时会抛出异常。远端权威结果需另行核实。
+3. 检查 `GrantAsync` 和 `SpendAsync` 返回的类型化结果。本地操作可能立即完成。关联变更使用 `PrepareGrant` 或 `PrepareSpend`，将必要的任务进度写入同一批次。领域服务只提交一次。
+
+以 DTO 中的数据为准。服务应用全部变更后再更新 R3。增减资源后，界面和统计可订阅 `ItemChangedEvent(itemId, delta, balance, source)`。库存清空不会再次发放初始物品。
+
+资源恢复通过 `Mutate` 递增版本并标记改动。提交和实际发生的恢复都会分配 DTO。最低配置设备上的性能仍需实测。

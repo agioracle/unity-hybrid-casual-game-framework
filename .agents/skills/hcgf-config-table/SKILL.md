@@ -9,7 +9,7 @@ Use [the pipeline guide](../../../Docs/CONFIG_PIPELINE.md) and [exporter](../../
 
 ## Locate the source
 
-1. For a game work from the initialized main project. For Samples run the root exporter with `--sample` on every invocation. For framework defaults change the neutral source only when specifically requested. An isolated target receives generated data from the main game.
+1. For a game, work in the initialized main project. For Samples, run the root exporter with `--sample` on every invocation. For framework defaults change the neutral source only when specifically requested. An isolated target receives generated data from the main game.
 2. Inspect `game-profile.json` when present and `Sources/ConfigSource` under the chosen root. For `none` stop table generation and determine whether the request includes adding a config pipeline. Do not create a second source tree to make a check pass.
 3. Run `python3 Sources/ConfigSource/export_configs.py --source-dir` and `python3 Sources/ConfigSource/export_configs.py --check --bindings` with the chosen target. Record pre-existing drift. Preserve unrelated changes.
 
@@ -20,8 +20,8 @@ Use [the pipeline guide](../../../Docs/CONFIG_PIPELINE.md) and [exporter](../../
 - Keep the same nonempty localization keys across languages. Inspect actual values and UI font coverage. Keep server-only values out of client output. Never edit generated C#, runtime tables, YAML bindings or GUIDs to mask drift.
 - Convert source formats only when requested, with restorable inputs. Use prepare_excel.py in the selected game when available. Review the profile and upgrade implications separately.
 
-## Generate and verify
+## Generate and check the output
 
-Run `python3 Sources/ConfigSource/export_configs.py`, then `python3 Sources/ConfigSource/export_configs.py --check --bindings`. Append `--sample` for the reference game. Verify a repeat export is stable. Inspect changed paths and .meta GUIDs. Check for obsolete outputs before removing anything and verify consumers first.
+Run `python3 Sources/ConfigSource/export_configs.py`, then `python3 Sources/ConfigSource/export_configs.py --check --bindings`. Append `--sample` for the reference game. Repeat the export and check that the output stays the same. Review changed paths and .meta GUIDs. Before you delete obsolete files, check which consumers still use them.
 
 Read through ConfigManifest, GameConfigBootStep and IConfigService.Get. Test a representative query, translation and invalid input after script reload. Keep custom partial classes outside Generated. For exporter changes run `python3 -m unittest discover -s Tools/tests -v` and `python3 Tools/verification/verify_creation.py --case config-menu` from a clean framework. For sample changes run `python3 Tools/verification/verify_sample.py`. Report source mode, affected tables, binding changes, drift and runtime checks.

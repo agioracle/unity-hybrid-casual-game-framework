@@ -2,11 +2,11 @@
 
 [简体中文](CHEATSHEET.zh-CN.md)
 
-Paths refer to the game being edited. Commands under `Tools/verification` run from the clean framework. Check [module selection](INTRODUCTION.md) before injecting optional services.
+Resolve game paths from the current Unity project. Run `Tools/verification` commands from the uninitialized framework root. Check [module selection](INTRODUCTION.md) before you inject optional services.
 
 ## Find the right entry
 
-| Task | Entry | Verify |
+| Task | Entry | What to check |
 |---|---|---|
 | Initialize once | HCGF → Create Game | `game-profile.json`, `game-platforms.json` |
 | Trace registrations | `Assets/Game/Bootstrap/GameLifetimeScope.cs` | `InstallFrameworkModules`, `ConfigureGame`, `SelectionInstaller.cs` in starters |
@@ -39,9 +39,9 @@ The example assumes a typed `InfoPresenter`, a mapped asset and a registered `Ho
 | `IEventBus` | `Subscribe<T>(handler)`, `Publish(evt)` | Struct events. Dispose subscriptions with the listener. |
 | `IUIService` | `IsOpen<T>()`, `OpenAsync<T>(ct)` | Typed windows need the two-type overload. |
 | `IConfigService` | `Get<T>()` | Read after load. Look up missing keys explicitly. |
-| `ILocalizationService` | `Get(key)` | Verify translation and glyph coverage. |
+| `ILocalizationService` | `Get(key)` | Check translation and glyph coverage. |
 | `IAssetService` | `LoadAsync<T>(location, ct)` | Dispose the lease after last use. |
-| `ISceneService` | `LoadSceneAsync(location, cancellationToken: ct)` | Confirm scene backend registration. |
+| `ISceneService` | `LoadSceneAsync(location, cancellationToken: ct)` | Check that the game registers a scene backend. |
 | `ISaveService` | `BeginBatch()` → `Edit(model)` on batch → `Commit(batch)` | Inspect Status, CommitId, CapacityExceeded. |
 | `IPurchaseService` | `PurchaseAsync(productId, ct)`, `RecoverAsync(ct)` | Check `OperationResult`. Disabling new orders must leave recovery intact. |
 | `IHttpService` | `PostJsonAsync(path, json, cancellationToken: ct)` | Keep `allowRetry=false` for non-idempotent writes. |

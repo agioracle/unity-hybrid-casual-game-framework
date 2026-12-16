@@ -2,13 +2,15 @@
 
 [English](ARCHITECTURE.md)
 
-装配入口决定哪些服务存在。功能类通过构造函数接收明确的接口。最小向导游戏看[启动工程作用域](../Assets/Game/Bootstrap/GameLifetimeScope.cs)，导航、模拟与套件装配看[示例作用域](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs)。
+装配入口决定要安装哪些服务。各功能通过构造函数接收所需的接口。最小游戏的注册方式见[启动工程的作用域](../Assets/Game/Bootstrap/GameLifetimeScope.cs)。导航、模拟服务和套件的注册方式见[示例工程的作用域](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs)。
 
 ## 装配与生命周期
 
-`HCGF.Bootstrap` 的 `MinimalFrameworkLifetimeScope` 用于显式选装。`FrameworkLifetimeScope` 和 `FrameworkSettings` 依赖 `HCGF.Bootstrap.Preset` 程序集。启动工程重写 `InstallFrameworkModules`，通过 `InstallSelection` 装入选定服务。判断可用性要看实际注册。物理裁剪时同时处理依赖预设的编辑器、测试和示例代码。
+`HCGF.Bootstrap` 的 `MinimalFrameworkLifetimeScope` 用于显式选装。`FrameworkLifetimeScope` 和 `FrameworkSettings` 依赖 `HCGF.Bootstrap.Preset` 程序集。启动工程在 `InstallFrameworkModules` 中注册基础服务，重写 `ConfigureGame` 并在其中调用 `InstallSelection` 注册所选模块。判断可用性要看实际注册。物理裁剪时同时处理依赖预设的编辑器、测试和示例代码。
 
-重写 `ConfigureGame`。注册一个 `IGameEntry`，使用服务前装配好依赖。VContainer 用于根服务、模型、启动步骤、状态和 Presenter。容器构建器与解析器只在装配代码中使用。延迟创建使用类型明确的工厂或注册表。每个由 DI 解析的有参构造函数直接标注 `[UnityEngine.Scripting.Preserve]` 或 `[VContainer.Inject]`。只标类无法保护有参构造函数免遭裁剪。
+重写 `ConfigureGame`，注册一个 `IGameEntry`。使用服务前先安装其依赖。用 VContainer 注册根服务、模型、启动步骤、状态和 Presenter。容器构建器和解析器仅限在装配入口使用。需要延迟创建对象时，使用类型明确的工厂或注册表。
+
+对依赖注入调用的每个有参构造函数，直接标注 `[UnityEngine.Scripting.Preserve]` 或 `[VContainer.Inject]`。如果只标注类，Unity 仍可能裁剪有参构造函数。
 
 ## 启动时序
 
@@ -16,17 +18,21 @@
 
 | 顺序 | 职责 |
 |---|---|
-| 0、1、10 | 平台、已安装 UI 的安全区、玩家会话。 |
+| 0 | 初始化平台。 |
+| 1 | 按注册顺序执行已安装的广告启动步骤 `AdsBootStep` 和安全区启动步骤 `SafeAreaBootStep`。 |
+| 10 | 初始化玩家会话。 |
+| 20 | 如果已注册 `AccountBindingBootStep`，则恢复已保存的账号绑定。 |
 | 100 | 初始化选定的资源后端。 |
 | 199、200 | GameConfigBootStep 注册清单绑定，ConfigBootStep 加载表。 |
 | 300 | SaveBootStep 加载当前存档主体的快照。 |
-| 400、1000 | Services 和 Game 是后续步骤可用的排序基准。 |
+| 400、401 | 本地模拟在 `BootOrder.Services` 登录测试账号，在下一步恢复测试订单。 |
+| 1000 | 使用 `BootOrder.Game` 安排游戏专用的启动步骤。 |
 
 通过传入的进度对象上报进度。先保证重试安全再开启 Retryable。`BootProgressEvent(1f, "Ready")` 发生在调用 `IGameEntry.OnBootCompletedAsync` 之前。判断可交互时等待 `GameEntryCompletedEvent` 或目标窗口。失败时检查 `BootFailedEvent` 对应阶段，单独处理取消。
 
 ## 一次玩家操作跨越的三个边界
 
-1. **输入**。View 暴露控件。Presenter 一次性绑定常驻监听，按每次打开管理订阅，并将意图交给领域服务。导航使用游戏接口或已注册状态。在 Enter 或 Exit 中不要等待排在当前切换之后的切换。
+1. **输入**。View 提供控件。Presenter 只绑定一次常驻监听器，每次打开窗口时重新建立订阅，并将用户操作交给领域服务。导航使用游戏接口或已注册的状态。执行 Enter 或 Exit 时，不要等待队列中排在当前切换之后的操作。
 2. **决策**。验证存档主体、加载状态、配置和稳定操作 ID。普通本地变化调用 `Mutate`。关联变化用 `ISaveService.BeginBatch()` 和 `batch.Edit(model)` 编辑独立草稿。扣费、领取标记、任务进度和奖励全部准备完毕后只执行一次 `Commit(batch)`。校验失败即丢弃草稿。
 3. **观察**。提交后发布结构体事件，更新 R3 只读投影。动画或订阅者失败不能撤销发奖。必需奖励不可由监听器补发。普通操作直接调用服务，需要撤销时用 CommandHistory，串行表现可用 AsyncCommandQueue。
 
@@ -46,9 +52,13 @@
 
 ## 账号、购买与云进度
 
-App、微信、抖音的身份和数据各自独立。原生广告游戏允许离线游客。接入内购前绑定平台内账号，迁移中冻结来源，目标已有进度时显式解决冲突，持久化远端回执后再切换。导入或中止结果未知时用原身份查询。
+原生应用、微信和抖音的账号与数据各自独立。依靠广告变现的原生游戏允许游客离线游玩。
 
-调用商店前记录购买意图。按原主体验单，幂等履约，持久化证据后才确认交易。停售后继续恢复未决订单。拒绝结果写入成功后才能继续。不得清空交易 ID 绕过 IPurchaseHistoryGuard。关窗只结束界面表现。
+启用内购前，先绑定当前平台的账号。导入期间冻结源存档。如果目标账号已有进度，必须明确处理冲突。持久保存服务端回执后再切换账号。导入或中止操作的结果未知时，使用原身份向服务端查询。
+
+联系商店前，先记录购买意图。按原购买者的身份核验交易。确保同一笔交易只履约一次。持久保存履约凭据后，才能向商店确认交易。
+
+停售后仍要恢复未完成的订单。收到拒绝结果时，先保存结果，再处理下一笔订单。不得清空交易 ID 来绕过 `IPurchaseHistoryGuard`。关闭窗口只结束界面展示。
 
 商业权威镜像使用 `SyncEligible = false`。普通进度同步按归属和版本管理。旧确认不能清掉后续变化，CAS 冲突保留双方数据。响应丢失时按操作 ID 核对。见[本机协议示例](../Tools/reference_backend/README.zh-CN.md)。
 

@@ -2,31 +2,43 @@
 
 [简体中文](README.zh-CN.md)
 
-Optional purchase processing, independent of ads, UI and template kits. `HCGF.Core.IPurchaseService` is the game contract. Install `PurchaseInstaller(catalog, channel, verifier, authority)` and register the game's `IPurchaseFulfillmentPlanner`; install Session and Save first. Nothing installs or initializes purchases in an IAA project by default.
+`HCGF.Core.IPurchaseService` is the game interface for purchases. The processor requires no ads, UI or template kits. An ad-only project does not install or initialize purchases by default. This package supplies neither a production store adapter nor subscription renewal. The local store supports Editor tests only.
 
-A ready authenticated owner, recoverable channel-to-owner association, historical product/SKU mapping, fulfillment planner and durable snapshot store are required before dispatch. Persist the attempt and Dispatching state before invoking the channel. `QueryAttemptAsync` must resolve the original attempt without starting a new purchase; an absent attempt is not proof that an in-flight charge cannot still arrive. The reference channel writes an atomic rejection tombstone for that case.
+## Prepare a purchase
 
-Verification must establish the original game/platform/store/environment/owner/attempt/product/version from trusted evidence. A product ID or current login alone is insufficient. For local fulfillment, persist an immutable transaction-to-owner reservation first; reward, logical entitlement mapping and transaction ledger then commit in one SaveBatch. Only a committed batch permits channel confirmation. Unknown writes, verification or confirmation remain PendingRecovery. Turning `AcceptNewPurchases` off keeps recovery available. UI cancellation detaches its wait; it does not discard an accepted purchase.
+1. Install Session and Save. Register the game's `IPurchaseFulfillmentPlanner`. Install `PurchaseInstaller(catalog, channel, verifier, authority)`.
+2. Check the authenticated owner, the recoverable link between the channel and owner, and the historical product-to-SKU mapping. Check the planner and durable snapshot store before dispatch.
+3. Save the attempt and `Dispatching` state before calling the channel. `QueryAttemptAsync` must query the original attempt without creating another purchase. A missing attempt does not exclude a delayed charge. The reference channel atomically records a rejection to prevent a later charge.
 
-Authoritative mode requires `IPurchaseAuthority`: server binding, dedup and grant share a transaction. The client applies a versioned complete mirror, never a local additive reward. Older receipts cannot overwrite a newer mirrored revision. Strictly consistent consumable spending also needs a server operation that commits cost and business effect together. The reference backend and client coordinator implement that transaction protocol; real channel acceptance remains pending.
+## Verify and fulfill
 
-The ledger and owner reservations survive progress reset and are never FIFO-evicted. Capacity exhaustion refuses further commits. Preserve historical catalogs and a recovery path when stopping sales; physically removing a module with unresolved transactions is not a supported migration. Local reservations only establish uniqueness on this device; cross-device uniqueness requires the server.
+Use trusted evidence to identify the original game, platform, store, environment, owner, attempt, product and version. A product ID, current login or legacy `IIapService` callback alone cannot establish ownership.
 
-No production store adapter or subscription renewal support is supplied or claimed. The local reference store is Editor-test-only. Do not wrap the old `IIapService` success callback as verified evidence. Existing legacy transaction IDs cannot establish original owner or reconstruct IDs already evicted by older versions: reconcile historical orders with the selected backend before enabling legacy customers' purchases. Public APIs follow the frozen contract 1.x [compatibility policy](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/ARCHITECTURE.md).
+- For local fulfillment, first save an immutable link between the transaction and its owner. Commit the reward, logical entitlement and transaction ledger in one `SaveBatch`. Confirm the purchase with the channel only after that commit. Local reservations enforce uniqueness on one device only.
+- For cross-device authority, provide `IPurchaseAuthority`. The server binds the owner, prevents duplicate fulfillment and grants the purchase in one transaction. Apply the complete versioned mirror on the client. Never add a second local reward or replace a newer revision with an older receipt.
 
+An uncertain write, verification or confirmation returns `PendingRecovery`. Closing a window only ends its wait. The service retains accepted purchases. Recovery can process independent verified orders even if another order remains unresolved. A failed ledger write, owner change or inconsistent mapping stops the pass. Check the pending receipt even after partial delivery.
 
-## Authority and readiness
+## Reserve storage before dispatch
 
-`AuthoritativeOperationsInstaller` installs `AuthoritativeOperations` with an `IAuthoritativeTransport` and the existing fulfillment planner. `ExecuteAsync` journals an immutable operation ID/body before dispatch; `RecoverAsync` replays it, and `GetResult` reads its durable result. The backend must atomically commit cost, business effect and result. `RefreshAsync` applies a complete newer authority mirror, including revocations. Purchases and business actions share the same authority revision watermark. The planner must replace the full entitlement projection (`MonetizationModel.PrepareReplaceEntitlements` in the optional kit) in that batch; never add a receipt delta twice.
+The default catalog reserves 64 KiB per pending attempt in the signed snapshot. A catalog can implement `IPurchaseStorageBudget` to specify a positive byte limit for each product. Measure the largest encoded increase. Include nested JSON escaping, receipts, the authority snapshot, both ledger entries, confirmation and model changes. Allow for channel changes. Adapter limits determine the accuracy of this estimate. The check covers one record, not total quota or free device space.
 
-`IPurchaseReadiness` reports separate new-purchase and recovery state/reason; disabling sales leaves recovery available. Optional `IPurchaseHistoryGuard` instances are all checked before either path calls a channel. The entitlement kit supplies a guard for legacy transaction IDs. Those IDs alone cannot establish original ownership or replace evicted history: a project-specific authenticated reconciliation must rebuild the supported ledger/mirror and only then retire legacy markers in the same batch. Do not clear markers to bypass the gate. No production mapping can be supplied before a backend/store is selected.
+The intent and reservation commit together. Insufficient capacity returns `Unavailable` with `purchase_capacity` before dispatch. Other writes must respect the remaining reservation across restarts. Fulfillment replaces the reservation with the verified attempt index, transaction evidence and granted state in one commit. `RecoverAsync` can retry an uncertain purchase write only for its original owner and coordinator.
 
-## Capacity before dispatch
+## Reconcile authoritative actions
 
-The default catalog reserves 64 KiB per pending attempt in its signed snapshot. Implement the optional `IPurchaseStorageBudget` on the catalog to return a positive per-product byte bound. Measure the largest *encoded* increase, including nested JSON escaping, receipt, authority snapshot, both ledger entries, confirmation and model changes. Include margin for channel changes. A bound is only as reliable as the chosen adapter limits. This check covers one record, not free device space or total host quota.
+`AuthoritativeOperationsInstaller` installs `AuthoritativeOperations` with `IAuthoritativeTransport` and the fulfillment planner. For consumables, the server must commit the cost, business effect and result together. The reference backend and client implement this protocol. Real channels still require acceptance.
 
-The intent and reservation commit together. A failed capacity check returns `Unavailable` with `purchase_capacity` before dispatch. Other commits respect the remaining reservation after restart. Fulfillment replaces the reservation with the verified attempt index, full transaction evidence and granted state in one commit. Keep historical records unchanged. On an ambiguous write `RecoverAsync` can retry the matching purchase candidate for its original owner. It never retries a different coordinator's write. Stopping sales must leave recovery installed.
+1. `ExecuteAsync` saves the immutable operation ID and body before dispatch. Keep the ID from `OperationResult.Receipt` when the outcome is uncertain.
+2. Call `AuthoritativeOperations.RecoverAsync` to replay the intent. Read `GetResult(id)` afterward. Successful recovery means the queue drained. The business result can still be a rejection.
+3. `RefreshAsync` applies a complete newer mirror, including revocations. Purchases and other actions share one revision watermark. Replace the entire entitlement set in that batch with `MonetizationModel.PrepareReplaceEntitlements` when using the kit. Never apply the same receipt delta twice.
 
-For an ambiguous authority intent, keep the business operation ID returned in `OperationResult.Receipt`. Use the same `AuthoritativeOperations.RecoverAsync` and then inspect `GetResult(id)`. Recovery success means the queue drained. The business result may still be a rejection.
+## Stop sales without losing evidence
 
-Recovery continues past individual unresolved orders to process independently verified purchases. A failed ledger write, changed owner or inconsistent mapping stops the pass. Inspect the returned pending receipt even if some items were delivered.
+`IPurchaseReadiness` reports separate states and reasons for new purchases and recovery. Set `AcceptNewPurchases` to false to stop sales. Keep historical catalogs and recovery available. Progress reset preserves the ledger and owner reservations. Never evict them by age or remove the module with unresolved transactions. Capacity exhaustion blocks further commits.
+
+Both paths check all registered `IPurchaseHistoryGuard` instances before channel access. The entitlement kit supplies a guard for legacy IDs. These IDs cannot prove the original owner or reconstruct discarded records.
+
+Choose the backend and store before mapping historical orders. Reconcile authenticated history before enabling new purchases for those players. Rebuild the supported ledger and mirror before retiring old markers in the same batch. Never remove markers to bypass the check.
+
+Public APIs follow the [frozen 1.x contract](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/ARCHITECTURE.md).

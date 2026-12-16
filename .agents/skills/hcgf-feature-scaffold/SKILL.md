@@ -17,12 +17,14 @@ Read [project rules](../../../AGENTS.md) and [the score walkthrough](../../../Do
 
 1. Place rules and data in `Assets/Game/Features/<Name>/Scripts/`. Extract only genuinely shared contracts into Game.Core. Check asmdef references in both directions before adding one. Use an existing domain service for routine actions. Avoid a second state machine for a popup.
 2. For persistence register a unique SaveKey, initialize after load, mutate DTOs and expose read-only projections. For a claim prepare the flag, cost, quest changes and reward in one SaveBatch with a stable claim ID. Inspect every commit. On PendingRecovery retain the original operation and recover before accepting a repeat.
-3. For a screen wire a passive ViewBase with serialized controls, safe area, Canvas, CanvasGroup and GraphicRaycaster. Bind inputs in OnBind with Bindings and observations in OnOpenAsync with OpenBindings. Capture OpenToken before awaiting. Keep operations with observed commercial effects owned by the service.
+3. For a screen, derive a passive view from `ViewBase`. Attach the concrete component to a nested Canvas with CanvasGroup and GraphicRaycaster. Assign the serialized controls and keep them inside the safe area. Bind inputs in OnBind with Bindings and observations in OnOpenAsync with OpenBindings. Capture OpenToken before awaiting. Keep operations with observed commercial effects owned by the service.
 4. Check the asset path. The starter's LocalAssets has a specific startup guard. Add a reachable address and prefab reference as in the walkthrough. In Samples update the serialized catalog. For YooAsset check collector address and lease lifetime. Keep GUIDs paired.
 5. In the composition root register services, presenters or states before use. Annotate injected parameterized constructors directly for IL2CPP. Use typed window arguments. Schedule lifecycle transitions with DeferStateChange. Keep the existing entry and Boot scene unless replacing the flow deliberately.
 
 ## Prove it
 
-Run focused EditMode tests for valid and invalid input. Exercise Boot, open, close, reopen, rapid repeat input and cancellation in PlayMode. If the first screen changes update its assertion while retaining the second load and awaited shutdown. For persistent effects restart and verify the exact balance, owner and claim count. Check failed writes and replay. Run asset validation.
+Run focused EditMode tests for valid and invalid input. Exercise Boot, open, close, reopen, rapid repeat input and cancellation in PlayMode. If the first screen changes, update its assertion. Keep the second load and wait for shutdown to finish.
+
+For persistent changes, restart the game. Check the exact balance, owner and claim count. Test write failures and replay. Run asset validation.
 
 For sample work run `python3 Tools/verification/verify_sample.py` from the clean repository. For starter changes review affected seed hashes and run `python3 Tools/verification/verify_creation.py --case host --case standard`. If public contracts change follow [QA](../../../Docs/TROUBLESHOOTING_AND_QA.md). Report the working project, registration and address, tests, manual prefab work still needed and unverified targets.

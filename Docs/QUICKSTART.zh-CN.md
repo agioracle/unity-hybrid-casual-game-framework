@@ -2,30 +2,40 @@
 
 [English](QUICKSTART.md)
 
-**只想体验完整游戏**，直接打开 [Samples](../Samples/README.zh-CN.md)。**准备开发自己的游戏**，在单独的工作副本里按本页操作。初始化会在当前目录替换受管启动文件并移除未选套件。
+**体验示例游戏**时，直接打开 [Samples](../Samples/README.zh-CN.md)。
+
+**创建游戏**时，请使用单独的框架副本。初始化会替换副本中由框架管理的启动文件，并删除未选择的套件。
 
 ## 1. 准备工作副本
 
-1. 使用已拉取 Git LFS 内容的全新检出。保留隐藏文件、`LICENSE`、Unity 元数据、Packages、Sources 和 Tools。不要复制 Library、Temp、日志和已有隔离工程。初始化前保存一个可回退的干净版本。
-2. 安装 Unity **2022.3.62f3** 和目标平台构建模块。初次使用建议选 JSON，准备 Python 3.9 以上版本。Unity 找不到 Python 时，在启动编辑器的环境中将 `HCGF_PYTHON` 指向解释器可执行文件。选 Excel 时再准备[导表依赖](CONFIG_PIPELINE.zh-CN.md)。
-3. 打开同时包含 `Assets`、`Packages`、`ProjectSettings` 的文件夹，等编译结束。已有 `game-profile.json` 表示工程已初始化。存在 `.hcgf-profile.json` 表示当前是平台副本，修改共享代码请回到游戏主工程。
+1. 使用 Git LFS 重新检出一份工程。保留隐藏文件、`LICENSE`、Unity 元数据、Packages、Sources 和 Tools。不要复制 Library、Temp、日志或已有的隔离工程。初始化前，保存一个可以回退的干净版本。
+2. 安装 Unity **2022.3.62f3** 和目标平台的构建模块。初次使用建议选择 JSON，并安装 Python 3.9 或更高版本。如果 Unity 找不到 Python，请在启动编辑器前将环境变量 `HCGF_PYTHON` 设为解释器路径。只有选择 Excel 时才需要安装[配套工具](CONFIG_PIPELINE.zh-CN.md)。
+3. 打开同时包含 `Assets`、`Packages` 和 `ProjectSettings` 的目录，等待编译完成。如果存在 `.hcgf-profile.json`，当前工程是平台副本，请回到游戏主工程修改共享代码。如果存在 `game-profile.json`，说明工程已初始化，请跳过建项步骤。
 
 ## 2. 只初始化一次
 
-打开 **HCGF → Create Game**。编辑器与下方命令行方法任选其一。
+以下两种方式**只选一种**。两种方式都会修改当前副本。
+
+### Unity 编辑器
+
+打开 **HCGF → Create Game**。
 
 1. **Project**。显示名填 `Orbit`，用自己的永久小写存档 ID 替换示例 `com.studio.orbit`。先不勾选目标平台，点击 **Next**。
 2. **Modules**。保留 JSON。基础工程无需额外勾选。若要练习后面的广告版升级，现在勾选 Advertising。点击 **Preview**。
 3. **Review**。核对输出目录、自动依赖、套件和模拟服务提示。点击 **Initialize project** 并等待重新导入。输入变化时重新预览。
 
-使用命令行时先关闭 Unity。从**游戏副本根目录**运行第一条命令，核对计划后再运行第二条。命令行会重新计算计划。需要广告或平台副本时，给两条命令都追加 `--module ads` 或 `--platform Android --platform WeChat`。
+### 命令行
+
+关闭 Unity，在**游戏副本根目录**运行第一条命令。核对计划后再运行第二条命令。第二条命令会重新计算计划。需要广告时，给两条命令都追加 `--module ads`。需要 Android 和微信副本时，给两条命令都追加 `--platform Android --platform WeChat`。
 
 ```sh
 python3 Tools/create_game.py --id com.studio.orbit --name Orbit --config json --preview
 python3 Tools/create_game.py --id com.studio.orbit --name Orbit --config json
 ```
 
-检查 `game-profile.json` 的 `platform` 为 `Shared`，并确认生成 `game-platforms.json` 和 `.hcgf/` 本地备份。两份设置预设会写入游戏 ID 和同一份随机生成的存档盐。后续版本保留这两项。主工程创建成功而某个平台失败时，只重试同步。
+### 检查初始化结果
+
+检查 `game-profile.json` 的 平台字段为 `platform: Shared`，并确认生成 `game-platforms.json` 和 `.hcgf/` 本地备份。两份设置预设会写入游戏 ID 和同一份随机生成的存档盐。后续版本保留这两项。主工程创建成功而某个平台失败时，只重试同步。
 
 初始化会裁剪示例依赖的套件。需要运行 Samples 或查看完整模块说明时，请使用保留的未初始化仓库。升级命令只接受游戏主工程，不要传入平台副本。
 

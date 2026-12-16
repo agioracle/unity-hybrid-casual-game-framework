@@ -2,7 +2,7 @@
 
 [简体中文](PROJECT_STRUCTURE.zh-CN.md)
 
-Identify the project from its files before relying on a folder name. Paths beginning with `Assets/` below are relative to the chosen Unity project. Tool commands run from the working root that owns `Tools/`.
+Use the files in the table to identify the project before you edit it. Resolve `Assets/` paths from that Unity project. Run tool commands from the root that contains `Tools/`.
 
 | Workspace | Identifying files | Write here |
 |---|---|---|
@@ -36,7 +36,9 @@ These are dependency directions. Refer directly to the contracts a class consume
 
 Create `Assets/Game/Features/<Name>/Scripts/` and `Prefabs/` as needed. A larger feature can add `Scripts/Core`, `Scripts/UI`, `Scripts/Entities`, `Scenes` or `Levels`. Move reused widgets to `Assets/Game/Shared/` when there is a second consumer. Project-only tools belong in an Editor-only assembly in `Assets/Game/Editor/`.
 
-Keep only `Assets/Game/Scenes/Boot.unity` enabled in Build Settings. Its camera and GameLifetimeScope start the game. Load gameplay scenes through a registered ISceneService. Place imported art under `Art/`, runtime tables under `Data/` and raw work files in `Sources/ArtSource/` or `Sources/ConfigSource/` outside Assets. Never introduce Resources folders. Move Unity assets with their .meta files.
+Enable only `Assets/Game/Scenes/Boot.unity` in Build Settings. Keep the camera and `GameLifetimeScope` in Boot. Load gameplay scenes through a registered `ISceneService`.
+
+Put imported art in `Art/` and runtime tables in `Data/`. Keep original artwork in `Sources/ArtSource/` and table sources in `Sources/ConfigSource/`, outside Assets. Never add a `Resources` folder. When you move a Unity asset, move its `.meta` file with it.
 
 Keep tests in `Tests/Editor/` or an EditMode test assembly and `Tests/PlayMode/`. Follow [the sample](../Samples/Assets/Game) for optional structure. The clean host intentionally contains only a Startup feature and a small PlayMode test.
 

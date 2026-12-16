@@ -1,26 +1,28 @@
-# Game（L3 具体游戏业务层）
+# 查看示例游戏的实现
 
-[English](README.md) | 简体中文
+[English](README.md)
 
-本目录严格遵循 [HCGF 游戏项目目录结构规范](../../../Docs/PROJECT_STRUCTURE.zh-CN.md)，内置一套使用真实 Prefab 的混合休闲示例工程，完整串联 L1 框架层（`Packages/com.hcgf.framework/`）与 L2 全部 5 个模板套件（`Assets/Template/Modules/`）。
+示例游戏使用框架和全部 5 个功能套件。主要界面使用预制体。程序集边界见[项目目录规范](../../../Docs/PROJECT_STRUCTURE.zh-CN.md)。
 
-## 程序集与目录分层
+## 体验一局游戏
 
-- **`Core/`（`Game.Core`）**：跨特性公共契约（`LevelOutcomeArgs`、`IHeroCombatStats`、`IHeroUpgradeService`、`IGameLiveOpsService`、`IGameFlowNavigator`）及导表生成的配置代码（`Core/Configs/Generated/`）。
-- **`Features/Gameplay/`（`Game.Gameplay`）**：核心玩法会话（`CombatSession`）、可撤销/重做命令（`StrikeBossUndoableCommand`）、`ITimerService` 技能冷却、`GameplayState`、`GameplayHudView`/`GameplayHudPresenter` 与 `GameplayPausePopupView`/`GameplayPausePopupPresenter`，与局外商业化 UI 物理隔离。
-- **`Features/{Home,Result,HeroUpgrade,Progression,Shop,Settings,LiveOps}/`（`Game.Features`）**：同级互不引用的局外特性纵切（大厅、结算、养成与组合突破、进度与存档迁移、商店、系统设置与 `LocalizedTextView`、7日签到与每日任务弹窗），严格通过 `Game.Core` 契约与 `IEventBus` 协作。
-- **`Bootstrap/`（`Game.Bootstrap`）**：唯一根装配入口（`GameLifetimeScope`、`GameEntry`、`GameFlowNavigator`）及加载已绑定 Prefab 的 `SampleAssetService`。
-- **`Scenes/Boot.unity`**：`Build Settings` 唯一勾选的极简启动场景（仅 `Main Camera` + `GameLifetimeScope`）。
-- **`Data/`**、**`Art/`**、**`Shared/`**：随包配置数据区（`ConfigManifest.asset`）、美术子资产交付区与跨特性公共入口区（`Shared/Prefabs/`、`Shared/Scripts/`）。
-- **`Features/<Name>/`**：特性纵切（`Scripts/` + `Prefabs/`，`Gameplay/` 另含 `Levels/` 或 `Scenes/`）。
-- **`Editor/`（`Game.Editor`）** 与 **`Tests/`（`Game.Tests` / `Game.Tests.PlayMode`）**：示例专属 Prefab 工具与 EditMode/PlayMode 回归测试。
+1. 用 Unity `2022.3.62f3` 打开 Samples 工程，加载 `Assets/Game/Scenes/Boot.unity`。Build Settings 只启用 Boot。场景根对象为 Main Camera 和 `GameLifetimeScope`。
+2. 点击 **Play**。从首页进入商店，再开始关卡并完成结算。检查中英文切换、升级、每日签到和任务角标。
+3. 检查配表驱动的关卡、对象池伤害飘字、战斗撤销、激励广告三倍奖励与 GM 调试面板。
 
-## 快速运行
+## 确定修改位置
 
-1. 在 Unity `2022.3.62f3` 中打开 `Assets/Game/Scenes/Boot.unity`。
-2. 点击 **Play** 即可体验完整 `Home -> Shop -> Gameplay -> Result` 混合休闲闭环（配置表驱动关卡、中英文实时切换、养成升级、每日签到与任务红点、对象池飘字、可撤销战斗、激励广告三倍奖励、GM 调试浮窗）。
-3. 接入 `Assets/Game/Shared/Prefabs/` 与 `Assets/Game/Features/<Name>/Prefabs/` 下的真实 YooAsset 资源包后，删除 `Bootstrap/GameLifetimeScope.cs` 中的 `RegisterCustomAssetBackend` 覆写即可自动切换至 `YooAssetService`。
+- `Core/` 存放 `Game.Core` 契约，包括 `LevelOutcomeArgs`、`IHeroCombatStats`、`IHeroUpgradeService`、`IGameLiveOpsService` 和 `IGameFlowNavigator`。导出器将配置类型写入 `Core/Configs/Generated/`。
+- `Features/Gameplay/` 将 `Game.Gameplay` 与局外界面隔离。`CombatSession` 管理战斗，`StrikeBossUndoableCommand` 支持撤销与重做，`ITimerService` 记录技能冷却。相关状态与界面见 `GameplayState`、`GameplayHudView`、`GameplayHudPresenter`、`GameplayPausePopupView` 和 `GameplayPausePopupPresenter`。
+- `Game.Features` 包含 Home、Result、HeroUpgrade、Progression、Shop、Settings 和 LiveOps。功能间通过 `Game.Core` 契约与 `IEventBus` 通信。示例包括 `LocalizedTextView`、组合突破、存档迁移，以及由 `IPopupQueue` 调度的七日签到与任务弹窗。
+- `Bootstrap/` 对应 `Game.Bootstrap`。先查看 `GameLifetimeScope`、`GameEntry` 和 `GameFlowNavigator`。`SampleAssetService` 解析序列化预制体引用。
+- `Data/` 存放 `ConfigManifest.asset` 和运行时数据。`Art/` 存放导入的资源。脚本与预制体放在 `Features/<Name>/` 下。按需在 Gameplay 中增加 Levels 或 Scenes。复用资源与代码分别放在 `Shared/Prefabs/` 和 `Shared/Scripts/`。
+- `Editor/` 的 `Game.Editor` 提供预制体工具。`Tests/` 中的 `Game.Tests` 和 `Game.Tests.PlayMode` 分别运行 EditMode 与 PlayMode 测试。
 
-## 对局身份
+切换到 `YooAssetService` 前，先配置共享和功能预制体的资源包地址，再移除 `Bootstrap/GameLifetimeScope.cs` 中的 `RegisterCustomAssetBackend` 重写。
 
-进入玩法时只调用一次 `ILevelAttemptSource.BeginAttempt()`。进度 schema 5 新增入场券，旧存档按无待用券迁移。大厅先预加载 HUD，再将扣体力和入场券一起提交。进入失败可凭原券重试，成功后核销。进度模型 把序列和已结算编号与奖励一起提交。仅当前对局或与最近结果完全相同的重放可成功，已放弃、被替代或重置前的编号不能结算。`hcgf-run/` 为保留前缀。外部 ID 在当前进度周期内逐条保存，长期游玩建议使用编号对局。迁移保留 schema 3 已记录的最后一个 ID，无法还原更早未记录的历史。
+## 对局入场与结算
+
+进度数据版本 5 新增入场券，旧存档迁移后没有待用券。首页预加载 HUD 后，在同一批次扣除体力并生成入场券。切换失败可复用原券，进入成功后核销。进入玩法时只调用一次 `ILevelAttemptSource.BeginAttempt()`。
+
+进度模型将序列、结算编号和奖励一起提交。只接受当前对局凭据或与最近结果完全一致的重放。已放弃、被替代或重置前的凭据均不能结算。`hcgf-run/` 为保留前缀。外部 ID 在当前进度代次内须逐条保存，长时间运行时优先使用编号凭据。迁移保留版本 3 的最后一个 ID，无法还原此前未记录的 ID。

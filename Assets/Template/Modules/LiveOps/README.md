@@ -1,23 +1,20 @@
 # HCGF.Template.LiveOps
 
-English | [简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md)
 
-Policy-free retention state-machine kernels for **Daily Check-In** and **Daily Quests**, supporting custom timezones/reset hours, read-only reactive claim state, and overnight app-resume (`AppPauseEvent(false)`) refresh. Concrete reward tables and genre-specific stage progression stay cleanly in `Assets/Game/`.
+Install daily check-in and quests independently or together. The game owns rewards, progression and screens in `Assets/Game/`. The kit depends on neither Economy nor UI.
 
-## Key Components
+## Set the day boundary
 
-- **`DayKeyUtility`**: Computes timezone- and reset-hour-shifted day keys (`GetDayIndex(utcNowSeconds, utcOffsetHours, resetHourOfDay)`), e.g., `UTC+8` resetting at `05:00`.
-- **Daily Check-In Kernel (`CheckInInstaller`)**:
-  - `DailyCheckInModel` & `ICheckInService` (`CheckInService`): Supports configurable `cycleDays` (7-day, 14-day, 30-day) and `loopAfterComplete` (`true` for recurring login calendars, `false` for one-shot newbie check-ins).
-  - Exposes `CanClaim` for game-owned UI bindings and publishes `DailyCheckInClaimedEvent(dayNumber)`.
-- **Daily Quest Kernel (`QuestInstaller`)**:
-  - `QuestTrackerModel` & `IQuestService` (`QuestService`): Resets `QuestSettings.dailyQuests` across daily boundaries, advances quest progress via `Advance(questId, delta)`, claims completed quests via `PrepareClaim(batch, questId)`, exposes `ClaimableCount`, and publishes `QuestClaimedEvent(questId)`.
-- **Independent Installation**: Install either `new CheckInInstaller(settings).Install(builder)` or `new QuestInstaller(settings).Install(builder)` (or both).
+`DayKeyUtility.GetDayIndex(utcNowSeconds, utcOffsetHours, resetHourOfDay)` applies the time zone and reset hour. For example, use `UTC+8` with a reset at `05:00`. On resume, `AppPauseEvent(false)` triggers a check for a new day.
 
-The kit has no HCGF.UI dependency. The sample GameLiveOpsCoordinator owns subscriptions from CanClaim/ClaimableCount to GameRedDots. Pre-release migration: remove redDotPath settings and the IRedDotService constructor parameter; install UI only in games that display it.
+- `new CheckInInstaller(settings).Install(builder)` registers `DailyCheckInModel` and `ICheckInService` through `CheckInService`. Set `cycleDays` to the required length, such as 7, 14 or 30 days. Set `loopAfterComplete` to `true` for recurring cycles or `false` for a single cycle.
+- `new QuestInstaller(settings).Install(builder)` registers `QuestTrackerModel` and `IQuestService` through `QuestService`. The service resets `QuestSettings.dailyQuests` each day. `Advance(questId, delta)` marks local changes. `Quests` returns independent copies.
 
-## Batched claims
+## Commit claims and rewards together
 
-Pre-release migration: bare `TryClaim` was removed. The game domain service creates a batch, calls check-in `PrepareClaim(batch, out day)` or quest `PrepareClaim(batch, questId)`, prepares Economy rewards in that same batch, and commits once. Events only announce committed facts; required rewards are never event handlers. Use `PrepareAdvance` for quest progress coupled to a debit or level result. Ordinary `Advance` remains a local dirty change. `Quests` returns detached copies.
+1. Create one batch in the game service. Use `PrepareClaim(batch, out day)` for check-in or `PrepareClaim(batch, questId)` for a completed quest. The current API replaces the old `TryClaim` call.
+2. Prepare rewards in that batch. Use `PrepareAdvance` when a debit or level result also changes quest progress. Commit once.
+3. Inspect `OperationResult` from the sample's `ClaimDailyCheckInAsync` or `ClaimQuestAsync`. Resolve `PendingRecovery` before another claim.
 
-The sample Game exposes `ClaimDailyCheckInAsync` / `ClaimQuestAsync` with `OperationResult`; pending recovery must not be treated as permission to repeat a claim. The kit still has no Economy/UI dependency.
+`DailyCheckInClaimedEvent(dayNumber)` and `QuestClaimedEvent(questId)` report committed changes. Never grant required rewards from listeners. The sample's `GameLiveOpsCoordinator` connects `CanClaim` and `ClaimableCount` to `GameRedDots`. Remove obsolete `redDotPath` settings and the `IRedDotService` constructor parameter when migrating older code.

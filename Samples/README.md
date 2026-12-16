@@ -1,20 +1,22 @@
-# Play and verify the HCGF reference game
+# Play and test the HCGF reference game
 
 [简体中文](README.zh-CN.md)
 
-Open this folder in Unity 2022.3.62f3. Its [manifest](Packages/manifest.json) resolves the framework and template modules from the parent checkout through local UPM paths. Keep `Samples/` at its current depth. The root can remain uninitialized.
+Open `Samples/` directly in Unity 2022.3.62f3. Leave the framework root uninitialized. Keep the folder in its original location. The [package manifest](Packages/manifest.json) uses relative UPM paths to load the framework and template kits from the parent checkout.
 
 ## A short acceptance run
 
-1. Open `Assets/Game/Scenes/Boot.unity` and press Play. From Home enter gameplay, pause and resume, finish a round and return from the result screen. Record the balance before and after the result.
-2. Try a hero upgrade, a quest or check-in, the shop and language switching. Check locked and already-claimed states. Restart and verify progress without repeating rewards.
+1. Open `Assets/Game/Scenes/Boot.unity` and press Play. Start a round from Home. Pause, resume and finish the round. Record the balance before and after settlement. Return to Home.
+2. Try a hero upgrade, a quest or check-in, the shop and language switching. Check locked and already-claimed states. Restart the game. Check that progress persists and that the game grants no duplicate rewards.
 3. Stop Play, keep Boot open and select **HCGF → Samples → Play Local Account and Store**. Exercise no-ads in the shop and the Simulation debug commands for stopping sales, recovery and sync. A normal Play session returns to offline storage.
 
 Use [GameLifetimeScope](Assets/Game/Bootstrap/GameLifetimeScope.cs) to trace registrations and [Features](Assets/Game/Features) for the UI and gameplay. Keep sample-specific policies here. Implement reusable mechanisms in the parent packages. New games start through the [creation wizard](../Docs/QUICKSTART.md).
 
 ## Inspect sample prefabs
 
-Stop Play and open Boot. Use **HCGF → Starter → Startup Diagnostics** to inspect the session failure, then **Check Prefabs** to validate addresses and references. To add an entry select the root prefab asset in Project and choose **Bind Selected Prefab**. The tool adds `UI/<prefab-name>` to Starter Prefabs. Register that address and save Boot. These [editor tools](Assets/Game/Editor/StarterPrefabMenu.cs) belong to Samples. For a new game use the [score walkthrough](../Docs/FEATURE_COOKBOOK.md).
+Stop Play and open Boot. Open **HCGF → Starter → Startup Diagnostics** to inspect startup errors for this editor session. Select **Check Prefabs** to check addresses and references.
+
+To add a prefab, select its root asset in the Project window. Choose **Bind Selected Prefab**. The tool adds `UI/<prefab-name>` to Starter Prefabs. Register the same address for the window and save Boot. These [editor tools](Assets/Game/Editor/StarterPrefabMenu.cs) belong to Samples. For a new game, follow the [score tutorial](../Docs/FEATURE_COOKBOOK.md).
 
 ## Change and test the sample
 

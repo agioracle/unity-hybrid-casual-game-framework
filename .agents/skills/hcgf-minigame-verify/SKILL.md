@@ -3,20 +3,20 @@ name: hcgf-minigame-verify
 description: Verify WeChat or Douyin Unity WebGL integration in HCGF, review SDK workspace sync, run isolated regressions and inspect local exports. Use for 微信小游戏、抖音小游戏、平台同步、资源检查 or SDK release evidence.
 ---
 
-# Verify one SDK per project
+# Check one SDK per project
 
 Read [platform delivery](../../../Docs/PLATFORM_SDK_AND_RELEASE.md) and [QA](../../../Docs/TROUBLESHOOTING_AND_QA.md). Identify the requested target, project and evidence level. Use Unity 2022.3.62f3 and WebGL Build Support. Never run batchmode against the root, checked-in Samples or an open project. Never remove a lock, stop a user editor or print raw process arguments.
 
 ## Pick exactly the relevant workflow
 
 - **Game copy.** Use the initialized main game's `HCGF → Sync to Target Platforms` or `python3 Tools/sync_profiles.py --add WeChat` with the requested platform and closed targets. Sync All refreshes every selected profile. Check `.hcgf/last-sync.json`. Inspect `IsolatedProjects/Profiles/WeChat` or `Douyin` for its marker, SDK, Boot preset and actual defines. Run the game's own tests there. The framework sample sync would replace game content.
-- **Temporary reference game.** From the uninitialized framework run `python3 Tools/verification/verify_sample.py --target wechat` or `--target douyin`. Add `--sdk-root <parent-of-IsolatedProjects>` when SDK donors are elsewhere. Use `--export` only for a requested local export check. Temporary builds and projects are removed by default. Use `--keep-project` when the output must remain inspectable.
-- **New-game regressions.** Use `python3 Tools/verification/verify_creation.py --case generated --target wechat` or select douyin. Use `--case workflow` separately for wizard, reload and sync with both SDK donors. Verify provider activation and SDK-specific test evidence. Note missing platform build support.
+- **Temporary reference game.** From the uninitialized framework run `python3 Tools/verification/verify_sample.py --target wechat` or `--target douyin`. Add `--sdk-root <parent-of-IsolatedProjects>` when SDK donors are elsewhere. Use `--export` only for a requested local export check. By default, the runner removes temporary builds and projects. Use `--keep-project` when the output must remain inspectable.
+- **New-game regressions.** Use `python3 Tools/verification/verify_creation.py --case generated --target wechat` or select douyin. Use `--case workflow` separately for wizard, reload and sync with both SDK donors. Check that the provider starts and that the tests exercise the SDK. Note missing platform build support.
 - **Persistent framework QA.** Use the steps below only for the dedicated `IsolatedProjects/WeChatMiniGame` and `IsolatedProjects/DouyinMiniGame` workspaces. They contain local SDKs and `Assets/MiniGameVerification/Editor` tests and exporters.
 
 ## Review before changing persistent workspaces
 
-Run from the repository root. For one target add `--target wechat` or `--target douyin` to check, plan, test, validate and export. Use a unique plan path.
+Run from the repository root. For one target add `--target wechat` or `--target douyin` to the `check`, `plan-sync`, `test`, `validate` and `export` commands. The `apply-sync` command takes its targets from the plan. If the plan includes another target, generate and review a new plan for the requested target. Use a unique plan path.
 
 ```sh
 runner=Tools/verification/platforms/minigames.py
@@ -37,4 +37,4 @@ Run `python3 Tools/verification/verify_contracts.py --project IsolatedProjects/W
 
 ## Interpret evidence
 
-Inspect logs and report.json under `IsolatedProjects/VerificationLogs` for this run. Require successful exits, nonempty XML with all tests passed, zero skips, validator completion and zero errors. For exports verify the success marker and fresh game.js, game.json, WASM and data artifacts. Identify warnings, hashes and remaining gaps. Separate SDK fallback, local export, IDE interaction, device behavior and channel acceptance. Mark missing prerequisites Blocked and skipped work NotRun.
+Inspect logs and report.json under `IsolatedProjects/VerificationLogs` for this run. Require successful exits, nonempty XML with all tests passed, zero skips, validator completion and zero errors. For exports, check the success marker. Check that this run produced new game.js, game.json, WASM and data files. Identify warnings, hashes and remaining gaps. Separate SDK fallback, local export, IDE interaction, device behavior and channel acceptance. Mark missing prerequisites Blocked and skipped work NotRun.

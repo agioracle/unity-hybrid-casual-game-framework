@@ -1,26 +1,25 @@
 # HCGF.UI
 
-[English](README.md) | 简体中文
+[English](README.md)
 
-基于 uGUI、R3、UniTask 与 VContainer 构建的高性能 **被动视图 MVP（Passive View）** UI 框架。
+界面使用 uGUI、R3、UniTask 和 VContainer。被动视图暴露控件，Presenter 负责将控件连接到游戏服务。
 
-## 核心组件
+## 注册与打开窗口
 
-- **`ViewBase` / `IView`**：挂载在嵌套 `Canvas` 上的被动视图组件；使用 `Canvas.enabled` + `GraphicRaycaster.enabled` + `CanvasGroup.blocksRaycasts` 替代 `GameObject.SetActive`，规避 Layout 重建与 GC 峰值；支持插拔 `IViewTransition`（内置 `FadeScaleTransition`）。
-- **`Presenter<TView>` / `Presenter<TView, TArgs>`**：纯 C# 构造注入 Presenter，内置 `Bindings`（视图生命周期）、`OpenBindings`（打开期订阅）与 `OpenToken`（关闭自动取消），支持结构体参数零装箱传递。
-- **`IUIService` / `UIService`**：
-  - 多层窗口栈（`Background / Screen / Popup / Overlay / Toast / Loading`）。
-  - 全屏遮挡剔除（`Fullscreen = true` 自动对下层窗口调用 `SetCovered(true)` 关闭渲染，消除隐藏界面 Overdraw）。
-  - 引用计数过渡输入锁 `InputBlocker`、关闭动画期间安全重开等待，以及基于 `UniTaskCompletionSource` 的多调用方并发加载共享与独立取消隔离。
-- **`UIRoot` & `SafeAreaFitter`**：全出血（`0..1`）多层嵌套 `Canvas` 搭配内部 `UIRoot.CreateSafeAreaContainer` / `SafeAreaFitter`，在平台 SDK 初始化完成与 `AppPauseEvent(false)`（`WX.OnShow` / `TT.OnShow`）时自动失效重算胶囊安全区（零每帧 JS 桥接轮询），并随容器 `Dispose` 自动清理。
-- **`IRedDotService` & `RedDotViewBase`（`RedDotBadgeView`）**：O(depth) 前缀树（Trie）响应式红点引擎与可扩展红点视图基类（支持自定义红点/升级箭头/TMP 角标）。
-- **`LocalizedTextViewBase`（`LocalizedTextView`）**：可扩展多语言文本绑定基类，响应 `LanguageChangedEvent` 自动刷新。
-- **`IPopupQueue` / `PopupQueue`**：支持优先级排序、展示前动态 `canShow` 校验及暂停/清空的串行弹窗调度器。
+1. 从 `ViewBase` 派生具体的视图类。基类已实现 `IView` 接口。将派生类组件挂到嵌套的 `Canvas` 上。视图通过 `Canvas.enabled`、`GraphicRaycaster.enabled` 和 `CanvasGroup.blocksRaycasts` 控制显示和交互，减少布局变化。动画可使用 `IViewTransition` 的实现，例如 `FadeScaleTransition`。
+2. 通过 `Presenter<TView>` 或 `Presenter<TView, TArgs>` 的构造函数注入依赖。常驻订阅存入 `Bindings`，每次打开期间的订阅存入 `OpenBindings`。异步操作前保存 `OpenToken`。窗口打开前和关闭后，令牌处于已取消状态。
+3. 在 `UIRegistry` 注册 Presenter。注册表复制配置并拒绝重复注册。仅在首次解析或调用 `Freeze` 前使用 `Replace`，之后的修改会失败。
+4. 对 `IPresenter<TArgs>` 使用 `OpenAsync<TPresenter,TArgs>`，可避免结构体参数装箱。缺少参数时，调用在加载资源前失败。检查器通过 `HCGF007` 报告可识别的错误调用。
 
-## 生命周期边界（发布前修订）
+## 并发请求与关闭
 
-`IPresenter.BeginClose()` 在隐藏动画前取消打开作用域，`OnCloseAsync` 仍在隐藏后执行。未打开及已关闭时 `OpenToken` 为已取消状态；异步操作开始前应捕获它。工厂/绑定初始化失败会释放 Presenter 和实例，UI 服务销毁后拒绝新加载。直接实现 `IPresenter` 的适配器须在采用本次发布前修订时实现 `BeginClose`。
+`IUIService` 及其实现 `UIService` 通过 `UniTaskCompletionSource` 让参数相同的请求共享一次打开结果。打开期间参数冲突会导致请求失败。后续调用方取消时只结束自己的等待。创建或绑定失败时释放 Presenter 和实例。服务释放后拒绝新加载。
 
-`UIRegistry` 拒绝重复注册；首次解析或 `Freeze` 前可以显式 `Replace`，此后禁止改动。注册配置使用副本。实现 `IPresenter<TArgs>` 的窗口必须使用带参数的 `OpenAsync<TPresenter,TArgs>`：无参调用在加载资源前失败，语义规则 HCGF007 检查静态可判定调用。
+自定义 Presenter 必须实现 `IPresenter.BeginClose()`。该方法在隐藏动画前取消本次打开的作用域。动画结束后执行 `OnCloseAsync`。对旧 Presenter 的关闭请求不会关闭新实例。
 
-同一窗口打开期间，参数相同的调用者共享完成或失败结果，冲突参数会被拒绝。后续调用者取消时仅停止自己的等待。关闭旧 Presenter 不会关闭新实例。
+## 布局与通知
+
+- 从下到上依次为 `Background`、`Screen`、`Popup`、`Overlay`、`Toast` 和 `Loading`。设置 `Fullscreen = true` 后，下方窗口会收到 `SetCovered(true)` 调用。`InputBlocker` 统计正在执行的过渡。
+- `UIRoot` 让各层铺满屏幕。交互内容使用 `UIRoot.CreateSafeAreaContainer` 和 `SafeAreaFitter`。SDK 初始化后，以及 `WX.OnShow` 或 `TT.GetAppLifeCycle().OnShow` 触发 `AppPauseEvent(false)` 时，系统刷新安全区，无需每帧调用 JavaScript。根作用域负责释放绑定。
+- `IRedDotService` 使用前缀树，更新复杂度为 `O(depth)`。通过 `RedDotViewBase` 或 `RedDotBadgeView` 绑定角标。`LocalizedTextViewBase` 和 `LocalizedTextView` 在收到 `LanguageChangedEvent` 时刷新。
+- `IPopupQueue` 和 `PopupQueue` 按优先级依次展示弹窗。显示前才判断 `canShow`，支持 `Pause`、`Resume` 和 `Clear`。

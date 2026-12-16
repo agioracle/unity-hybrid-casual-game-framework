@@ -1,23 +1,20 @@
 # HCGF.Template.LiveOps
 
-[English](README.md) | 简体中文
+[English](README.md)
 
-无业务策略耦合的 **每日签到** 与 **每日任务** 纯状态机内核套件，内置自定义时区与跨天重置点计算、只读响应式领取状态，以及小游戏后台隔夜唤醒（`AppPauseEvent(false)`）自动刷新。具体的发奖数值表与关卡进度拓扑留置在 `Assets/Game/` 业务层自由定制。
+每日签到和任务可独立安装，也可同时安装。奖励、进度规则与界面放在 `Assets/Game/`。活动套件不依赖经济或 UI 套件。
 
-## 核心组件
+## 设置换日时间
 
-- **`DayKeyUtility`**：支持时区偏移与每日凌晨刷点偏移的天序号计算器（`GetDayIndex(utcNowSeconds, utcOffsetHours, resetHourOfDay)`，如东八区每日 05:00 重置）。
-- **每日签到内核（`CheckInInstaller`）**：
-  - `DailyCheckInModel` 与 `ICheckInService`（`CheckInService`）：支持配置任意周期 `cycleDays`（7 日/14 日/30 日）及 `loopAfterComplete`（循环周签或一次性七日新手礼）。
-  - 通过 `CanClaim` 暴露状态供游戏绑定 UI，并在领取成功时发布 `DailyCheckInClaimedEvent(dayNumber)`。
-- **每日任务内核（`QuestInstaller`）**：
-  - `QuestTrackerModel` 与 `IQuestService`（`QuestService`）：跨天自动重置 `QuestSettings.dailyQuests`；业务层通过 `Advance(questId, delta)` 推进进度、调用 `PrepareClaim(batch, questId)` 核销状态，通过 `ClaimableCount` 暴露可领取数量并发布 `QuestClaimedEvent(questId)`。
-- **按需独立选装**：签到（`CheckInInstaller`）与任务（`QuestInstaller`）可单独或组合注册。
+`DayKeyUtility.GetDayIndex(utcNowSeconds, utcOffsetHours, resetHourOfDay)` 根据时区与重置时间计算日期编号。例如，在 `UTC+8` 时区每天 `05:00` 重置。应用恢复时，`AppPauseEvent(false)` 触发换日检查。
 
-本套件不依赖 HCGF.UI。示例 GameLiveOpsCoordinator 负责订阅 CanClaim/ClaimableCount 并更新 GameRedDots。发布前迁移：移除 redDotPath 配置和构造函数的 IRedDotService 参数；游戏按需安装 UI。
+- `new CheckInInstaller(settings).Install(builder)` 注册 `DailyCheckInModel` 和由 `CheckInService` 实现的 `ICheckInService`。用 `cycleDays` 设置周期，例如 7、14 或 30 天。将 `loopAfterComplete` 设为 `true` 可循环签到，设为 `false` 则只运行一个周期。
+- `new QuestInstaller(settings).Install(builder)` 注册 `QuestTrackerModel` 和由 `QuestService` 实现的 `IQuestService`。服务每天重置 `QuestSettings.dailyQuests`。`Advance(questId, delta)` 将本地进度标为已修改。`Quests` 返回独立副本。
 
-## 批次领取
+## 同时提交领取记录与奖励
 
-发布前迁移：原 `TryClaim` 裸领取入口已移除。Game 领域服务先 `BeginBatch()`，再调用签到 `PrepareClaim(batch, out day)` 或任务 `PrepareClaim(batch, questId)`，将 Economy 的 `PrepareGrant` 放进同一批次，最后仅提交一次。事件只通知已完成事实，不负责必须成功的发奖。与扣款/过关强关联的任务进度使用 `PrepareAdvance` 加入同一批次。普通 `Advance` 是本地 dirty 变化。`Quests` 返回副本，不开放持久化对象的修改权。
+1. 在游戏服务中创建一个批次。签到调用 `PrepareClaim(batch, out day)`，已完成的任务调用 `PrepareClaim(batch, questId)`。当前接口已取代旧的 `TryClaim`。
+2. 在同一批次准备奖励。若扣费或结算也改变任务进度，使用 `PrepareAdvance`。最后只提交一次。
+3. 检查示例中 `ClaimDailyCheckInAsync` 或 `ClaimQuestAsync` 返回的 `OperationResult`。遇到 `PendingRecovery` 时先恢复，不能直接重复领取。
 
-示例 Game 对外使用 `ClaimDailyCheckInAsync` / `ClaimQuestAsync`，返回 `OperationResult`；待恢复不能解释为可重新领取。模板保持不依赖 Economy/UI。
+`DailyCheckInClaimedEvent(dayNumber)` 和 `QuestClaimedEvent(questId)` 只通知已经提交的变更。不要在监听器中发放必需奖励。示例中的 `GameLiveOpsCoordinator` 以 `CanClaim` 和 `ClaimableCount` 更新 `GameRedDots`。迁移早期代码时，移除旧的 `redDotPath` 设置与 `IRedDotService` 构造参数。

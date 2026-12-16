@@ -1,10 +1,10 @@
 # HCGF.UtilityAI
 
-[English](README.md) | 简体中文
+[English](README.md)
 
-在使用方 asmdef 中添加 `HCGF.UtilityAI`。该程序集使用纯 C#，无需 DI 注册。每个代理持有自己的动作和决策器，感知数据由游戏读取一次后传入。移动、动画、库存均由动作自行适配。
+在使用方的 asmdef 中引用 `HCGF.UtilityAI`。这个 C# 库无需依赖注入。每个智能体使用独立的动作与决策器。每次决策只采集一次感知数据。移动、动画和库存由游戏动作控制。
 
-## 示例：选择待机或追逐
+## 在待机与追逐之间选择
 
 ```csharp
 using HCGF.UtilityAI;
@@ -28,15 +28,17 @@ public sealed class MoveChoice : UtilityActionBase<float>
 }
 ```
 
-距离为 12 时，追逐得分 0.6，示例返回 1。距离为 4 时同分，先注册的待机胜出。实际游戏可每 0.2 秒决策一次，每个模拟步调用 Tick。多个代理可错开首次决策。
+距离为 12 时，追逐得分为 0.6，示例返回 1。距离为 4 时，两者同分，先注册的待机动作胜出。游戏可以每 0.2 秒决策一次，每个模拟步都执行更新。错开各智能体首次决策的时间。
 
-## 评分与生命周期
+## 评分与选择动作
 
-- 固定分必须在 [0,1] 内。曲线将原始值按有限正跨度归一化并限制到 [0,1]，再交给曲线函数。可在游戏层传入缓存的 AnimationCurve.Evaluate 委托。
-- UtilityActionBase 至少需要一个因子。每项上限为 1，乘积遇零即停。非正值、NaN 或无穷值使本动作失效。评分应无副作用，首个满分可提前结束选择。
-- TrySelect 只查询，未命中时返回 false、null 和 0。Decide 按对象引用切换，先 Exit 后 Enter，同一动作连续胜出时仅继续 Tick。全零会停止当前动作。一次性消费放在 Enter，执行前重新校验条件。
-- 回溯预览时暂停 Decide 和 Tick，恢复时刷新感知。Stop 会退出动作，下一次选中会再次 Enter。回池前调用 Stop。生命周期回调应避免重入和抛异常。Enter 成功后才设置 Current。失败时异常向上传递，Current 保持为空，后续 Decide 可重试。Enter 负责清理初始化期间已取得的资源。
+1. 固定分值须在 [0, 1] 内。使用有限的正区间归一化。曲线求值前将归一化输入限制在 [0, 1]。在游戏代码中缓存 `AnimationCurve.Evaluate` 等委托。
+2. `UtilityActionBase` 至少需要一个因子。每项得分上限为 1，逐项相乘，乘积为零时停止。非正数或非有限数会使动作失去资格。评分不得产生副作用，因为选择过程可能在首个满分时结束。
+3. `TrySelect` 只查询动作。没有候选动作胜出时，返回 false、null 和 0。`Decide` 比较对象身份。胜出动作变化时，先调用 `Exit` 再调用 `Enter`。同一动作连续胜出时保持运行。全部为零时停止当前动作。
 
-## 验证
+## 处理中断
 
-参见 [实现](UtilityReasoner.cs) 和 [测试](../../Tests/UtilityAI/UtilityAITests.cs)。在 HCGF 仓库根目录运行 `python3 Tools/verification/verify_combinations.py --case utility-ai` 验证单独裁剪。游戏示例位于 `Assets/Game/Features/Gameplay/Scripts/Simulation/Forager.cs`。
+- 在 `Enter` 中再次检查条件，资源只消耗一次。避免抛出异常或递归调用生命周期方法。进入成功后，`Current` 才指向新动作。失败时向调用方传递异常，`Current` 保持为 null。`Decide` 可以稍后重试。`Enter` 必须释放失败前已获取的资源。
+- 回退预览期间暂停 `Decide` 和 `Tick`。恢复时重新采集感知数据。将智能体归还对象池前调用 `Stop`，退出当前动作，使下次选中时可以重新进入。
+
+参阅[实现](UtilityReasoner.cs)和[测试](../../Tests/UtilityAI/UtilityAITests.cs)。在框架根目录运行 `python3 Tools/verification/verify_combinations.py --case utility-ai`。示例位于 `Samples/Assets/Game/Features/Gameplay/Scripts/Simulation/Forager.cs`。

@@ -1,13 +1,21 @@
-# Player session
+# HCGF.Session
 
-Install `SessionInstaller(new SessionSettings(gameId, platformId))` in a minimal root after providing storage. The full preset installs it automatically after platform initialization. Game code reads `IPlayerSession.Current` and captures the entire snapshot to fence async callbacks with `IsCurrent`. Persistent `SaveScope` identifies game/platform/owner; transient generation is never a storage namespace.
+[简体中文](README.zh-CN.md)
 
-A missing anonymous identity is created once and must persist before Ready. Empty/corrupt identities and persistence failures enter RecoveryRequired. A transition invalidates earlier callbacks immediately; stale tickets cannot complete it. `BeginTransition` / `CompleteTransition` are coordinator SPI, not presenter login APIs. Durable account switching and migration receipts are implemented by the optional [account/cloud coordinators](../Cloud/README.md); install a selected authenticator for backend login. Session alone does not perform account migration or certify production identity.
+A `SaveScope` identifies the game, platform and owner. Each platform has its own namespace. Different platforms do not share accounts automatically. The session generation identifies a running session only. Never use it as a storage key.
 
-The platform snapshot store, when registered, supplies confirmed identity persistence. Otherwise local/editor storage is used. Different platforms have independent namespaces and do not share an account implicitly.
+## Configure identity
 
-Full presets use explicit FrameworkSettings.gameId (starter: hcgf.sample), because Application.identifier can be empty in mini-game WASM. Choose the game namespace before launch and keep it stable. Renaming it requires a deliberate migration.
+1. Provide storage before installing `SessionInstaller(new SessionSettings(gameId, platformId))` in a minimal scope. The full preset configures the session automatically after platform setup.
+2. If the platform factory already registers `SessionSettings`, call `SessionInstaller.InstallWithRegisteredSettings(builder)`. Both installation paths use the same shutdown order.
+3. Set `FrameworkSettings.gameId` before launch. The starter uses `hcgf.sample`. A mini-game can have an empty `Application.identifier`. Keep the game ID stable unless you migrate the data.
 
-During coordinated shutdown, Session blocks new transitions while existing consumers finish for the current owner. The session enters Stopped after Save drains. Calling `PlayerSession.Stop()` directly still invalidates the generation immediately.
+The session creates a missing guest identity once. It must save the identity before `Ready`. Empty or corrupt identities and failed writes cause `RecoveryRequired`. A platform snapshot store confirms persistence when available. Otherwise the session uses local or editor storage.
 
-Use `SessionInstaller.InstallWithRegisteredSettings(builder)` when a platform factory already registers SessionSettings. This keeps the same ordered shutdown as the regular installer.
+## Reject stale callbacks
+
+Capture the complete `IPlayerSession.Current` snapshot before asynchronous work. Call `IsCurrent` before applying the result. A transition immediately invalidates old callbacks. An obsolete ticket cannot complete a transition.
+
+Only coordinators use `BeginTransition` and `CompleteTransition`. Presenters use the [account services](../Cloud/README.md) for login and migration. Install an authenticator for backend login. Session alone cannot migrate an account or prove production identity.
+
+During orderly shutdown, Session blocks new transitions while consumers finish work for the current owner. It enters `Stopped` after Save finishes. Calling `PlayerSession.Stop()` directly invalidates the generation immediately.

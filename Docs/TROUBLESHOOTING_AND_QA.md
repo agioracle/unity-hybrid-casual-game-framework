@@ -2,7 +2,7 @@
 
 [简体中文](TROUBLESHOOTING_AND_QA.zh-CN.md)
 
-Start with the smallest failing action. Record the workspace, version, exact inputs and the first error. Preserve data before recovery. An incomplete run is not a pass.
+Find the shortest sequence of steps that reproduces the failure. Record the workspace, version, exact inputs and first error. Back up the data before recovery. Never mark an incomplete run as a pass.
 
 ## Troubleshooting by symptom
 
@@ -45,9 +45,9 @@ python3 Tools/verification/verify_combinations.py --list
 python3 Tools/verification/verify_combinations.py
 ```
 
-- Sample checks include the illustrated game, asset validation and contracts. The first three C# blocks of both [feature guides](FEATURE_COOKBOOK.md) compile as consumers. Separately verify scene wiring in PlayMode.
+- Sample checks include the illustrated game, asset validation and contracts. The first three C# blocks of both [feature guides](FEATURE_COOKBOOK.md) compile as consumers. Separately check scene wiring in PlayMode.
 - Creation defaults to `host`, `standard`, `full`, `no-config`, `xlsx`, `daily`, `offline` and `store`. `--case` selects a subset. `--mac-player` adds a guest save, ad-to-hybrid upgrade, resume and restart. `config-menu`, `workflow`, `generated` and `ios` require explicit selection.
-- Combinations test physical removal. Use `--case iaa --case hybrid` for a quick comparison, then omit filters for full coverage. Temporary projects are removed on success and failure. Use `--keep-project` for debugging and clean only the retained workspace you created.
+- Run module combinations to check that creation removes unused dependencies. Use `--case iaa --case hybrid` for a quick comparison. Omit the filters for full coverage. The runner removes temporary projects even if a test fails. For debugging, use `--keep-project`. Clean up only the copy you kept for this run.
 
 ### Provisioned SDK regression
 
@@ -84,12 +84,12 @@ The IDs below describe required behavior, independent of execution status. Injec
 - **S04** Change revision during save or fail autosave. Keep new changes dirty.
 - **S05** Interrupt migration or load unknown/future data. Preserve unknown records and avoid repeated starter grants.
 - **S06** Interrupt reset and deliver an old cloud response. Respect the new epoch and tombstone.
-- **S07** Terminate around a claim. Persist both claim and reward or neither.
+- **S07** Stop the process just before or after a claim. Persist both claim and reward or neither.
 - **S08** Double-tap, fail preparation or throw in notification. Reject stale drafts and grant at most once.
 
 ### Orders and entitlements
 
-- **S09** Leave unknown SKU, missing handler, empty or inconsistent transaction IDs unconfirmed.
+- **S09** Do not confirm an unknown SKU, a missing handler, an empty transaction ID or one ID for different products.
 - **S10** Race purchase with concurrent recovery. Observe a single fulfillment.
 - **S11** Close UI after fulfillment and fail confirmation. Retry confirmation alone.
 - **S12** Replay an old order after 100 more and test a custom no-ads SKU. Keep durable entitlement evidence.
@@ -114,10 +114,10 @@ The IDs below describe required behavior, independent of execution status. Injec
 - **S22** Compile the fixed game consumer unchanged.
 - **S23** Compile fixed adapters and model subclasses unchanged.
 - **S24** Deserialize existing scenes, prefabs, settings and enum values without drift.
-- **S25** Remove and reinstall a module. Preserve absent entries and guard future schemas.
+- **S25** Remove a module, save and reinstall it. Retain its records while absent and protect data from newer schemas.
 - **S26** Physically trim optional implementations. Boot minimal and preset projects independently.
 - **S27** Run anonymous native ads with no login, store or cloud dependencies.
-- **S28** Build IAP without ads and LiveOps without UI.
+- **S28** Build IAP without ads. Build and run LiveOps without UI dependencies.
 - **S29** Inject missing, duplicate or unselected providers. Report actual availability after initialization fails.
 
 ### Migration and provider integration
@@ -136,28 +136,28 @@ The IDs below describe required behavior, independent of execution status. Injec
 
 ### Validation and registration
 
-- **S41** Reject blank IDs, invalid amounts, overflow and invalid bundles without partial debit.
+- **S41** Sum duplicate item IDs before checking balances. Reject blank IDs, invalid amounts, overflow and invalid bundles without partial debit.
 - **S42** Reject invalid prices, duplicate IDs, broken references and nonfinite values. Test explicit free offers.
 - **S43** Require catalog-defined purchase types and handlers. Prevent manual confirmation of unknown orders.
 - **S44** Replay ad callbacks around close and restart. Persist observed reward intent once.
 - **S45** Race initialization, dirty reload and disposal. Reject premature and late writes.
 - **S46** Test legacy key collisions and stale reset requests. Distinguish local reset from cloud deletion.
 - **S47** Round-trip nested DTOs. Unsupported fields need an appropriate custom serializer.
-- **S48** Mutate without manual dirty flags and during capture. Preserve the correct revision on reload.
+- **S48** Mutate without manual dirty flags and during capture. Keep the expected revision when you reload.
 - **S49** Break Boot settings or select a mock despite production code. Inspect the active configuration.
-- **S50** Reject duplicate registration and late replacement. Test supported late saves and atomic config loading.
+- **S50** Reject duplicate registrations and replacements after the registry freezes. Test late save model registration and atomic configuration loading.
 
 ### UI, resource ownership and API boundaries
 
 - **S51** Open without required arguments or with the wrong View. Fail without leaving a window.
 - **S52** Double return, cross pools or return a stale rental. Protect the current renter.
-- **S53** Clear active pools and throw during recycle. Reject disposed lease access.
+- **S53** Clear active pools and trigger an exception during recycling. Preserve ownership and reject access to disposed leases.
 - **S54** Reopen before old work returns. Reject stale tokens and route SDK callbacks to the main thread.
 - **S55** Queue external transitions during lifecycle callbacks. Avoid self-wait and preserve valid requests.
 - **S56** Test authenticated cross-origin URLs and redirects. Keep credentials local and permit safe requests.
 - **S57** Change account, headers or body between retries. Never blindly repeat a non-idempotent request.
 - **S58** Check semantic diagnostics through aliases and qualified names. Retain valid adapter and test cases.
-- **S59** Change schema, regenerate twice and tamper with output. Detect drift and stale documented commands.
+- **S59** Change the schema, regenerate twice and modify the output by hand. Detect drift and stale commands in the documentation.
 - **S60** Remove SDK inputs, lock editors or omit XML. Block safely without killing processes or clearing user data.
 
 ### Recovery and competing receipts
@@ -171,4 +171,4 @@ The IDs below describe required behavior, independent of execution status. Injec
 - **S67** Interrupt download installation and schema migration. Keep applied data and baseline coherent.
 - **S68** Lose an upload acknowledgement write. Preserve newer changes while recovering the receipt.
 - **S69** Abort before import, lose the response and deliver a late import. The cancellation stays final.
-- **S70** Race import and abort with an applied receipt. Keep the source frozen until switching once.
+- **S70** Run import and abort concurrently. With an `Applied` receipt, switch to the target exactly once. Keep the source frozen after the switch.

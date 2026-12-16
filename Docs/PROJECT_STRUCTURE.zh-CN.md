@@ -2,7 +2,7 @@
 
 [English](PROJECT_STRUCTURE.md)
 
-先看文件标记，再判断工程身份。下文 `Assets/` 相对当前 Unity 工程，工具命令从拥有 `Tools/` 的工作根目录执行。
+修改文件前，先根据下表中的标记文件判断工程类型。下文的 `Assets/` 路径相对于该 Unity 工程。请在包含 `Tools/` 的根目录执行工具命令。
 
 | 工作区 | 识别依据 | 适合写入的内容 |
 |---|---|---|
@@ -36,7 +36,9 @@ Packages/com.hcgf.framework HCGF.* runtime assemblies
 
 按需创建 `Assets/Game/Features/<Name>/Scripts/` 和 `Prefabs/`。大型功能可增加 `Scripts/Core`、`Scripts/UI`、`Scripts/Entities`、`Scenes` 或 `Levels`。出现第二个使用方后，再将复用组件提取到 `Assets/Game/Shared/`。游戏专用编辑工具放在 `Assets/Game/Editor/` 的 Editor 专用程序集。
 
-Build Settings 只启用 `Assets/Game/Scenes/Boot.unity`，场景由相机和 GameLifetimeScope 启动。玩法场景通过已注册的 ISceneService 加载。导入资源放 `Art/`，运行数据放 `Data/`，美术原稿和表格源放 Assets 外的 `Sources/ArtSource/` 或 `Sources/ConfigSource/`。禁止新增 Resources 目录。移动 Unity 资源时一起移动 .meta。
+在 Build Settings 中只启用 `Assets/Game/Scenes/Boot.unity`。在 Boot 中保留相机和 `GameLifetimeScope`。通过已注册的 `ISceneService` 加载玩法场景。
+
+将导入的美术资源放在 `Art/`，运行时配置表放在 `Data/`。美术原稿和配置源文件放在 Assets 外，分别存入 `Sources/ArtSource/` 和 `Sources/ConfigSource/`。禁止新增 `Resources` 目录。移动 Unity 资源时，一并移动对应的 `.meta` 文件。
 
 测试放在 `Tests/Editor/` 或 EditMode 测试程序集，以及 `Tests/PlayMode/`。可选结构参考[示例工程](../Samples/Assets/Game)。干净宿主只提供 Startup 功能和小型 PlayMode 测试。
 

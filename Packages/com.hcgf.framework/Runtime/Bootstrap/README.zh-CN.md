@@ -1,21 +1,26 @@
 # HCGF.Bootstrap
 
-[English](README.md) | 简体中文
+[English](README.md)
 
-`HCGF.Bootstrap` 仅依赖 Core、UniTask 和 VContainer。`MinimalFrameworkLifetimeScope` 安装 Core 和启动管线；游戏在 `ConfigureGame` 中显式安装所需模块并注册 `IGameEntry`，不需要完整配置资产。`BootSettings` 只包含重试策略。
+根据游戏所需模块选择作用域。
 
-`BootPipeline` 仅执行已注册的 `IBootStep`，按 Order 排序、同步发布加权进度、按步骤声明重试，最后调用 `IGameEntry`。它不再引用平台、UI 或完整预设。
+- `MinimalFrameworkLifetimeScope` 安装 Core 和启动管线。`HCGF.Bootstrap` 只依赖 Core、UniTask 和 VContainer。按需显式安装其他模块。在 `ConfigureGame` 中注册 `IGameEntry`，无需完整的设置资源。
+- `Preset/` 包含 `FrameworkLifetimeScope` 和 `FrameworkSettings`。使用预设的程序集须在 asmdef 中引用 `HCGF.Bootstrap.Preset`。保留原命名空间、脚本 GUID、序列化字段和 `ConfigureGame` 重写。
+- 物理裁剪时保留 Core 和基础 Bootstrap。移除 Preset 与未使用的实现。排除依赖它们的编辑器工具、测试和示例代码。完整编辑器工具依赖预设。
 
-`Preset/` 的 `HCGF.Bootstrap.Preset` 提供便利的 `FrameworkLifetimeScope` 与 `FrameworkSettings`，安装现有完整模块组合；已有游戏继续覆盖 `ConfigureGame`。两类的命名空间、脚本 GUID 和设置字段保留，引用它们的 asmdef 需增加 `HCGF.Bootstrap.Preset`。直接构造 BootPipeline 的消费者改用 `(steps, bus, new BootSettings(retries, delay), entry)`；此调整发生于契约 1.0 冻结之前，后续变更遵循冻结后的兼容政策。
+## 启动顺序与身份
 
-完整预设显式注册 UI 的 `SafeAreaBootStep`，在平台初始化后（Order 1）绑定安全区，Dispose 时只解除自身绑定。最小组合按需要注册此桥接，或使用 UI 默认的 Screen.safeArea。
+使用 `(steps, bus, new BootSettings(retries, delay), entry)` 构造 `BootPipeline`。这个签名在 1.0 契约冻结前已确定。`BootSettings` 只包含重试策略。管线不依赖平台、UI 或预设。
 
-物理裁剪时移除完整 Preset、未选实现及其 Editor/Tests/示例引用；保留 Core 和基础 Bootstrap。完整 Editor 工具仍依赖完整预设，不属于最小组合。会话、实际安装能力验证与关闭协调已提供；账号/云迁移按需安装。自定义异步持有者须注册自己的关闭步骤。
+1. 管线按 `Order` 执行已注册的 `IBootStep`，同步报告加权进度，只重试允许重试的步骤。
+2. 完整预设在平台初始化后以顺序值 1 执行 `SafeAreaBootStep`。释放时只移除自己的绑定。最小工程可以注册此步骤或使用 `Screen.safeArea`。
+3. `Ready` 表示启动步骤已完成。管线随后调用 `IGameEntry`。检查首屏前等待 `GameEntryCompletedEvent`。入口失败时，管线针对 `IGameEntry` 发布 `BootFailedEvent`，并向调用方传递异常。
 
-## 正常替换作用域
+自定义预设可复用 `SessionPlatformId` 保持存储命名空间稳定。`SessionGameId` 默认取 `Settings.gameId`。仅在示例编辑器沙箱等隔离环境中重写。未经迁移不得更改生产身份。
 
-等待 `scope.ShutdownAsync(waitCancellation)`：依次排空启动、FSM、弹窗队列、UI、音频、预加载、对象池和默认场景，再释放容器并销毁根节点。取消仅结束调用方等待，可再次调用继续等待或重试失败清理。排空期间不得销毁根节点。自定义异步持有者须在 Installer 注册关闭步骤。系统杀进程依赖持久化恢复。可选云、账号、迁移和购买 Installer 注册其拥有的关闭步骤；旧原始 KV 云适配器不得绕过快照协调器。
+## 替换作用域
 
-Ready 进度表示启动步骤结束。需要等待首屏时，让入口等待窗口打开并监听 `GameEntryCompletedEvent`。入口异常发布步骤为 `IGameEntry` 的 `BootFailedEvent` 并继续抛出。自定义预设可复用 `SessionPlatformId` 保持平台存储空间稳定。
+1. 等待 `scope.ShutdownAsync(waitCancellation)`。协调器等待启动、状态切换、弹窗、界面、音频、预加载、对象池与默认场景的清理工作完成。随后释放容器并销毁根对象。
+2. 取消只结束调用方的等待。清理完成前保留根对象。再次调用关闭方法可继续等待或重试失败的清理。强制退出后需从持久数据恢复。
 
-预设装配根的 `SessionGameId` 默认使用 `Settings.gameId`。仅在独立环境中覆写此属性，例如示例的编辑器沙盒。同一正式游戏必须保持 ID 不变。
+框架支持会话管理，并检查游戏已安装的能力。云存档、账号、迁移和购买安装器分别注册自己的关闭步骤。持有异步任务的自定义服务也必须注册。旧云适配器不能直接写键值来绕过快照协调。

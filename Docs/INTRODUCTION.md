@@ -2,7 +2,7 @@
 
 [简体中文](INTRODUCTION.zh-CN.md)
 
-A module selection describes installed capabilities. Screens, reward policies, level data and production integrations belong to the game. The [catalog](../Tools/creation/game_modules.json) and [resolver](../Tools/creation/game_plan.py) determine the actual plan. Preview before editing any code.
+Preview the module selection before you write game code. The [catalog](../Tools/creation/game_modules.json) and [resolver](../Tools/creation/game_plan.py) determine which modules to install. Implement screens, reward rules, level data and production integrations in the game.
 
 ## Start with a player action
 
@@ -24,7 +24,7 @@ A module selection describes installed capabilities. Screens, reward policies, l
 
 ## Read the result
 
-Compare `requestedModules` to `resolvedModules` and `dependencies` in `game-profile.json`. `kits` and `assemblies` explain file and compilation requirements. Sharing an assembly does not activate every installer in it. Trace `GameLifetimeScope.InstallFrameworkModules` and `SelectionInstaller.cs` to confirm registration.
+Compare `requestedModules` to `resolvedModules` and `dependencies` in `game-profile.json`. `kits` and `assemblies` explain file and compilation requirements. Sharing an assembly does not activate every installer in it. Trace `GameLifetimeScope.InstallFrameworkModules` and `SelectionInstaller.cs` to check which services the game registers.
 
 Before initialization change selections in Preview. Afterwards extend the composition root deliberately and test dependencies. Editing the JSON alone cannot generate files or reconfigure DI. For the supported ad upgrade see [Quickstart](QUICKSTART.md). For smaller embedded configurations inspect `python3 Tools/verification/verify_combinations.py --list`.
 

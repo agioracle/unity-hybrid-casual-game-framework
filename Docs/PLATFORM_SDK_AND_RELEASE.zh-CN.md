@@ -2,13 +2,13 @@
 
 [English](PLATFORM_SDK_AND_RELEASE.md)
 
-先明确游戏、目标平台、构建配置和已安装能力。只有目标配置下的每项已选能力都有证据，才可作出发布判断。框架回归、开发者工具交互、真机结果和渠道审核分别记录。
+记录游戏、目标平台、构建配置和已安装的功能。发布前，必须在目标配置下逐项验证所选功能，并保留验证结果。分别记录框架回归、开发者工具交互、真机测试和渠道审核的结果。
 
 ## A. 准备游戏目标工程
 
 1. 关闭目标副本，在已初始化的游戏主工程执行 **HCGF → Sync to Target Platforms → Sync All**。逐项查看 `.hcgf/last-sync.json`。打开成功的 `IsolatedProjects/Profiles/{Android,iOS,WeChat,Douyin}` 副本。首次打开等待平台配置生效并完成重编译。
 2. 核对 Boot 引用匹配的 `Assets/Settings/FrameworkSettings_App.asset` 或 `FrameworkSettings_MiniGame.asset`。检查游戏 ID、项目存档盐、环境地址和实际适配器。同步会覆盖或删除受管文件，共享改动在主工程完成。
-3. 仅在目标副本安装对应 SDK。发布凭证放在源码库外。新副本可从已有的匹配 SDK 工程取用依赖。工程能打开时仍可能在用回退服务，解释测试结果前确认适配器生效。
+3. 每个平台副本只安装对应的 SDK。发布凭证保存在仓库外。新副本可复用同平台工程中的 SDK。即使工程使用了备用服务，Unity 也能打开它。分析测试结果前，先检查实际运行的适配器。
 
 | 目标 | 检查项 | 验收路径 |
 |---|---|---|
@@ -17,9 +17,11 @@
 | 微信 | WebGL、`Assets/WX-WASM-SDK-V2`、`Wx.asmdef` | 核对微信配置和 SDK 检测，导出后在微信开发者工具打开。 |
 | 抖音 | WebGL、`Packages/com.bytedance.starksdk`、`TTSDK.asmdef` | 核对抖音配置、本地 Stark 设置和 SDK 检测，在抖音开发者工具检查产物。 |
 
-[平台代码](../Packages/com.hcgf.framework/Editor/PlatformBuildMenu.cs) 选择 `HCGF_WECHAT_MINIGAME` 或 `HCGF_DOUYIN_MINIGAME`，对应 `HCGF_WECHAT_SDK_INSTALLED` 或 `HCGF_DOUYIN_SDK_INSTALLED` 来自 SDK 检测。缺程序集时查明原因，勿强行添加宏。抖音副本使用 Newtonsoft Json 3.2.1。复制器对 TTSDK 6.2.0 及以后版本省去单独的 UnityTools 包。`StarkBuilderSetting.asset` 及 .meta 只在抖音工程保留。
+[平台代码](../Packages/com.hcgf.framework/Editor/PlatformBuildMenu.cs) 选择 `HCGF_WECHAT_MINIGAME` 或 `HCGF_DOUYIN_MINIGAME`，对应 `HCGF_WECHAT_SDK_INSTALLED` 或 `HCGF_DOUYIN_SDK_INSTALLED` 来自 SDK 检测。缺程序集时查明原因，勿强行添加宏。抖音副本使用 `Newtonsoft.Json` 3.2.1。复制器对 TTSDK 6.2.0 及以后版本省去单独的 UnityTools 包。`StarkBuilderSetting.asset` 及 .meta 只在抖音工程保留。
 
-当前小游戏设置为 High 裁剪、引擎裁剪、单线程 WebGL、ExplicitlyThrownExceptionsOnly、初始内存 256 MB，关闭 Unity 压缩和数据缓存。以转换后的产物验收。Unity 回调在 PlayerLoop 执行。覆盖切后台、胶囊安全区、存储配额、拒绝授权、弱网、低内存和进程终止。
+小游戏使用 High 级别的托管代码裁剪，启用引擎裁剪和单线程 WebGL。异常支持设为 `ExplicitlyThrownExceptionsOnly`，初始内存为 256 MB。构建时关闭 Unity 压缩和数据缓存。Unity 回调在 PlayerLoop 上执行。
+
+使用转换后的包测试。检查前后台切换、胶囊安全区、存储配额和用户拒绝授权时的行为。测试弱网、低内存和进程终止的情况。
 
 ## B. 验证框架的 SDK 接入
 
@@ -37,6 +39,8 @@ python3 Tools/verification/verify_creation.py --case ios
 ```
 
 长期保留的验证工程需先审查同步计划。从框架根目录执行，每次评审使用独立计划文件。
+
+以下命令默认处理两个平台。只验证一个平台时，给 `check`、`plan-sync`、`test`、`validate` 和 `export` 都加上 `--target wechat` 或 `--target douyin`。`apply-sync` 按保存的计划选择目标，不能通过命令行参数缩小计划范围。
 
 ```sh
 runner=Tools/verification/platforms/minigames.py

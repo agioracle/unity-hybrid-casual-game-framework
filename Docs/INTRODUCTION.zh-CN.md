@@ -2,7 +2,7 @@
 
 [English](INTRODUCTION.md)
 
-模块选择决定安装哪些能力。具体界面、奖励规则、关卡数据和生产接入由游戏实现。[模块目录](../Tools/creation/game_modules.json)和[依赖解析器](../Tools/creation/game_plan.py)决定实际方案。先看预览，再写业务代码。
+编写游戏代码前，先预览模块选择结果。[模块目录](../Tools/creation/game_modules.json)和[依赖解析器](../Tools/creation/game_plan.py)共同决定要安装哪些模块。界面、奖励规则、关卡数据和生产环境的服务接入由游戏实现。
 
 ## 从玩家操作出发
 
@@ -37,4 +37,4 @@
 - **网络与交易** [Network](../Packages/com.hcgf.framework/Runtime/Network/README.zh-CN.md) · [Cloud](../Packages/com.hcgf.framework/Runtime/Cloud/README.zh-CN.md) · [Purchases](../Packages/com.hcgf.framework/Runtime/Purchases/README.zh-CN.md)
 - **设备适配** [Platform](../Packages/com.hcgf.framework/Runtime/Platform/README.zh-CN.md) · [Platform.WeChat](../Packages/com.hcgf.framework/Runtime/Platform.WeChat/README.zh-CN.md) · [Platform.Douyin](../Packages/com.hcgf.framework/Runtime/Platform.Douyin/README.zh-CN.md)
 - **玩法库** [UtilityAI](../Packages/com.hcgf.framework/Runtime/UtilityAI/README.zh-CN.md) · [Rewind](../Packages/com.hcgf.framework/Runtime/Rewind/README.zh-CN.md)
-- **模板套件** 在 `Assets/Template/Modules/<套件名>/` 查阅已安装套件的 README。可选目录为 Economy、LiveOps、Monetization、UI、Debug。
+- **模板套件** 在 `Assets/Template/Modules/<kit>/` 查阅已安装套件的 README。可选目录为 Economy、LiveOps、Monetization、UI、Debug。

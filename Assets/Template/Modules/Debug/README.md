@@ -1,15 +1,20 @@
 # HCGF.Template.Debug
 
-English | [简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md)
 
-Development- and QA-only GM cheat command registry and performance monitor pill. Compiled to a zero-overhead no-op in Release and Mini-Game production builds (`0 bytes` UI overhead).
+Use `DebugToolsInstaller` to add development commands and a performance display. The installer requires the `HCGF.Save` and `HCGF.Assets` contracts.
 
-## Key Components
+## Register a command
 
-- **`IDebugCommandRegistry`**:
-  - Domain-decoupled command registration contract (`IDisposable Register(string group, string label, Action action)`).
-  - Resolves to `DebugCommandRegistry` under `UNITY_EDITOR || DEVELOPMENT_BUILD`, and to a singleton `NullDebugCommandRegistry` in Release builds so game startup code (`GameEntry`) can register GM actions without `#if` clutter.
-- **`GMDebugOverlay`**:
-  - Top-left safe-area-aware collapsible pill (`GM | 60 FPS | 42.0 MB`) with scrollable grouped command buttons.
-  - Automatically registers `[System] Trigger LowMemory Trim` (`IMemoryPressureService.TrimMemoryAsync(1)`) and `[System] Reset All Saves` (`ISaveService.DeleteAll()`).
-- **`DebugToolsInstaller`**: Standalone installer requiring only Tier 1 `HCGF.Save` and `HCGF.Assets` contracts.
+1. Inject `IDebugCommandRegistry` into `GameEntry` or the service that owns the command.
+2. Call `IDisposable Register(string group, string label, Action action)`.
+3. Dispose the registration when its owner stops.
+
+Under `UNITY_EDITOR || DEVELOPMENT_BUILD`, the installer selects `DebugCommandRegistry`. Release builds use the singleton `NullDebugCommandRegistry`. Game code can register commands without `#if`. Production players and mini-games omit the overlay UI.
+
+## Test memory and reset behavior
+
+`GMDebugOverlay` displays FPS and memory in the upper left of the safe area. For example, `GM | 60 FPS | 42.0 MB` displays the current readings. Expand the display to see command groups.
+
+- `[System] Trigger LowMemory Trim` calls `IMemoryPressureService.TrimMemoryAsync(1)`.
+- Use a test save for `[System] Reset All Saves`. The command calls `ISaveService.DeleteAll()`. It resets eligible progress and preserves protected records.

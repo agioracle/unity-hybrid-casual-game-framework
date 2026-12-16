@@ -2,7 +2,7 @@
 
 [English](FEATURE_COOKBOOK.md)
 
-在**已初始化的游戏主工程**中操作，有表和无表模式都适用。分数从零开始，每次点击增加一分，关闭再打开保留当前分数，结束游戏作用域后清零。无需启用经济、商店或网络模块。
+在**已初始化的游戏主工程**中制作计分界面。无论是否启用配表，都可以完成本练习。分数从 0 开始，每次点击增加 1 分。关闭窗口再打开时，分数保持不变。游戏作用域结束后，分数清零。本练习无需经济、商店或网络服务。
 
 在 `Assets/Game/Features/Score/Scripts/` 下创建以下三个文件，沿用 `Game.Features` 程序集及其对 `HCGF.UI`、`UniTask`、`R3.Unity`、`UnityEngine.UI` 的引用。契约检查会把前三段代码一起编译。
 
@@ -103,7 +103,7 @@ if (IsInitialized && !_disposed && location == "UI/Score" &&
     return UniTask.FromResult(new AssetLease<T>(score as T, Borrowed.Instance));
 ```
 
-## 5. 注册、打开和验证
+## 5. 注册、打开并测试计分界面
 
 在作用域和入口文件中导入 `Game.Features.Score`。保留 `ConfigureGame` 中的 `InstallSelection(builder)` 和原有入口注册。在首次解析窗口前加入以下代码。
 

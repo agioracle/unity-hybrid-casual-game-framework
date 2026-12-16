@@ -2,11 +2,11 @@
 
 [English](README.md)
 
-用 Unity 2022.3.62f3 打开本目录。[包清单](Packages/manifest.json)通过本地 UPM 路径引用上级仓库的框架和模板套件。保留 `Samples/` 的相对位置，根工程无需初始化。
+用 Unity 2022.3.62f3 直接打开 `Samples/`，保留框架根工程的未初始化状态。请勿移动示例目录。[包清单](Packages/manifest.json)使用 UPM 相对路径，从上级仓库加载框架和模板套件。
 
 ## 一次完整体验
 
-1. 打开 `Assets/Game/Scenes/Boot.unity` 并点击 Play。从首页进入对局，暂停、继续、完成结算并返回首页。记录结算前后的余额。
+1. 打开 `Assets/Game/Scenes/Boot.unity`，点击 Play。从首页开始对局，暂停后继续，直至本局结束。记录结算前后的余额，然后返回首页。
 2. 尝试英雄升级、任务或签到、商店和语言切换。检查未解锁和已领取状态。重启后确认进度保留，奖励没有重复发放。
 3. 停止运行，保持 Boot 打开，选择 **HCGF → Samples → Play Local Account and Store**。在商店测试去广告，用调试面板的 Simulation 命令验证停售、恢复和同步。再次正常 Play 回到离线存档。
 
@@ -14,7 +14,9 @@
 
 ## 排查示例预制体
 
-停止运行并打开 Boot。通过 **HCGF → Starter → Startup Diagnostics** 查看本次编辑器会话的启动错误，用 **Check Prefabs** 核查地址和引用。需要加入预制体时，在 Project 选择预制体根资源并执行 **Bind Selected Prefab**。工具按 `UI/预制体名` 写入 Starter Prefabs。确认窗口使用相同地址后保存 Boot。这些菜单来自[示例编辑器脚本](Assets/Game/Editor/StarterPrefabMenu.cs)，新游戏的本地加载器接入方式见[计分教程](../Docs/FEATURE_COOKBOOK.zh-CN.md)。
+停止运行，打开 Boot。选择 **HCGF → Starter → Startup Diagnostics**，查看本次编辑器会话中的启动错误。选择 **Check Prefabs**，检查地址和引用。
+
+要添加预制体，在 Project 窗口中选择预制体根资源，再选择 **Bind Selected Prefab**。工具会将 `UI/<prefab-name>` 写入 Starter Prefabs。用相同的地址注册窗口，然后保存 Boot。这些[编辑器工具](Assets/Game/Editor/StarterPrefabMenu.cs)仅用于示例工程。新游戏的接入步骤见[计分教程](../Docs/FEATURE_COOKBOOK.zh-CN.md)。
 
 ## 修改并验证示例
 
