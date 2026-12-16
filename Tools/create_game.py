@@ -1,401 +1,373 @@
 #!/usr/bin/env python3
-"""Create a separate playable game from the same sources as the editor samples."""
+"""Create an independent neutral Unity project. Old positional starter names use v1."""
 import argparse
+import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import runpy
 import secrets
 import shutil
+import subprocess
+import sys
+import tempfile
 import uuid
 
-ROOT = Path(__file__).resolve().parents[1]
+from game_plan import ROOT, CATALOG, TARGETS, destination as new_folder, preflight, project_plan
+
 GAME = Path('Assets/Game')
-TARGETS = {'Android': 'SwitchToAndroidApp', 'iOS': 'SwitchToIosApp',
-           'WeChat': 'SwitchToWeChatMiniGame', 'Douyin': 'SwitchToDouyinMiniGame'}
-PROFILES = {
-    'blank': ('', 'EmptyPresenter', 'BuildEmpty(uiFont)'),
-    'levels': ('', 'HomePresenter', ''),
-    'merge': ('MergeBoard', 'MergePresenter', 'BuildBoard(uiFont, "Tile Orchard", 4, 4)'),
-    'runner': ('RelayRun', 'RelayPresenter', 'BuildBoard(uiFont, "Night Relay", 3, 6)'),
-    'idle': ('MillModel', 'MillPresenter', 'BuildBoard(uiFont, "Sun Mill", 3, 1)'),
-    'counter': ('CounterModel', 'CounterPresenter', 'BuildCounter(uiFont)'),
-}
-CHECKS = {
-    'blank': 'Assert.IsNotNull(Object.FindObjectOfType<EmptyView>());',
-    'levels': 'Assert.IsNotNull(Object.FindObjectOfType<HomeView>());',
-    'merge': '''var view = Object.FindObjectOfType<SampleBoardView>();
-if (pass == 0) { view.Cells[2].onClick.Invoke(); view.Cells[3].onClick.Invoke(); }
-Assert.AreEqual(8, model[3]);
-Assert.AreEqual(1, model.Moves);
-Assert.IsTrue(view.Status.text.Contains(model.Goal.ToString()));
-if (pass == 1)
-{
-    model.SetGoal(16);
-    foreach (var i in new[] { 6, 7, 3, 7 }) view.Cells[i].onClick.Invoke();
-    Assert.AreEqual(16, model[7]);
-    Assert.IsTrue(model.Solved);
-    model.SetGoal(32);
-    Assert.IsFalse(model.Solved);
-    foreach (var i in new[] { 10, 11, 14, 15, 11, 15, 7, 15 }) view.Cells[i].onClick.Invoke();
-    Assert.AreEqual(32, model[15]);
-    model.SetGoal(16);
-    Assert.IsTrue(model.Solved);
-    view.Actions[1].onClick.Invoke();
-    Assert.IsFalse(model.Solved);
-    StringAssert.Contains("16", view.Status.text);
-}''',
-    'runner': '''if (pass == 0)
-{
-    model.Toggle();
-    model.Switch(RelayRun.Obstacle(1));
-    model.Step();
-}
-Assert.IsTrue(model.Crashed);
-if (pass == 1)
-{
-    var settings = scope.Container.Resolve<HCGF.Platform.PlatformSettings>();
-    var original = settings.mockRewardedResult;
-    var delay = settings.mockAdDelaySeconds;
-    try
-    {
-        settings.mockAdDelaySeconds = 0;
-        foreach (var result in new[] { HCGF.Platform.AdResult.Dismissed, HCGF.Platform.AdResult.NotReady })
-        {
-            settings.mockRewardedResult = result;
-            var attempt = model.ReviveAsync(scope.Container.Resolve<HCGF.Template.Monetization.IMonetizationService>(), default);
-            while (!attempt.Status.IsCompleted() && Time.realtimeSinceStartup < end) yield return null;
-            Assert.IsTrue(attempt.Status.IsCompleted());
-            Assert.IsFalse(attempt.GetAwaiter().GetResult().Succeeded);
-            Assert.IsTrue(model.Crashed);
-            Assert.IsFalse(model.Revived);
-        }
-    }
-    finally { settings.mockRewardedResult = original; settings.mockAdDelaySeconds = delay; }
-    var oldId = model.Id;
-    Object.FindObjectOfType<SampleBoardView>().Actions[0].onClick.Invoke();
-    Assert.AreNotEqual(oldId, model.Id);
-    Assert.IsFalse(model.Crashed);
-}''',
-    'idle': '''if (pass == 0)
-{
-    scope.Container.Resolve<HCGF.Core.ITimeService>().SyncServerTime(model.HarvestedAt + 60);
-    Assert.IsTrue(scope.Container.Resolve<MillService>().Harvest(true).Succeeded);
-}
-Assert.AreEqual(2, model.Level);''',
-    'counter': '''if (pass == 0) Object.FindObjectOfType<CounterView>().Add.onClick.Invoke();
-Assert.AreEqual(1, model.Count.CurrentValue);''',
-}
+EDITOR = Path('Assets/Editor')
+SOURCE = Path('Sources/ConfigSource')
+TEMPLATES = ROOT / 'Tools/game_templates'
 
 
-def plan(name, game_id, options, platform='Android'):
-    if name not in PROFILES or not re.fullmatch(r'[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+', game_id) or len(game_id) > 96:
-        raise ValueError('Choose a game profile and a permanent lowercase identifier such as com.example.orchard.')
-    if platform not in TARGETS:
-        raise ValueError('Unknown build target')
-    kits = set(options)
-    if name == 'levels':
-        kits.update(('ads', 'economy', 'quests', 'checkin'))
-    if name in ('runner', 'idle'):
-        kits.add('ads')
-    if name == 'idle':
-        kits.add('economy')
-    if 'iap' in kits or 'cloud' in kits:
-        kits.add('account')
-    if 'wheel' in kits and name != 'levels':
-        raise ValueError('The Spin Wheel recipe requires the Levels game.')
-    if kits - {'ads', 'economy', 'checkin', 'quests', 'account', 'cloud', 'iap', 'wheel'}:
-        raise ValueError('Unknown optional module')
-    return dict(game=name, gameId=game_id, platform=platform, modules=sorted(kits), unity='2022.3.62f3')
+def plan(*args, **kwargs):
+    # Public v1 Python compatibility. v2 callers use project_plan.
+    from create_sample import plan as legacy
+    return legacy(*args, **kwargs)
 
 
-def install_cookbook(project, write):
-    """Exercise the same code and prefab-binding menu as the first recipe."""
-    templates = ROOT / 'Tools/game_templates'
-    game = project / 'Assets/Game'
-    sample = game / 'Features/SpinWheel'
-    (sample / 'Scripts').mkdir(parents=True)
-    (sample / 'Prefabs').mkdir()
-    blocks = re.findall(r'```csharp\n(.*?)```', (ROOT / 'Docs/FEATURE_COOKBOOK.zh-CN.md').read_text(), re.S)
-    for path, code in zip([game / 'Core/Contracts/ISpinWheelService.cs', sample / 'Scripts/SpinWheelFeature.cs',
-                           sample / 'Scripts/SpinWheelPopupView.cs'], blocks):
-        write(path.relative_to(project), code)
-
-    def replace(path, before, after):
-        source = (game / path).read_text()
-        if source.count(before) != 1:
-            raise ValueError(f'Check recipe insertion point in {path}')
-        (game / path).write_text(source.replace(before, after))
-
-    anchor = 'new GameUIInstaller().Install(builder);'
-    replace('Bootstrap/GameLifetimeScope.cs', anchor, anchor + '\n' + blocks[3])
-    replace('Bootstrap/GameLifetimeScope.cs', 'using Game.Core;', 'using Game.Core;\nusing Game.Features.SpinWheel;')
-    replace('Core/Contracts/GameContracts.cs', 'UniTask OpenShopAsync(',
-            'UniTask OpenSpinWheelAsync(CancellationToken ct = default);\n        UniTask OpenShopAsync(')
-    replace('Bootstrap/GameFlowNavigator.cs', 'public UniTask OpenShopAsync(',
-            'public UniTask OpenSpinWheelAsync(CancellationToken ct = default) => '
-            '_ui.OpenAsync<Game.Features.SpinWheel.SpinWheelPopupPresenter>(ct).AsUniTask();\n        public UniTask OpenShopAsync(')
-    replace('Features/Home/Scripts/HomeView.cs', 'public Button ShopButton;',
-            'public Button WheelButton;\n        public Button ShopButton;')
-    replace('Features/Home/Scripts/HomePresenter.cs', '            if (View.ShopButton != null)\n',
-            '            if (View.WheelButton != null)\n'
-            '                View.WheelButton.OnClickAsObservable().Subscribe(_ => _navigator.OpenSpinWheelAsync(OpenToken).Forget()).AddTo(Bindings);\n'
-            '            if (View.ShopButton != null)\n')
-    replace('Bootstrap/ProceduralSampleAssetService.cs', '            view.ShopButton = CreateButton(',
-            '            view.WheelButton = CreateButton(content, "SPIN WHEEL", new Vector2(0, -705), new Color(0.45f, 0.32f, 0.85f), resolvedFont);\n'
-            '            view.ShopButton = CreateButton(')
-    write(GAME / 'Editor/CookbookPrefab.cs', (templates / 'CookbookPrefab.cs.in').read_text())
-    replace('Tests/PlayMode/StarterPlayTests.cs', 'using NUnit.Framework;',
-            'using Game.Features.SpinWheel;\nusing HCGF.Template.Economy;\nusing NUnit.Framework;')
-    replace('Tests/PlayMode/StarterPlayTests.cs', 'var shutdown = scope.ShutdownAsync();',
-            (templates / 'CookbookPlay.cs.in').read_text() + '\n                var shutdown = scope.ShutdownAsync();')
+def inputs(p):
+    yield from map(Path, ['ProjectSettings', 'Packages/manifest.json', 'Packages/packages-lock.json',
+                          'Packages/com.hcgf.framework', 'Assets/Packages', 'Assets/packages.config',
+                          'Assets/NuGet.config', 'Assets/link.xml', 'LICENSE', '.gitignore',
+                          'Assets/Settings/FrameworkSettings_App.asset', 'Assets/Settings/FrameworkSettings_MiniGame.asset'])
+    yield EDITOR / 'HCGF.Project.Editor.asmdef'
+    yield EDITOR / 'Platforms.meta'
+    if p['platform'] == 'Shared':
+        yield EDITOR / 'Platforms/PlatformSyncWindow.cs'
+    for item in ['Scenes/Boot.unity', 'Art/Fonts', 'Features/Startup', 'Features/Game.Features.asmdef',
+                 'Bootstrap/GameLifetimeScope.cs', 'Bootstrap/GameEntry.cs', 'Bootstrap/LocalAssets.cs',
+                 'Bootstrap/Game.Bootstrap.asmdef', 'Bootstrap/SelectionInstaller.cs',
+                 'Tests/PlayMode/Game.Tests.PlayMode.asmdef',
+                 'Tests/PlayMode/StarterPlayTests.cs', 'Tests/PlayMode/IsolatedGameTest.cs']:
+        yield GAME / item
+    for kit in p['kits']:
+        yield Path('Assets/Template/Modules') / kit
+    if p['configSource'] != 'none':
+        yield EDITOR / 'Config/ConfigManifestRefreshTool.cs'
+        for item in ['Core/Game.Core.asmdef', 'Bootstrap/GameConfigBootStep.cs', 'Bootstrap/StartupMessage.cs',
+                     'Data/ConfigManifest.asset.meta',
+                     'Core/Configs/Generated/ConfigManifest.cs.meta']:
+            yield GAME / item
+        for item in ['JSON', 'export_configs.py', 'registration.enabled']:
+            yield SOURCE / item
+        if p['configSource'] == 'excel':
+            for item in ['prepare_excel.py', 'Luban/Tools', 'Luban/luban_input.py', 'Luban/luban.conf']:
+                yield SOURCE / item
 
 
-def generate(destination, profile):
-    if Path(destination).is_symlink():
-        raise ValueError('Refusing a linked destination.')
-    if profile != plan(profile['game'], profile['gameId'], profile['modules'], profile['platform']):
-        raise ValueError('Invalid profile. Preview the configuration again.')
-    target = Path(destination).resolve()
-    if target.exists() or not target.parent.is_dir():
-        raise ValueError('Choose a new project directory in an existing folder.')
-    if ROOT in target.parents and ROOT / 'IsolatedProjects' not in target.parents:
-        raise ValueError('Create games outside the source Unity project or under IsolatedProjects.')
-    for parent in target.parents:
-        if parent != ROOT and (parent / 'ProjectSettings/ProjectVersion.txt').exists():
-            raise ValueError('Do not create a nested Unity project.')
-    name, game_id, kits = profile['game'], profile['gameId'], profile['modules']
-    model, presenter, view = PROFILES[name]
-    if name == 'levels':
-        source = Path('Sources/ConfigSource')
-        discover = runpy.run_path(str(ROOT / source / 'export_configs.py'))['inputs']
-        mode, inputs = discover(ROOT / source)
-        include_luban = (ROOT / source / 'Luban/luban_input.py').is_file()
-        if mode == 'excel' and not include_luban:
-            raise ValueError('Excel mode requires the bundled adapter')
-    target.mkdir()
+def files(profile):
+    for rel in inputs(profile):
+        path = ROOT / rel
+        if not path.exists() or path.resolve() != path:
+            raise ValueError('Missing or linked input: ' + str(rel))
+        candidates = path.rglob('*') if path.is_dir() else [path]
+        for child in candidates:
+            if child.is_symlink():
+                raise ValueError('Linked input: ' + str(child))
+            if child.is_file() and child.name not in ('.gitkeep', '.DS_Store') and '__pycache__' not in child.parts:
+                yield child.relative_to(ROOT)
+        if not rel.is_relative_to('Assets'):
+            continue
+        for entry in [rel, *rel.parents]:
+            if entry == Path('Assets'):
+                break
+            meta = Path(str(entry) + '.meta')
+            if (ROOT / meta).is_file():
+                if (ROOT / meta).is_symlink():
+                    raise ValueError('Linked metadata: ' + str(meta))
+                yield meta
+
+
+def preview(profile, target, *, current=False):
+    target = ROOT if current else new_folder(target)
+    preflight(profile)
+    paths = sorted(set(files(profile)))
+    digest = hashlib.sha256(json.dumps([profile, str(target)], sort_keys=True).encode())
+    templates = [TEMPLATES / (name + '.cs.in') for name in template_names(profile)]
+    if profile['simulations']:
+        templates.append(TEMPLATES / 'DevelopmentAdapterGuard.cs.in')
+    for f in [CATALOG, Path(__file__).resolve(), ROOT / 'Tools/game_plan.py', *templates, *(ROOT / r for r in paths)]:
+        if f.is_symlink():
+            raise ValueError('Refusing linked template: ' + str(f))
+        digest.update(str(f.relative_to(ROOT)).encode())
+        digest.update(hashlib.sha256(f.read_bytes()).digest())
+    folders = {str(r.parent) for r in paths if (r.is_relative_to(GAME) or r.is_relative_to(EDITOR)) and r.suffix != '.meta'}
+    if profile['configSource'] != 'none':
+        folders.update(['Assets/Game/Data/Configs', 'Assets/Game/Core/Configs/Generated', str(SOURCE)])
+    folders.add(str(EDITOR / 'Platforms'))
+    if profile['simulations']:
+        folders.add(str(EDITOR / 'Validation'))
+    folders.update('Assets/Template/Modules/' + k for k in profile['kits'])
+    folders.update(['Assets/Settings', 'Assets/Packages', 'Packages/com.hcgf.framework', 'ProjectSettings'])
+    if profile['configSource'] == 'excel':
+        folders.add('Sources/ConfigSource/Luban/Excels')
+    if profile['configSource'] == 'json':
+        folders.add('Sources/ConfigSource/JSON')
+    return dict(profile, token=digest.hexdigest(), folders=sorted(folders), output=str(target))
+
+
+def publish(stage, target):
+    # rename() alone can replace an empty directory created during generation on POSIX.
+    if os.name == 'nt':
+        stage.rename(target)
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    a, b = os.fsencode(stage), os.fsencode(target)
+    if sys.platform == 'darwin':
+        result = libc.renamex_np(a, b, 4)  # RENAME_EXCL
+    elif hasattr(libc, 'renameat2'):
+        result = libc.renameat2(-100, a, -100, b, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    else:
+        raise ValueError('Exclusive directory rename unavailable')
+    if result:
+        raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()), target)
+
+
+def template_names(p):
+    if p['platform'] != 'Shared':
+        yield 'ApplyTarget'
+    for key, name in [('account', 'DevelopmentAccountInstaller'), ('iap', 'DevelopmentStoreInstaller')]:
+        if key in p['resolvedModules']:
+            yield name
+
+
+def install(p):
+    enabled = p['resolvedModules']
+    rows = {m['id']: m for m in json.loads(CATALOG.read_text())['modules']}
+    statements = []
+    if 'remote' in enabled and 'config' not in enabled:
+        statements.append('builder.Register<HCGF.Config.RemoteConfigService>(Lifetime.Singleton).As<HCGF.Config.IRemoteConfigService>();')
+    for key in enabled:
+        installer = rows[key].get('installer')
+        if not installer:
+            continue
+        args = 'Settings.network' if key == 'network' else ''
+        statement = f'new {installer}({args}).Install(builder);'
+        if key in ('account', 'iap'):
+            statement = '#if UNITY_EDITOR || DEVELOPMENT_BUILD\n            ' + statement + '\n            #endif'
+        statements.append(statement)
+        if key == 'config':
+            statements.append('GameConfigBootStep.Register(builder, configManifest);')
+    code = (ROOT / GAME / 'Bootstrap/SelectionInstaller.cs').read_text()
+    code = code.replace('EnableAds = false', 'EnableAds = ' + str('ads' in enabled).lower())
+    if 'config' not in enabled:
+        code = re.sub(r'        \[SerializeField\].*\n', '', code).replace('configManifest.ResolveByLocation(location)', 'null')
+    anchor = '            new HCGF.Config.ConfigInstaller().Install(builder);\n            GameConfigBootStep.Register(builder, configManifest);\n'
+    if code.count(anchor) != 1:
+        raise ValueError('Check the neutral installation template')
+    return code.replace(anchor, ''.join('            ' + x + '\n' for x in statements))
+
+
+def export(project, config):
+    def run(script, *args):
+        result = subprocess.run([sys.executable, '-B', str(project / SOURCE / script), *args],
+                                cwd=project, capture_output=True, text=True, timeout=120)
+        if result.returncode:
+            raise ValueError((result.stderr or result.stdout)[-2500:])
+    run('export_configs.py')
+    if config == 'excel':
+        run('prepare_excel.py', '--to', 'excel')
+    run('export_configs.py', '--check')
+
+
+def prepare_platform(project, platform):
+    if platform == 'iOS':
+        # Xcode 27.1 rejects Unity 2022's default deployment target of 12.0.
+        settings = project / 'ProjectSettings/ProjectSettings.asset'
+        minimum = re.search(r'^  iOSTargetOSVersionString: (\d+)', settings.read_text(), re.M)
+        if minimum and int(minimum[1]) < 15:
+            settings.write_text(re.sub(r'^  iOSTargetOSVersionString: .*$', '  iOSTargetOSVersionString: 15.0',
+                                       settings.read_text(), flags=re.M))
+    if platform == 'Douyin':
+        # The provisioned SDK's ttsdk_tools.dll needs Newtonsoft.Json 13 on first import.
+        key, version = 'com.unity.nuget.newtonsoft-json', '3.2.1'
+        for file, value in [('manifest.json', version), ('packages-lock.json', dict(
+                version=version, depth=0, source='registry', dependencies={}, url='https://packages.unity.com'))]:
+            path = project / 'Packages' / file
+            document = json.loads(path.read_text())
+            if document['dependencies'].setdefault(key, value) != value:
+                raise ValueError('Review existing Douyin Newtonsoft dependency before generating.')
+            path.write_text(json.dumps(document, indent=2) + '\n')
+
+
+def write_game(project, profile):
+    for rel in sorted(set(files(profile))):
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, project / rel)
+    modules = profile['resolvedModules']
+    config = profile['configSource']
+    game = project / GAME
+    platform = profile['platform']
+    game_id = profile['gameId']
 
     def write(path, content):
-        file = target / path
-        file.parent.mkdir(exist_ok=True, parents=True)
-        file.write_text(content)
-        meta = Path(str(file) + '.meta')
-        if str(path).startswith('Assets/') and not meta.exists():
-            original = Path(str(ROOT / path) + '.meta')
-            if original.exists():
-                shutil.copy2(original, meta)
-            else:
-                meta.write_text('fileFormatVersion: 2\nguid: ' + uuid.uuid4().hex + '\n')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        meta = Path(str(path) + '.meta')
+        if not meta.exists():
+            meta.write_text('fileFormatVersion: 2\nguid: ' + uuid.uuid4().hex + '\n')
 
-    def copy(path):
-        src = ROOT / path
-        if src.is_symlink() or (src.is_dir() and any(f.is_symlink() for f in src.rglob('*'))):
-            raise ValueError('Refusing linked input ' + str(path))
-        dest = target / path
-        dest.parent.mkdir(exist_ok=True, parents=True)
-        if src.is_dir():
-            shutil.copytree(src, dest)
-        else:
-            shutil.copy2(src, dest)
-        if Path(str(src) + '.meta').is_file():
-            shutil.copy2(str(src) + '.meta', str(dest) + '.meta')
+    def replace(path, pattern, replacement):
+        text, n = re.subn(pattern, lambda _: replacement, path.read_text(), flags=re.M)
+        if n != 1:
+            raise ValueError('Unexpected template: ' + str(path))
+        path.write_text(text)
 
-    def runtime(path):
-        text = (ROOT / path).read_text()
-        if not text.startswith('#if UNITY_EDITOR\n') or not text.rstrip().endswith('#endif'):
-            raise ValueError('Expected editor sample wrapper: ' + str(path))
-        write(path, text.split('\n', 1)[1].rstrip()[:-len('#endif')])
-
-    for file in ['ProjectSettings', 'Packages/manifest.json', 'Packages/packages-lock.json',
-                 'Packages/com.hcgf.framework', 'Assets/Packages', 'Assets/packages.config',
-                 'Assets/NuGet.config', 'Assets/link.xml', 'Assets/Game/Scenes/Boot.unity',
-                 'Assets/Game/Art/Fonts', 'Assets/Game/Bootstrap/StarterViewLayout.cs', 'Assets/Game/Bootstrap/StarterDiagnostics.cs',
-                 'Assets/Game/Tests/PlayMode/IsolatedGameTest.cs', 'Assets/Game/Editor/StarterPrefabMenu.cs',
-                 'LICENSE', '.gitignore']:
-        copy(file)
-    ps = target / 'ProjectSettings/ProjectSettings.asset'
-    ps.write_text(re.sub(r'^  productName: .*$', '  productName: ' + game_id, ps.read_text(), flags=re.M))
+    replace(project / 'ProjectSettings/ProjectSettings.asset', r'^  productName: .*$', '  productName: ' + json.dumps(profile['displayName'], ensure_ascii=False))
+    prepare_platform(project, platform)
     salt = secrets.token_hex(32)
     for suffix in ('App', 'MiniGame'):
-        path = Path('Assets/Settings/FrameworkSettings_' + suffix + '.asset')
-        settings = (ROOT / path).read_text()
-        for key, value in [('gameId', game_id), ('integritySalt', salt)]:
-            settings, count = re.subn(r'^( +)' + key + r':.*$', r'\g<1>' + key + ': ' + value, settings, flags=re.M)
-            if count != 1:
-                raise ValueError('Unexpected settings schema for ' + key)
-        write(path, settings)
+        settings = project / f'Assets/Settings/FrameworkSettings_{suffix}.asset'
+        replace(settings, '^  gameId: .*$', '  gameId: ' + game_id)
+        replace(settings, '^    integritySalt: .*$', '    integritySalt: ' + salt)
 
-    ns = {'blank': 'Empty', 'counter': 'Counter', 'levels': 'Home'}.get(name, 'Samples')
-    if name == 'levels':
-        for path in ['Core', 'Features', 'Data']:
-            copy(GAME / path)
-        for path in sorted((ROOT / GAME / 'Bootstrap').glob('*.cs')):
-            if path.name not in ('StarterViewLayout.cs', 'GameLifetimeScope.cs', 'StarterDiagnostics.cs'):
-                copy(path.relative_to(ROOT))
-        copy(GAME / 'Editor/ConfigManifestRefreshTool.cs')
-        copy(source / 'export_configs.py')
-        if include_luban:
-            for file in ('prepare_excel.py', 'Luban/luban_input.py', 'Luban/Tools', 'Luban/luban.conf'):
-                copy(source / file)
-        for path in inputs:
-            copy(source / path)
-    elif name == 'blank':
-        for path in ('Bootstrap/EmptyLayout.cs', 'Features/Empty/Scripts/EmptyView.cs'):
-            write(GAME / path, (ROOT / 'Tools/game_templates' / (Path(path).name + '.in')).read_text())
+    if config != 'none':
+        export(project, config)
     else:
-        runtime(GAME / 'Bootstrap' / ('CounterLayout.cs' if name == 'counter' else 'BoardLayout.cs'))
-        for script in ([model, presenter, 'CounterView'] if name == 'counter' else [model, 'SampleBoardView']):
-            runtime(GAME / 'Features' / ns / 'Scripts' / (script + '.cs'))
-
-    installs, modules = [], []
-    if 'ads' in kits:
-        modules.append('Monetization')
-        installs += ['builder.Register<HCGF.Config.RemoteConfigService>(Lifetime.Singleton).As<HCGF.Config.IRemoteConfigService>();',
-                     'new HCGF.Template.Monetization.MonetizationInstaller().Install(builder);']
-    if 'economy' in kits:
-        modules.append('Economy')
-        installs.append('new HCGF.Template.Economy.EconomyInstaller().Install(builder);')
-    if 'checkin' in kits or 'quests' in kits:
-        modules.append('LiveOps')
-        for key, installer in [('checkin', 'CheckIn'), ('quests', 'Quest')]:
-            if key in kits:
-                installs.append(f'new HCGF.Template.LiveOps.{installer}Installer().Install(builder);')
-    if name == 'idle':
-        installs.append('builder.Register<MillService>(Lifetime.Singleton);')
-    if name == 'levels':
-        installs.clear()
-        modules.extend(['UI', 'Debug'])
-    extra_sources = []
-    if 'account' in kits:
-        if name != 'levels':
-            modules.append('Debug')
-            installs.append('new HCGF.Template.DebugTools.DebugToolsInstaller().Install(builder);')
-        extra_sources.append('DevelopmentAccountInstaller')
-        installs.extend([
-                         '#if UNITY_EDITOR || DEVELOPMENT_BUILD',
-                         'new DevelopmentAccountInstaller().Install(builder);'])
-        if 'iap' in kits:
-            if 'ads' not in kits:
-                copy('Assets/Template/Modules/Monetization/Entitlements')
-            extra_sources.append('DevelopmentStoreInstaller')
-            installs.append('new DevelopmentStoreInstaller().Install(builder);')
-        installs.extend(['#else', 'throw new System.InvalidOperationException("Replace the development adapters before release.");', '#endif'])
-    for module in modules:
-        copy('Assets/Template/Modules/' + module)
-
-    def assembly(path, references):
-        spec = json.loads((ROOT / path).read_text())
-        spec['references'] = sorted(set(references))
-        write(path, json.dumps(spec, indent=2) + '\n')
-    common = ['HCGF.Core', 'HCGF.UI', 'HCGF.Save', 'UniTask', 'VContainer', 'R3.Unity', 'UnityEngine.UI']
-    features = common + ['HCGF.Template.' + m for m in modules]
-    if name != 'levels':
-        assembly(GAME / 'Features/Game.Features.asmdef', features)
-    bootstrap = features + ['Game.Features', 'HCGF.Assets', 'HCGF.Bootstrap', 'HCGF.Bootstrap.Preset',
-                            'HCGF.Platform', 'HCGF.Config', 'HCGF.Session']
-    if name == 'levels':
-        bootstrap = json.loads((ROOT / GAME / 'Bootstrap/Game.Bootstrap.asmdef').read_text())['references']
-    if 'account' in kits:
-        bootstrap.extend(['HCGF.Cloud', 'HCGF.Network'])
-    if 'iap' in kits:
-        bootstrap.append('HCGF.Purchases')
-    if 'ads' in kits or 'iap' in kits:
-        bootstrap.append('HCGF.Template.Entitlements')
-    assembly(GAME / 'Bootstrap/Game.Bootstrap.asmdef', bootstrap)
-    editor_refs = ['Game.Core', 'Game.Features'] if name == 'levels' else []
-    assembly(GAME / 'Editor/Game.Editor.asmdef', editor_refs + ['HCGF.Editor', 'Game.Bootstrap', 'HCGF.UI', 'HCGF.Bootstrap',
-                                                  'HCGF.Bootstrap.Preset', 'UnityEngine.UI', 'VContainer'])
-    assembly(GAME / 'Tests/PlayMode/Game.Tests.PlayMode.asmdef', bootstrap + ['Game.Bootstrap','UnityEngine.TestRunner'])
-    fields = setup = ''
-    if name == 'merge':
-        fields = '        public enum MergeGoal { Sixteen = 16, ThirtyTwo = 32 }\n        [SerializeField, Tooltip("Win on 16 or 32. A saved 32 still wins at 16.")] private MergeGoal goal = MergeGoal.ThirtyTwo;'
-        setup = '            builder.RegisterBuildCallback(r => r.Resolve<MergeBoard>().SetGoal((int)goal));'
-    def indent(lines, n):
-        return '\n'.join(' ' * n + line for line in lines)
-    checks = CHECKS[name]
-    if 'iap' in kits:
-        checks += """
-var purchases = scope.Container.Resolve<HCGF.Purchases.PurchaseService>();
-var modelState = scope.Container.Resolve<HCGF.Template.Monetization.MonetizationModel>();
-if (pass == 0)
+        replace(game / 'Scenes/Boot.unity', r'^  configManifest: .*\n', '')
+        write(game / 'Bootstrap/StartupMessage.cs', '''namespace Game.Bootstrap
 {
-    var order = purchases.PurchaseAsync("remove_ads");
-    while (!order.Status.IsCompleted() && Time.realtimeSinceStartup < end) yield return null;
-    Assert.IsTrue(order.Status.IsCompleted());
-    Assert.IsTrue(order.GetAwaiter().GetResult().Succeeded);
+    public sealed class StartupMessage
+    {
+        public string Read() => "Framework ready";
+    }
 }
-purchases.AcceptNewPurchases = false;
-Assert.IsTrue(purchases.RecoverAsync().GetAwaiter().GetResult().Succeeded);
-Assert.IsTrue(modelState.HasNoAds.CurrentValue);
-Assert.AreEqual(1, modelState.TotalPurchases);"""
-    if 'cloud' in kits:
-        checks += """
-var context = scope.Container.Resolve<HCGF.Cloud.AccountSessionCoordinator>().CaptureRequest();
-var cloud = scope.Container.Resolve<HCGF.Cloud.ICloudSaveCoordinator>();
-var sync = cloud.SyncAsync(context);
-while (!sync.Status.IsCompleted() && Time.realtimeSinceStartup < end) yield return null;
-Assert.IsTrue(sync.Status.IsCompleted());
-Assert.AreEqual(HCGF.Cloud.CloudSyncStatus.Synchronized, sync.GetAwaiter().GetResult().Status);"""
-    platform = profile['platform']
-    values = dict(PLATFORM=platform, SWITCH=TARGETS[platform], NAME=name, NAMESPACE=ns, MODEL=model, PRESENTER=presenter, VIEW=view, FIELDS=fields,
-                  ADS=str('ads' in kits).lower(), INSTALL=indent(installs, 12), SETUP=setup,
-                  CLOUD='            new CloudSaveInstaller(backend).Install(builder);' if 'cloud' in kits else '',
-                  ASSERT=indent(checks.splitlines(), 16))
-    sources = ['Editor/ApplyTarget.cs', 'Tests/PlayMode/StarterPlayTests.cs']
-    if name == 'levels':
-        path = GAME / 'Bootstrap/GameLifetimeScope.cs'
-        text = (ROOT / path).read_text()
-        anchor = '            new GameFeatureInstaller().Install(builder);'
-        if text.count(anchor) != 1:
-            raise ValueError('Check the level-game installation point')
-        write(path, text.replace(anchor, anchor + '\n' + values['INSTALL']))
-    else:
-        sources.extend(['Bootstrap/GameLifetimeScope.cs', 'Bootstrap/StarterAssets.cs'])
-    for path in sources + ['Bootstrap/' + module + '.cs' for module in extra_sources]:
-        text = (ROOT / 'Tools/game_templates' / (Path(path).name + '.in')).read_text()
-        if not model:
-            text = text.replace('            builder.RegisterSaveable<@MODEL@>();\n', '')
-            text = text.replace('                var model = scope.Container.Resolve<@MODEL@>();\n', '')
-        write(GAME / path, re.sub(r'@([A-Z]+)@', lambda match: values[match.group(1)], text))
-    edit = model or ('HomePresenter' if name == 'levels' else 'EmptyView')
-    write('README.md', f'# {game_id}\n\nUnity 2022.3.62f3. Open Assets/Game/Scenes/Boot.unity and press Play.\n'
-          f'Edit Assets/Game/Features/{ns}/Scripts/{edit}.cs. Run StarterPlayTests to verify reload.\n'
-          f'Once build support is ready, choose HCGF → Apply {platform} Profile. Install mini-game SDKs separately.\n'
-          'Keep the game ID and save integrity salt stable. Replace simulated accounts, cloud and purchases before release.\n')
-    write('README.zh-CN.md', f'# {game_id}\n\n用 Unity 2022.3.62f3 打开 Assets/Game/Scenes/Boot.unity，点击 Play。\n'
-          f'玩法代码在 Assets/Game/Features/{ns}/Scripts/{edit}.cs。运行 StarterPlayTests 验证重启。\n'
-          f'准备好目标模块后选择 HCGF → Apply {platform} Profile。小游戏 SDK 必须分工程安装。\n'
-          '保持游戏 ID 和存档校验盐不变。账号、云存档和支付为本地模拟，发布前替换为正式适配器。\n')
-    if 'wheel' in kits:
-        install_cookbook(target, write)
-        for file, instructions in [('README.md', 'With Boot open, choose HCGF → Starter → Create Spin Wheel Prefab and save Boot before playing.'),
-                                   ('README.zh-CN.md', '首次运行前打开 Boot，选择 HCGF → Starter → Create Spin Wheel Prefab 并保存场景。')]:
-            with (target / file).open('a') as readme:
-                readme.write('\n' + instructions + '\n')
-    write('game-profile.json', json.dumps(profile, indent=2) + '\n')
+''')
+    for path in sorted(game.rglob('*.asmdef')):
+        spec = json.loads(path.read_text())
+        refs = set(spec['references'])
+        if config == 'none':
+            refs.difference_update(['HCGF.Config', 'Game.Core'])
+        if spec['name'] in ('Game.Bootstrap', 'Game.Tests.PlayMode'):
+            refs.update(profile['directAssemblies'])
+            if config != 'none':
+                refs.add('Game.Core')
+        if spec['name'] == 'Game.Features':
+            refs.update(a for a in profile['directAssemblies'] if not a.startswith('HCGF.Bootstrap'))
+            if config != 'none':
+                refs.add('Game.Core')
+        spec['references'] = sorted(refs)
+        path.write_text(json.dumps(spec, indent=2) + '\n')
+    write(game / 'Bootstrap/SelectionInstaller.cs', install(profile))
+    for name in template_names(profile):
+        source = (TEMPLATES / (name + '.cs.in')).read_text()
+        cloud = '            new CloudSaveInstaller(backend).Install(builder);' if 'cloud' in modules else ''
+        source = source.replace('@CLOUD@', cloud).replace('@PLATFORM@', platform).replace('@SWITCH@', TARGETS.get(platform, ''))
+        folder = project / EDITOR / 'Platforms' if name == 'ApplyTarget' else game / 'Bootstrap'
+        write(folder / (name + '.cs'), source)
+    if profile['simulations']:
+        (project / EDITOR / 'Validation.meta').write_text(
+            'fileFormatVersion: 2\nguid: 43a49f53d5a64cc685f4203b1eb583de\nfolderAsset: yes\n')
+        write(project / EDITOR / 'Validation/DevelopmentAdapterGuard.cs', (TEMPLATES / 'DevelopmentAdapterGuard.cs.in').read_text())
+    test = game / 'Tests/PlayMode/StarterPlayTests.cs'
+    checks = service_checks(modules)
+    replace(test, '^                var shutdown = scope.ShutdownAsync\\(\\);$', checks + '                var shutdown = scope.ShutdownAsync();')
+    summary = ', '.join(modules)
+    action = 'Sync to Target Platforms' if platform == 'Shared' else f'Apply {platform} Profile'
+    for filename, text in [('README.md', 'Open Assets/Game/Scenes/Boot.unity and press Play. Replace the startup window in GameEntry.cs. LocalAssets serves the startup view and bundled tables. Configure YooAsset before adding external assets. Keep the ID and save salt stable.'),
+                           ('README.zh-CN.md', '打开 Assets/Game/Scenes/Boot.unity 并运行。在 GameEntry.cs 替换启动窗口。LocalAssets 提供首屏与内置表，外部资源需配置 YooAsset。保留原游戏 ID 和存档盐。')]:
+        lines = ['# ' + profile['displayName'], text, f'Unity 2022.3.62f3 · HCGF → {action} · {config}', summary]
+        if config != 'none':
+            lines.append('`python3 Sources/ConfigSource/export_configs.py`')
+        (project / filename).write_text('\n\n'.join(lines + profile['simulations']) + '\n')
+    (project / 'game-profile.json').write_text(json.dumps(profile, indent=2) + '\n')
+    validate_files(project)
+
+
+def service_checks(modules):
+    checks = []
+    for key, interface in [('economy', 'Template.Economy.IEconomyService'), ('network', 'Network.IHttpService'),
+                           ('audio', 'Audio.IAudioService'), ('feedback', 'Template.UI.IToastService'),
+                           ('debug', 'Template.DebugTools.IDebugCommandRegistry'), ('ads', 'Template.Monetization.IMonetizationService'),
+                           ('iap', 'Purchases.PurchaseService'), ('account', 'Cloud.AccountSessionCoordinator'),
+                           ('cloud', 'Cloud.ICloudSaveCoordinator'), ('remote', 'Config.IRemoteConfigService')]:
+        if key in modules:
+            checks.append(f'Assert.IsNotNull(scope.Container.Resolve<HCGF.{interface}>());')
+    if 'config' in modules:
+        checks.append('Assert.IsTrue(scope.Container.Resolve<HCGF.Config.IConfigService>().IsLoaded);')
+    if 'quests' in modules or 'checkin' in modules:
+        for key, service in [('checkin', 'ICheckInService'), ('quests', 'IQuestService')]:
+            checks.append(f'Assert.AreEqual({str(key in modules).lower()}, scope.Container.TryResolve<HCGF.Template.LiveOps.{service}>(out _));')
+    return ''.join('                ' + line + '\n' for line in checks)
+
+
+def validate_files(project):
+    guids = set()
+    for meta in (project / 'Assets').rglob('*.meta'):
+        match = re.search(r'^guid: ([a-f0-9]{32})$', meta.read_text(), re.M)
+        if not match or match[1] in guids or not meta.with_suffix('').exists():
+            raise ValueError('Invalid, duplicate or orphaned metadata: ' + str(meta))
+        guids.add(match[1])
+    for rel in ['Assets/Game/Scenes/Boot.unity', 'Assets/Game/Data/ConfigManifest.asset', 'ProjectSettings/EditorBuildSettings.asset']:
+        if (project / rel).exists():
+            for guid in re.findall(r'guid: ([a-f0-9]{32})', (project / rel).read_text()):
+                if not guid.startswith('0000000000000000') and guid not in guids:
+                    raise ValueError(f'Missing reference {guid} in {rel}')
+
+
+def generate(destination, profile, token=None):
+    if 'schemaVersion' not in profile:
+        from create_sample import generate as legacy
+        return legacy(destination, profile)
+    target = new_folder(destination)
+    current = project_plan(profile['gameId'], profile['requestedModules'], profile['platform'],
+                           profile['configSource'], profile['displayName'])
+    if current != profile:
+        raise ValueError('Unknown template version or changed profile')
+    expected = preview(profile, target)['token']
+    if token is not None and expected != token:
+        raise ValueError('Inputs changed. Preview again.')
+    with tempfile.TemporaryDirectory(prefix='.hcgf-', dir=target.parent) as tmp:
+        stage = Path(tmp) / 'project'
+        write_game(stage, profile)
+        if expected != preview(profile, target)['token']:
+            raise ValueError('Inputs changed while generating. Preview again.')
+        publish(stage, target)
     return target
 
 
-if __name__ == '__main__':
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('game', choices=PROFILES)
-    cli.add_argument('game_id')
-    cli.add_argument('destination', type=Path, nargs='?')
-    cli.add_argument('--editor-output', action='store_true')
-    cli.add_argument('--module', action='append', default=[])
-    cli.add_argument('--platform', choices=TARGETS, default='Android')
-    cli.add_argument('--preview', action='store_true')
-    args = cli.parse_args()
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] in ('blank', 'levels', 'merge', 'counter', 'runner', 'idle'):
+        from create_sample import main as legacy
+        return legacy()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--id')
+    parser.add_argument('--name')
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--platform', default='Android', choices=TARGETS)
+    parser.add_argument('--config', default='json', choices=['json', 'excel', 'none'])
+    parser.add_argument('--module', action='append', default=[])
+    parser.add_argument('--preview', action='store_true')
+    parser.add_argument('--editor', action='store_true')
+    parser.add_argument('--resolve', action='store_true')
+    args = parser.parse_args()
     try:
-        selection = plan(args.game, args.game_id, args.module, args.platform)
-        if not args.preview:
-            dest = args.destination
-            if args.editor_output and os.environ.get('HCGF_NEW_GAME'):
-                dest = Path(os.environ['HCGF_NEW_GAME'])
-            if dest is None:
-                cli.error('Set a new project directory.')
-            generate(dest, selection)
-        print(json.dumps(selection))
-    except (ValueError, OSError) as error:
-        cli.error(str(error))
+        token = None
+        if args.editor:
+            request = json.loads(os.environ['HCGF_REQUEST'])
+            args.id, args.name, args.output = request['id'], request['name'], request['output']
+            args.platform, args.config, args.module = request['platform'], request['config'], request['modules']
+            token = request.get('token')
+            if not args.preview and not args.resolve and not token:
+                raise ValueError('Preview before creating')
+        if not args.id or not args.output:
+            parser.error('Provide --id and --output')
+        profile = project_plan(args.id, args.module, args.platform, args.config, args.name)
+        if args.resolve:
+            print(json.dumps(profile))
+            return
+        target = new_folder(args.output)
+        if args.preview:
+            print(json.dumps(preview(profile, target)))
+        else:
+            generate(target, profile, token)
+            print(json.dumps(profile))
+    except (ValueError, OSError, KeyError, subprocess.TimeoutExpired) as error:
+        parser.error(str(error))
+
+
+if __name__ == '__main__':
+    main()

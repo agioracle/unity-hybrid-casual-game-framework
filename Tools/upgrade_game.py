@@ -6,7 +6,8 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from create_game import ROOT, generate, plan
+from create_game import generate, plan, project_plan, publish
+from game_plan import destination as new_folder
 
 
 def upgrade(source, destination=None, cloud=False):
@@ -14,14 +15,27 @@ def upgrade(source, destination=None, cloud=False):
     if (source / 'Temp/UnityLockfile').exists():
         raise ValueError('Close the source editor before copying.')
     profile = json.loads((source / 'game-profile.json').read_text())
-    options = profile['modules']
-    if 'ads' not in options or 'account' in options:
+    if 'schemaVersion' in profile:
+        if profile['schemaVersion'] != 2 or profile.get('generatorVersion') != '2.0':
+            raise ValueError('Missing generator baseline. Merge manually.')
+        options = profile['requestedModules']
+        def rebuild(selection):
+            return project_plan(profile['gameId'], selection, profile['platform'],
+                                profile['configSource'], profile['displayName'])
+        installed = profile['resolvedModules']
+    else:
+        options = installed = profile['modules']
+        def rebuild(selection):
+            return plan(profile['game'], profile['gameId'], selection, profile['platform'])
+    if 'ads' not in installed or 'account' in installed:
         raise ValueError('Choose a generated offline ad game without account or purchases.')
-    original = plan(profile['game'], profile['gameId'], options, profile['platform'])
+    original = rebuild(options)
     if original != profile:
         raise ValueError('Unrecognized project profile.')
-    updated = plan(profile['game'], profile['gameId'], options + ['iap'] + (['cloud'] if cloud else []), profile['platform'])
+    updated = rebuild(options + ['iap'] + (['cloud'] if cloud else []))
     roots = ['Assets', 'Packages', 'ProjectSettings', 'Sources', 'README.md', 'README.zh-CN.md', 'LICENSE', '.gitignore']
+    if profile['platform'] == 'Shared':
+        roots.extend(['Tools', 'game-platforms.json'])
     for name in roots:
         path = source / name
         if path.is_symlink() or (path.is_dir() and any(p.is_symlink() for p in path.rglob('*'))):
@@ -39,7 +53,9 @@ def upgrade(source, destination=None, cloud=False):
             if not path.is_file():
                 continue
             rel = path.relative_to(after)
-            if rel.parts[:2] == ('Assets', 'Settings') or rel.parts[0] == 'ProjectSettings':
+            if profile['platform'] == 'Shared' and rel.name in ('README.md', 'README.zh-CN.md') and len(rel.parts) == 1:
+                continue  # In-place initialization retains the project's own documentation.
+            if rel.parts[:2] == ('Assets', 'Settings') or rel.parts[0] in ('ProjectSettings', 'Sources'):
                 continue
             old = before / rel
             user = source / rel
@@ -52,24 +68,22 @@ def upgrade(source, destination=None, cloud=False):
                 raise ValueError(f'New file would collide with {rel}')
             changes.append(str(rel))
         if destination is not None:
-            target = Path(destination).resolve()
-            if Path(destination).is_symlink() or source in target.parents or target.exists() or not target.parent.is_dir():
-                raise ValueError('Select a new directory outside the original game.')
-            if ROOT in target.parents and ROOT / 'IsolatedProjects' not in target.parents:
-                raise ValueError('Select a directory outside the framework.')
-            if any((p / 'ProjectSettings/ProjectVersion.txt').exists() for p in target.parents if p != ROOT):
-                raise ValueError('Do not nest Unity projects.')
-            target.mkdir()
-            for name in roots:
-                path = source / name
-                if path.is_dir():
-                    shutil.copytree(path, target / name)
-                elif path.is_file():
-                    shutil.copy2(path, target / name)
-            for rel in changes:
-                output = target / rel
-                output.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(after / rel, output)
+            target = new_folder(destination)
+            if source in target.parents:
+                raise ValueError('Choose a directory outside the original game.')
+            with tempfile.TemporaryDirectory(prefix='.upgrade-', dir=target.parent) as stage:
+                output = Path(stage) / 'project'
+                output.mkdir()
+                for name in roots:
+                    path = source / name
+                    if path.is_dir():
+                        shutil.copytree(path, output / name)
+                    elif path.is_file():
+                        shutil.copy2(path, output / name)
+                for rel in changes:
+                    (output / rel).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(after / rel, output / rel)
+                publish(output, target)
         return {'profile': updated, 'changes': changes, 'preview': destination is None}
 
 

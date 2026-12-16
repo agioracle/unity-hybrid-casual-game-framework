@@ -10,7 +10,7 @@ Copy-pasteable, production-grade recipes for the 5 most common Hybrid-Casual dev
 
 Suppose we are adding a **Lucky Spin (`SpinWheel`)** feature under `Assets/Game/Features/SpinWheel/` that can be opened from `HomePresenter` without coupling `Home` to `SpinWheel`.
 
-**Try the menu first**　Choose **HCGF → Create Game → Levels**, select Ads and check **Spin Wheel tutorial**. The new project includes the scripts below, a separate lobby button and a test. The shop stays available. Open Boot in the new project, choose **HCGF → Starter → Create Spin Wheel Prefab** and save the scene. Repeating this selects the existing asset. Press Play and choose SPIN WHEEL in the lobby. Follow the steps below for manual integration into the full game.
+Run `python3 Tools/create_sample.py levels com.example.wheel ../Wheel --module wheel`. The new project includes the scripts below, a separate lobby button and a test. The shop stays available. Open Boot in the new project, choose **HCGF → Starter → Create Spin Wheel Prefab** and save the scene. Repeating this selects the existing asset. Press Play and choose SPIN WHEEL in the lobby. Follow the steps below for manual integration into the full game.
 
 ### 1. Define Cross-Feature Contract in `Assets/Game/Core/` (`Game.Core`)
 ```csharp
@@ -294,11 +294,11 @@ _pool.TrimInactive();
 
 ## Recipe 4: Design Config Tables + Remote Config A/B Overrides
 
-[JSON and Excel migration](CONFIG_PIPELINE.md)
+[Configuration tables and localization guide](CONFIG_PIPELINE.md)
 
 1. Author source data in `Sources/ConfigSource/` (one format per game, JSON or Excel) — never commit `.xlsx` inside `Assets/`.
-2. Define fields and bindings in `Sources/ConfigSource/JSON/schema.json` or directly in the Excel workbooks. Run `python3 Sources/ConfigSource/export_configs.py` to generate DTOs, table data and `ConfigManifest.asset`, preserving existing Unity GUIDs. Never hand-edit outputs; keep query/game policies in partial classes in `Core/Configs/GameConfigQueries.cs`.
-3. Run `python3 Sources/ConfigSource/export_configs.py --check` for a non-writing drift check, also enforced by CI and the isolated runner. **`Game -> Refresh Config Manifest`** only reimports and checks generated bindings. Explicitly register new tables in `GameConfigBootStep` at `Order = BootOrder.Config - 1`.
+2. Define fields and bindings in `Sources/ConfigSource/JSON/schema.json` or directly in the Excel workbooks. The exporter generates DTOs, table data and `ConfigManifest.asset`, preserving existing Unity GUIDs. Never hand-edit outputs; keep query/game policies in partial classes in `Core/Configs/GameConfigQueries.cs`.
+3. Use **HCGF → Config → Export Configs** to export and verify Unity references. The CLI export command is `python3 Sources/ConfigSource/export_configs.py`. Use **Validate Configs** for a read-only check. CI runs `python3 Sources/ConfigSource/export_configs.py --check`. Modular games generate table registrations. In Classic Levels, register new tables explicitly in `GameConfigBootStep`.
 4. Layer `IRemoteConfigService` overrides over static table defaults for live tuning:
 
 ```csharp

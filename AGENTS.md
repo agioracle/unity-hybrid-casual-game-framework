@@ -59,6 +59,7 @@ Follow [Docs/PROJECT_STRUCTURE.md](Docs/PROJECT_STRUCTURE.md) strictly when crea
 - **`Sources/` (Outside `Assets/`)**:
   - `Sources/ConfigSource/`: Excel / Luban source spreadsheets & export scripts.
   - `Sources/ArtSource/`: Raw DCC files (`.psd`, `.blend`, `.max`, `.aep`, uncompressed master audio). Never place raw DCC files or Excel files inside `Assets/`.
+- **`Assets/Editor/`**: Project management tools in the Editor-only `HCGF.Project.Editor` assembly. Keep it independent of game and template assemblies. The host wizard and its tests live in `Creation/` until initialization. Platform tools, optional config export and build checks live here. Keep package-level build and validation APIs in `Packages/com.hcgf.framework/Editor/`. Douyin's `StarkBuilderSetting.asset` and its metadata belong only to the Douyin copy.
 - **`Assets/Game/`**:
   - `Bootstrap/`: Only `GameLifetimeScope` (subclassing `FrameworkLifetimeScope`), `GameEntry` (`IGameEntry`), `GameFlowNavigator` (`IGameFlowNavigator`), and boot registration steps (`GameConfigBootStep`).
   - `Core/`: Cross-feature contracts, shared events, and `Core/Configs/Generated/` (auto-generated C# config schemas — never hand-edit).
@@ -68,7 +69,7 @@ Follow [Docs/PROJECT_STRUCTURE.md](Docs/PROJECT_STRUCTURE.md) strictly when crea
   - `Scenes/Boot.unity`: **The ONLY scene checked in Unity `Build Settings`**. Must contain only `Main Camera` + `GameLifetimeScope`.
   - `Data/`: In-package config data (`Data/Configs/Tables/`, `Data/Configs/Localization/`, and `Data/ConfigManifest.asset`).
   - `Art/`: Unity-imported art sub-assets (`Models/`, `Materials/`, `Textures/`, `Audio/`) referenced by Prefabs/Scenes/Atlases via GUID (never loaded directly as YooAsset MainAssets).
-  - `Editor/`: Project-specific editor tools (`Game.Editor.asmdef`, Editor platform only).
+  - `Editor/`: Optional game-specific tools such as level and prefab editors (`Game.Editor.asmdef`, Editor platform only). Create this folder only when needed.
   - `Tests/`: `EditMode` unit tests and `PlayMode` integration tests (`Game.Tests.asmdef` / `Game.Tests.PlayMode.asmdef`).
 - **`Assets/Resources/` is STRICTLY FORBIDDEN**: Never place any asset in any `Resources/` folder; it bloats the `< 4 MB` mini-game main package and fails `MiniGameAssetValidator`.
 

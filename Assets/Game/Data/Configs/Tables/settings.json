@@ -1,0 +1,8 @@
+{
+  "settings": [
+    {
+      "id": "startup",
+      "textKey": "startup.ready"
+    }
+  ]
+}

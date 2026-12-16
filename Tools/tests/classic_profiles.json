@@ -1,0 +1,236 @@
+[
+  {
+    "profile": {
+      "game": "blank",
+      "gameId": "com.example.classic",
+      "platform": "Android",
+      "modules": [
+        "ads"
+      ],
+      "unity": "2022.3.62f3"
+    },
+    "sha256": {
+      "Assets/Editor/HCGF.Project.Editor.asmdef": "458f0710b6f40bb0f5ac655b56a22e31cd21238b6a3f370427273683af1570ec",
+      "Assets/Editor/Platforms/ApplyTarget.cs": "bb05b125ecadf81b0aa73f9946d9b7be870d4a6d8224fce5ae433604aa9b9519",
+      "Assets/Game/Bootstrap/EmptyLayout.cs": "326ee34ad5a9ab73045f770c86c1824d9c4ede016de7f76ab2d7a11e9ed4a3d8",
+      "Assets/Game/Bootstrap/Game.Bootstrap.asmdef": "b84b8eccc00c31cf0febea1c7a9ea736e896489374202200b2a5630cf73d55d9",
+      "Assets/Game/Bootstrap/GameLifetimeScope.cs": "a8864e3bbe6657be387c45a6485952b76edaf880760b447292ed7514ef7231d1",
+      "Assets/Game/Bootstrap/StarterAssets.cs": "41b8bdf43f19ed1235ef46ebbc0f2e662f9d9020732f59a1e6908b49642a51f4",
+      "Assets/Game/Bootstrap/StarterDiagnostics.cs": "550253762dac0c70aee3e4c9c16c1a5f4e68ed26b8b7decbbf61762a302364cb",
+      "Assets/Game/Bootstrap/StarterViewLayout.cs": "47f85d44b361e4a83fd99023f24a424af30caa7a49f8e0a66d812ca9fab6ee3f",
+      "Assets/Game/Editor/Game.Editor.asmdef": "d44e88c4b155531f9efb973bbffa27bda4266fa3519dc96b93562fbd484aebc0",
+      "Assets/Game/Editor/StarterPrefabMenu.cs": "bcbc3cc2e238186c7021358610c37f583ea5d0af10b5391b3dcefa74815b9319",
+      "Assets/Game/Features/Empty/Scripts/EmptyView.cs": "e8da633f37c0226f759b3fd546e6ae2ab52198a7c855cbc9798d0ccadaa28f18",
+      "Assets/Game/Features/Game.Features.asmdef": "54bf6abcbed40fbb4c6092b64f9a092dc7cdad6bdde5b03c15ec9ade8d694467",
+      "Assets/Game/Scenes/Boot.unity": "5febadc171fd5b60be4adbf6a0346bc9d2b2b39b5d012327ce273a111012feed",
+      "Assets/Game/Tests/PlayMode/Game.Tests.PlayMode.asmdef": "337b7263a65bda42977e959ae1bf746fed4574cc1b43b3bdc3d843c329dffff8",
+      "Assets/Game/Tests/PlayMode/IsolatedGameTest.cs": "a864b67efac396487eb7c51b1c6010de15cbcc396eff34c966c5458fc26d5158",
+      "Assets/Game/Tests/PlayMode/StarterPlayTests.cs": "a57a6591eee2b4776ef091ea3c280820392c45d9406e5c8abfb31f09beefadb9"
+    }
+  },
+  {
+    "profile": {
+      "game": "levels",
+      "gameId": "com.example.classic",
+      "platform": "Android",
+      "modules": [
+        "ads",
+        "checkin",
+        "economy",
+        "quests"
+      ],
+      "unity": "2022.3.62f3"
+    },
+    "sha256": {
+      "Assets/Editor/Config/ConfigManifestRefreshTool.cs": "1247068d44342ff111a668b2a128546f726ccca9fef51fd3ae3c4d476f5a552e",
+      "Assets/Editor/HCGF.Project.Editor.asmdef": "458f0710b6f40bb0f5ac655b56a22e31cd21238b6a3f370427273683af1570ec",
+      "Assets/Editor/Platforms/ApplyTarget.cs": "bb05b125ecadf81b0aa73f9946d9b7be870d4a6d8224fce5ae433604aa9b9519",
+      "Assets/Game/Bootstrap/BoardLayout.cs": "6a3ecb394e8f6e79f3cf27c16ca41aacbe1f9882c2fb46cc06f9834e5b3284a7",
+      "Assets/Game/Bootstrap/CounterEntry.cs": "cdc506c0ec121ef3a94e446bb2f90723ea78fc14d373ddfc83f71e20a2ed88fd",
+      "Assets/Game/Bootstrap/CounterLayout.cs": "292b2ac98c23629f9f41d618a82c06a7b6a60dc520ee0dd3cdc1955a2c3f734e",
+      "Assets/Game/Bootstrap/EditorSampleInstaller.cs": "8c916fbfbe60ae794ae00eadf76bc4f501a0b929f13b63aefa8b7ab25d30eae4",
+      "Assets/Game/Bootstrap/Game.Bootstrap.asmdef": "02a6fa4793b68721cf660637557d0ceb1e0192f426301fba6b1953a18a2b381a",
+      "Assets/Game/Bootstrap/GameConfigBootStep.cs": "68d42422a7d7d0fe36dea59d087082a43036e9ce36eba5a5ea047a642a868fb1",
+      "Assets/Game/Bootstrap/GameEconomyInstaller.cs": "11b1a2499c58c53f9644de54c0d8c53ffced484eab1151aeaaabee1c8393e856",
+      "Assets/Game/Bootstrap/GameEntry.cs": "1de26e3d7f91a665ae8a46c8b1c25d62b41396239d6f176fbf6c283d4096be17",
+      "Assets/Game/Bootstrap/GameFeatureInstaller.cs": "62d496f9cb5ca0104a9d3fc5107e835c8f8606e25cc725dbbbefd9ec461f8c20",
+      "Assets/Game/Bootstrap/GameFlowNavigator.cs": "20890fd2d332b45c725e500b98dea420239ba4303d99668c46fe05f5c088fe16",
+      "Assets/Game/Bootstrap/GameLifetimeScope.cs": "8c9b28c41b24637ce77ff59d24ac09f2e789e8e3345ab409b81a1690608e7585",
+      "Assets/Game/Bootstrap/GameUIInstaller.cs": "506f9e698d207fc622434adfdfe9d2cfc2606b3de38ae215255e333e02e891fb",
+      "Assets/Game/Bootstrap/ProceduralSampleAssetService.cs": "0877e2d9ace6a559d929a0fc6d7cdc186424f24a3d8bc223f47188707949fe61",
+      "Assets/Game/Bootstrap/StarterDiagnostics.cs": "550253762dac0c70aee3e4c9c16c1a5f4e68ed26b8b7decbbf61762a302364cb",
+      "Assets/Game/Bootstrap/StarterViewLayout.cs": "47f85d44b361e4a83fd99023f24a424af30caa7a49f8e0a66d812ca9fab6ee3f",
+      "Assets/Game/Core/Configs/GameConfigQueries.cs": "8f64ab6d66fe207558427d7b5e1df6cb834df9157e64987a862a8b6f054662cd",
+      "Assets/Game/Core/Configs/Generated/ConfigManifest.cs": "862fecfc4d758ecde5051e14917c8944dfd3b3d26c09277a71ce0d298657e929",
+      "Assets/Game/Core/Configs/Generated/GameConfigTables.cs": "7bb7b3227860e714e6ac61dc799130a7e0ca30cde4ac628b271314dd34cc3d8e",
+      "Assets/Game/Core/Contracts/GameContracts.cs": "723dcbbec9e99e905b776bd571611c9ba2b30dbf667e6f8399d5b05806f907cb",
+      "Assets/Game/Core/Game.Core.asmdef": "cb6498c4b39830bc030c5e0563f479001e8b075a4723da6481002196e4b7e0a1",
+      "Assets/Game/Editor/Game.Editor.asmdef": "0a3611d373b23870780eeab662ec24d4e45fe5382bcb19745b6bc8883957e03a",
+      "Assets/Game/Editor/StarterPrefabMenu.cs": "bcbc3cc2e238186c7021358610c37f583ea5d0af10b5391b3dcefa74815b9319",
+      "Assets/Game/Features/Counter/Scripts/CounterModel.cs": "edf02b73ce6284c069a01f3124378663796c05858505acbc9c6e500148be33bf",
+      "Assets/Game/Features/Counter/Scripts/CounterPresenter.cs": "21612824cebd9eabb4b0a259d1bd78501b0fd395204be0e6e2c2664ed71c698d",
+      "Assets/Game/Features/Counter/Scripts/CounterView.cs": "29869f9f8abbd7900b9b027edaeac37e4e8cd46cd41550d674ade9ddccf40e7a",
+      "Assets/Game/Features/Game.Features.asmdef": "e94cd39af6e34ea96d96dfce9ca898738110b6b15c1a9f6d530081a08e6a11d6",
+      "Assets/Game/Features/Gameplay/Game.Gameplay.asmdef": "7d0a45e93e3c75daf99e442c3f7443a018b39203584b324219cc853911a2aff7",
+      "Assets/Game/Features/Gameplay/Scripts/Core/CombatSession.cs": "cbcb1ad86abcbb7e90857e43a6cf835dc291e8e6a7e8f5cf3f7db75c8666b1bd",
+      "Assets/Game/Features/Gameplay/Scripts/Core/GameplayState.cs": "aed8e8e6f81ae635306d18ea86a2da6e9db1140adcaa11099751a84872248ed5",
+      "Assets/Game/Features/Gameplay/Scripts/Entities/FloatingDamageText.cs": "f93f4408534dff56e81d5cf1635aed64b4fa465ee8a6bc52a14a47ff9f8f9122",
+      "Assets/Game/Features/Gameplay/Scripts/Simulation/Forager.cs": "6777ea52cdc4cd34011fa418c243f4c890ea52881491b8de4343ef20481e740d",
+      "Assets/Game/Features/Gameplay/Scripts/Simulation/Game.Gameplay.Simulation.asmdef": "838c8373fe5fd229560604f9617105027497596a4fe08ac318e04be122e0f17d",
+      "Assets/Game/Features/Gameplay/Scripts/Simulation/LocalHistory.cs": "618e831a924d45943dc7d5a208ae04e60e74fe10172ac5d4a75eafdc172b69e7",
+      "Assets/Game/Features/Gameplay/Scripts/Simulation/RewindExample.cs": "d48e3129241fdd3120cb472b9a482806dab4203456371edf83ae57723278018b",
+      "Assets/Game/Features/Gameplay/Scripts/UI/GameplayHudPresenter.cs": "106046da61b6975060f89777bd6c59543a71661be100a84c95189e448c13dc7e",
+      "Assets/Game/Features/Gameplay/Scripts/UI/GameplayHudView.cs": "02d0cf4cfe05e35dcda4348a5d1ca1ab2b55d5a3ff8b2bcc1dc0e4543e75a010",
+      "Assets/Game/Features/Gameplay/Scripts/UI/GameplayPausePopupPresenter.cs": "f71f64589ef6af27975d1eb6784e622391ba1ee1da52bbc50fdfe6e2163efd17",
+      "Assets/Game/Features/Gameplay/Scripts/UI/GameplayPausePopupView.cs": "31455b9391db0ae0142464681c9675c37661ae58dbbeee5f04d54bddee292ab4",
+      "Assets/Game/Features/HeroUpgrade/Scripts/HeroUpgradeModel.cs": "41e84e600647412e05356643f534ac6846b3c356dbc6081ffa65a377e7a9bd41",
+      "Assets/Game/Features/Home/Scripts/HomePresenter.cs": "7bf088d5adb602c85232af77b3c2edfc51e20d5035fba647f50527adcad05c30",
+      "Assets/Game/Features/Home/Scripts/HomeState.cs": "b0eee3952e9f6454b33185281279b0836a525de2f4cfdf3ac5ad1eb8d7d53943",
+      "Assets/Game/Features/Home/Scripts/HomeView.cs": "08a1432d428ee18b916c36142ce0576a4173b1376c0dd5477883fd3e1fcbb1dd",
+      "Assets/Game/Features/LiveOps/Scripts/CheckInPopupPresenter.cs": "c4d57ff0b10b7418939e5a8b1f042efca92138b07fa1c4b2526c328ee7687ce2",
+      "Assets/Game/Features/LiveOps/Scripts/CheckInPopupView.cs": "e72794ec37b3a571ca2b4243bf4807509f840f7dd0744e6c1638933b3f06e9cc",
+      "Assets/Game/Features/LiveOps/Scripts/QuestPopupPresenter.cs": "8b92b11f3cc63f2d3e5c39f15910ba0b0d27cb33841b2e9d9b3c058641279bff",
+      "Assets/Game/Features/LiveOps/Scripts/QuestPopupView.cs": "5a89dd7e76e8434aa71bd54329f4ddf1efcd4ba60ac362ff7b218a5a6c70882a",
+      "Assets/Game/Features/Progression/Scripts/ProgressionFeature.cs": "b0c371cff0e606fc7d6144ff6d57cae395f8873cc707e8f66aea118d417f8516",
+      "Assets/Game/Features/Progression/Scripts/ResultRewardService.cs": "302cf2f4e1bef2cfae80191aa9df28dc5b3bb29404b3647d7dd0a3a28a49b4c4",
+      "Assets/Game/Features/Result/Scripts/ResultPopupPresenter.cs": "271d3a0ec43c5d32ec4d060e8a9c939080ceb02e16bd1eccfd9fc1a624c83c9a",
+      "Assets/Game/Features/Result/Scripts/ResultPopupView.cs": "07db8f06a4cf6baa666dcd494b3b594e43af9b28d066cf43a9d25089b01fd200",
+      "Assets/Game/Features/Result/Scripts/ResultState.cs": "3ce4c81f017dc8d2801a47e3bff5a5b28a7be1f1560d0d791638ba66d8be0e44",
+      "Assets/Game/Features/Samples/Scripts/MergeBoard.cs": "b94c30f211316bc040fa5b1bf51c796dba0234a2843f9b8cdbda34cb17d5dfed",
+      "Assets/Game/Features/Samples/Scripts/MillModel.cs": "b688477101753651b20064ef7423ba9e71d71817875384c1f44c6db8aa4a7773",
+      "Assets/Game/Features/Samples/Scripts/RelayRun.cs": "b111724025cd07f9ae0a6bd85ffd014f15d4507b623adf2483985a5a454296b1",
+      "Assets/Game/Features/Samples/Scripts/SampleBoardView.cs": "6d0a78186ef5a443b184904cc342a3dce5e7e3dea2d640aae290686cf578264b",
+      "Assets/Game/Features/Settings/Scripts/SettingsPopupPresenter.cs": "c32b7043cdf1348c2fd8e8ea72a8e6974243e584a16969c22dbd495e63d27ee5",
+      "Assets/Game/Features/Settings/Scripts/SettingsPopupView.cs": "6cda240d638326bc3381fe3d91febd48ee568b3624f135575578a710500521c3",
+      "Assets/Game/Features/Shop/Scripts/ShopPopupPresenter.cs": "221efa2f91bffa2da49b410186dd657a398f9bc52cb4e7ee35f84f6ebdd11b2c",
+      "Assets/Game/Features/Shop/Scripts/ShopPopupView.cs": "d5a7f6bb9d89d153ceadcbf9569b986b29a276e590a8bc6a03d23d04a41889ec",
+      "Assets/Game/Features/Shop/Scripts/ShopService.cs": "6579ce74f50414f75138f48f92ed02ea58f2cd375ec14ffbb18e0c05b3679c56",
+      "Assets/Game/Scenes/Boot.unity": "5febadc171fd5b60be4adbf6a0346bc9d2b2b39b5d012327ce273a111012feed",
+      "Assets/Game/Tests/PlayMode/Game.Tests.PlayMode.asmdef": "6df1cd1cb1fcf6d6ead70ee92ee4023825d6d642854eaf42ae833dcbc942f808",
+      "Assets/Game/Tests/PlayMode/IsolatedGameTest.cs": "a864b67efac396487eb7c51b1c6010de15cbcc396eff34c966c5458fc26d5158",
+      "Assets/Game/Tests/PlayMode/StarterPlayTests.cs": "0a40a93feb449d6b23c83babdddf740a1f43b077a1dab9b9a2176611093fcc57"
+    }
+  },
+  {
+    "profile": {
+      "game": "merge",
+      "gameId": "com.example.classic",
+      "platform": "Android",
+      "modules": [
+        "ads"
+      ],
+      "unity": "2022.3.62f3"
+    },
+    "sha256": {
+      "Assets/Editor/HCGF.Project.Editor.asmdef": "458f0710b6f40bb0f5ac655b56a22e31cd21238b6a3f370427273683af1570ec",
+      "Assets/Editor/Platforms/ApplyTarget.cs": "bb05b125ecadf81b0aa73f9946d9b7be870d4a6d8224fce5ae433604aa9b9519",
+      "Assets/Game/Bootstrap/BoardLayout.cs": "0c9f66be85dbb66a6c3f38f052596d16eb15892fe2527e2f98bf250a48a978db",
+      "Assets/Game/Bootstrap/Game.Bootstrap.asmdef": "b84b8eccc00c31cf0febea1c7a9ea736e896489374202200b2a5630cf73d55d9",
+      "Assets/Game/Bootstrap/GameLifetimeScope.cs": "c273801647175e79ecd7b3a080f16d58aeea6900938379778d4bf434fc8a447e",
+      "Assets/Game/Bootstrap/StarterAssets.cs": "41b8bdf43f19ed1235ef46ebbc0f2e662f9d9020732f59a1e6908b49642a51f4",
+      "Assets/Game/Bootstrap/StarterDiagnostics.cs": "550253762dac0c70aee3e4c9c16c1a5f4e68ed26b8b7decbbf61762a302364cb",
+      "Assets/Game/Bootstrap/StarterViewLayout.cs": "47f85d44b361e4a83fd99023f24a424af30caa7a49f8e0a66d812ca9fab6ee3f",
+      "Assets/Game/Editor/Game.Editor.asmdef": "d44e88c4b155531f9efb973bbffa27bda4266fa3519dc96b93562fbd484aebc0",
+      "Assets/Game/Editor/StarterPrefabMenu.cs": "bcbc3cc2e238186c7021358610c37f583ea5d0af10b5391b3dcefa74815b9319",
+      "Assets/Game/Features/Game.Features.asmdef": "54bf6abcbed40fbb4c6092b64f9a092dc7cdad6bdde5b03c15ec9ade8d694467",
+      "Assets/Game/Features/Samples/Scripts/MergeBoard.cs": "98916e32afe9ee75af72c1d3b605468a64a7fae13db9533b8fdda171820b2b1a",
+      "Assets/Game/Features/Samples/Scripts/SampleBoardView.cs": "a0fa84f2e85d2733fe467c713c524404b8b73bd08e2e37bcc693d9a871f88e61",
+      "Assets/Game/Scenes/Boot.unity": "5febadc171fd5b60be4adbf6a0346bc9d2b2b39b5d012327ce273a111012feed",
+      "Assets/Game/Tests/PlayMode/Game.Tests.PlayMode.asmdef": "337b7263a65bda42977e959ae1bf746fed4574cc1b43b3bdc3d843c329dffff8",
+      "Assets/Game/Tests/PlayMode/IsolatedGameTest.cs": "a864b67efac396487eb7c51b1c6010de15cbcc396eff34c966c5458fc26d5158",
+      "Assets/Game/Tests/PlayMode/StarterPlayTests.cs": "e1b4159ba677fc3820ebd500eea113ec4122e2551b2de55d9c6a15a91300be83"
+    }
+  },
+  {
+    "profile": {
+      "game": "runner",
+      "gameId": "com.example.classic",
+      "platform": "Android",
+      "modules": [
+        "ads"
+      ],
+      "unity": "2022.3.62f3"
+    },
+    "sha256": {
+      "Assets/Editor/HCGF.Project.Editor.asmdef": "458f0710b6f40bb0f5ac655b56a22e31cd21238b6a3f370427273683af1570ec",
+      "Assets/Editor/Platforms/ApplyTarget.cs": "bb05b125ecadf81b0aa73f9946d9b7be870d4a6d8224fce5ae433604aa9b9519",
+      "Assets/Game/Bootstrap/BoardLayout.cs": "0c9f66be85dbb66a6c3f38f052596d16eb15892fe2527e2f98bf250a48a978db",
+      "Assets/Game/Bootstrap/Game.Bootstrap.asmdef": "b84b8eccc00c31cf0febea1c7a9ea736e896489374202200b2a5630cf73d55d9",
+      "Assets/Game/Bootstrap/GameLifetimeScope.cs": "1386a9c766b35917e378310fecd928b6f78e5affa5bc20a413423327c9b4ff50",
+      "Assets/Game/Bootstrap/StarterAssets.cs": "41b8bdf43f19ed1235ef46ebbc0f2e662f9d9020732f59a1e6908b49642a51f4",
+      "Assets/Game/Bootstrap/StarterDiagnostics.cs": "550253762dac0c70aee3e4c9c16c1a5f4e68ed26b8b7decbbf61762a302364cb",
+      "Assets/Game/Bootstrap/StarterViewLayout.cs": "47f85d44b361e4a83fd99023f24a424af30caa7a49f8e0a66d812ca9fab6ee3f",
+      "Assets/Game/Editor/Game.Editor.asmdef": "d44e88c4b155531f9efb973bbffa27bda4266fa3519dc96b93562fbd484aebc0",
+      "Assets/Game/Editor/StarterPrefabMenu.cs": "bcbc3cc2e238186c7021358610c37f583ea5d0af10b5391b3dcefa74815b9319",
+      "Assets/Game/Features/Game.Features.asmdef": "54bf6abcbed40fbb4c6092b64f9a092dc7cdad6bdde5b03c15ec9ade8d694467",
+      "Assets/Game/Features/Samples/Scripts/RelayRun.cs": "33f17c8ab5311ebe19c3ae21b8265d23ad2733bcbc58fe705d114321774031ff",
+      "Assets/Game/Features/Samples/Scripts/SampleBoardView.cs": "a0fa84f2e85d2733fe467c713c524404b8b73bd08e2e37bcc693d9a871f88e61",
+      "Assets/Game/Scenes/Boot.unity": "5febadc171fd5b60be4adbf6a0346bc9d2b2b39b5d012327ce273a111012feed",
+      "Assets/Game/Tests/PlayMode/Game.Tests.PlayMode.asmdef": "337b7263a65bda42977e959ae1bf746fed4574cc1b43b3bdc3d843c329dffff8",
+      "Assets/Game/Tests/PlayMode/IsolatedGameTest.cs": "a864b67efac396487eb7c51b1c6010de15cbcc396eff34c966c5458fc26d5158",
+      "Assets/Game/Tests/PlayMode/StarterPlayTests.cs": "eb12b09a2579746bdaa7c7752555a6b533839b397626ef5e9a26bfcc5a9468e7"
+    }
+  },
+  {
+    "profile": {
+      "game": "idle",
+      "gameId": "com.example.classic",
+      "platform": "Android",
+      "modules": [
+        "ads",
+        "economy"
+      ],
+      "unity": "2022.3.62f3"
+    },
+    "sha256": {
+      "Assets/Editor/HCGF.Project.Editor.asmdef": "458f0710b6f40bb0f5ac655b56a22e31cd21238b6a3f370427273683af1570ec",
+      "Assets/Editor/Platforms/ApplyTarget.cs": "bb05b125ecadf81b0aa73f9946d9b7be870d4a6d8224fce5ae433604aa9b9519",
+      "Assets/Game/Bootstrap/BoardLayout.cs": "0c9f66be85dbb66a6c3f38f052596d16eb15892fe2527e2f98bf250a48a978db",
+      "Assets/Game/Bootstrap/Game.Bootstrap.asmdef": "7459ef82ec069ba9669f8c7fbf676b6db334d87673d81a5e96dd7411bccf05d2",
+      "Assets/Game/Bootstrap/GameLifetimeScope.cs": "08cca6a52eaa722df17c7b44e20c8796791c5190bb2da44718b9507e9511e385",
+      "Assets/Game/Bootstrap/StarterAssets.cs": "41b8bdf43f19ed1235ef46ebbc0f2e662f9d9020732f59a1e6908b49642a51f4",
+      "Assets/Game/Bootstrap/StarterDiagnostics.cs": "550253762dac0c70aee3e4c9c16c1a5f4e68ed26b8b7decbbf61762a302364cb",
+      "Assets/Game/Bootstrap/StarterViewLayout.cs": "47f85d44b361e4a83fd99023f24a424af30caa7a49f8e0a66d812ca9fab6ee3f",
+      "Assets/Game/Editor/Game.Editor.asmdef": "d44e88c4b155531f9efb973bbffa27bda4266fa3519dc96b93562fbd484aebc0",
+      "Assets/Game/Editor/StarterPrefabMenu.cs": "bcbc3cc2e238186c7021358610c37f583ea5d0af10b5391b3dcefa74815b9319",
+      "Assets/Game/Features/Game.Features.asmdef": "b0e2e36c97b5041f5f3d516184e89dbe1352485c5ed9829d8b9ff975b1430d34",
+      "Assets/Game/Features/Samples/Scripts/MillModel.cs": "25deb0190df4b9133c7a0d4f5a9f8d6309f14cbc19251bfa6eab9029eb587944",
+      "Assets/Game/Features/Samples/Scripts/SampleBoardView.cs": "a0fa84f2e85d2733fe467c713c524404b8b73bd08e2e37bcc693d9a871f88e61",
+      "Assets/Game/Scenes/Boot.unity": "5febadc171fd5b60be4adbf6a0346bc9d2b2b39b5d012327ce273a111012feed",
+      "Assets/Game/Tests/PlayMode/Game.Tests.PlayMode.asmdef": "46b82410252a65a25014c178841fee0b4c8889cd3c23dc406921e9428c9d05ac",
+      "Assets/Game/Tests/PlayMode/IsolatedGameTest.cs": "a864b67efac396487eb7c51b1c6010de15cbcc396eff34c966c5458fc26d5158",
+      "Assets/Game/Tests/PlayMode/StarterPlayTests.cs": "941bf7afd451623350fe563356ce0538b1560882ab3ae6afa1008b279498cbce"
+    }
+  },
+  {
+    "profile": {
+      "game": "counter",
+      "gameId": "com.example.classic",
+      "platform": "Android",
+      "modules": [
+        "ads"
+      ],
+      "unity": "2022.3.62f3"
+    },
+    "sha256": {
+      "Assets/Editor/HCGF.Project.Editor.asmdef": "458f0710b6f40bb0f5ac655b56a22e31cd21238b6a3f370427273683af1570ec",
+      "Assets/Editor/Platforms/ApplyTarget.cs": "bb05b125ecadf81b0aa73f9946d9b7be870d4a6d8224fce5ae433604aa9b9519",
+      "Assets/Game/Bootstrap/CounterLayout.cs": "194a249b2a2e3adac7f1887c12e4cb396175059ae4a21ad781fa48c14d2c6ce0",
+      "Assets/Game/Bootstrap/Game.Bootstrap.asmdef": "b84b8eccc00c31cf0febea1c7a9ea736e896489374202200b2a5630cf73d55d9",
+      "Assets/Game/Bootstrap/GameLifetimeScope.cs": "2fd15a13ee70a1c98c72fe109c829e1769e44241d94b40e02addbf28870ad50c",
+      "Assets/Game/Bootstrap/StarterAssets.cs": "41b8bdf43f19ed1235ef46ebbc0f2e662f9d9020732f59a1e6908b49642a51f4",
+      "Assets/Game/Bootstrap/StarterDiagnostics.cs": "550253762dac0c70aee3e4c9c16c1a5f4e68ed26b8b7decbbf61762a302364cb",
+      "Assets/Game/Bootstrap/StarterViewLayout.cs": "47f85d44b361e4a83fd99023f24a424af30caa7a49f8e0a66d812ca9fab6ee3f",
+      "Assets/Game/Editor/Game.Editor.asmdef": "d44e88c4b155531f9efb973bbffa27bda4266fa3519dc96b93562fbd484aebc0",
+      "Assets/Game/Editor/StarterPrefabMenu.cs": "bcbc3cc2e238186c7021358610c37f583ea5d0af10b5391b3dcefa74815b9319",
+      "Assets/Game/Features/Counter/Scripts/CounterModel.cs": "b13e4d5227646df58079fde946682237d39d15fa9a0181928ab1cdd29fbc46c2",
+      "Assets/Game/Features/Counter/Scripts/CounterPresenter.cs": "374e0eb2fa53ed076fc06daa99a5f002d530d7784cbe0f82eb17368e60d952b1",
+      "Assets/Game/Features/Counter/Scripts/CounterView.cs": "16f82595ffb55ce8fa31b7744634ea11289ce70f555d835718784c8bd9d2f7b9",
+      "Assets/Game/Features/Game.Features.asmdef": "54bf6abcbed40fbb4c6092b64f9a092dc7cdad6bdde5b03c15ec9ade8d694467",
+      "Assets/Game/Scenes/Boot.unity": "5febadc171fd5b60be4adbf6a0346bc9d2b2b39b5d012327ce273a111012feed",
+      "Assets/Game/Tests/PlayMode/Game.Tests.PlayMode.asmdef": "337b7263a65bda42977e959ae1bf746fed4574cc1b43b3bdc3d843c329dffff8",
+      "Assets/Game/Tests/PlayMode/IsolatedGameTest.cs": "a864b67efac396487eb7c51b1c6010de15cbcc396eff34c966c5458fc26d5158",
+      "Assets/Game/Tests/PlayMode/StarterPlayTests.cs": "1eee5f106685fd1140457ae83d7e3279e8423687da412c321b6195220a96c3b3"
+    }
+  }
+]

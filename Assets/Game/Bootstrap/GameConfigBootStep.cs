@@ -40,20 +40,7 @@ namespace Game.Bootstrap
 
         public UniTask ExecuteAsync(IProgress<float> progress, CancellationToken cancellationToken)
         {
-            if (_manifest != null)
-            {
-                if (_manifest.levelsJson != null)
-                    _configs.Register(ConfigManifest.LevelsLocation, LevelConfigTable.Parse);
-                if (_manifest.shopJson != null)
-                    _configs.Register(ConfigManifest.ShopLocation, ShopConfigTable.Parse);
-                if (_manifest.previewsJson != null)
-                    _configs.Register(ConfigManifest.PreviewsLocation, RewardPreviewTable.Parse);
-                if (_manifest.locEnJson != null)
-                    _loc.LoadLanguageTable("en", LocalizationTableDto.ParseToDictionary(_manifest.locEnJson));
-                if (_manifest.locZhJson != null)
-                    _loc.LoadLanguageTable("zh", LocalizationTableDto.ParseToDictionary(_manifest.locZhJson));
-            }
-
+            _manifest.Register(_configs, _loc);
             progress?.Report(1f);
             return UniTask.CompletedTask;
         }

@@ -84,26 +84,38 @@ def files_under(root, relative):
     return result
 
 
-def make_plan(root, targets):
+def sync_root(root, relative):
+    # The platform fixtures exercise the full game, never the neutral authoring host.
+    if Path(relative).is_relative_to('Assets/Game') and (root / 'Samples/Classic').is_dir():
+        return root / 'Samples/Classic'
+    return root
+
+
+def make_plan(root, targets, keep_settings=False):
     projects = {t: preflight(root, t) for t in targets}
     changes = []
     for target, project in projects.items():
         for relative in SYNC_PATHS:
-            source = files_under(root, relative)
+            base = sync_root(root, relative)
+            source = files_under(base, relative)
             dest = files_under(project, relative)
-            if not source and not (root / relative).exists():
+            if not source and not (base / relative).exists():
                 raise Blocked(f'Required sync source missing: {relative}')
             for path in sorted(source.keys() | dest.keys()):
+                if keep_settings and path in ('Assets/Settings/FrameworkSettings_App.asset',
+                                              'Assets/Settings/FrameworkSettings_MiniGame.asset') and path in dest:
+                    continue
                 if source.get(path) != dest.get(path):
                     changes.append({'target': target, 'path': path, 'before': dest.get(path), 'after': source.get(path)})
-    return {'version': 1, 'root': str(root), 'targets': targets, 'changes': changes}
+    return {'version': 1, 'root': str(root), 'targets': targets, 'changes': changes,
+            **({'keepSettings': True} if keep_settings else {})}
 
 
 def apply_plan(root, plan):
     if plan.get('version') != 1 or plan.get('root') != str(root):
         raise Blocked('Wrong sync plan version/root.')
     # Recompute the entire plan before any write, catching changed sources and independent target edits.
-    if make_plan(root, plan['targets']) != plan:
+    if make_plan(root, plan['targets'], plan.get('keepSettings', False)) != plan:
         raise Blocked('Sync inputs changed since review. Create and review a new plan.')
     backup = root / 'IsolatedProjects/VerificationLogs' / ('sync-' + str(time.time_ns()))
     backup.mkdir(parents=True)
@@ -120,7 +132,7 @@ def apply_plan(root, plan):
             dest.unlink()
         else:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(root / change['path'], dest)
+            shutil.copy2(sync_root(root, change['path']) / change['path'], dest)
     print(f'Applied {len(plan["changes"])} reviewed changes; backups: {backup}')
 
 
@@ -203,6 +215,24 @@ def run_process(command, output, timeout_seconds):
             process.kill()
             process.wait()
         raise
+
+
+def fresh_export_root(root, targets):
+    """Preserve SDK workspaces and previous builds, without inheriting incremental WASM."""
+    base = root / 'IsolatedProjects/VerificationLogs' / ('clean-' + str(time.time_ns()))
+    base.mkdir(parents=True)
+    shutil.copytree(root / 'Packages/com.hcgf.framework', base / 'Packages/com.hcgf.framework')
+    for target in targets:
+        project = preflight(root, target)
+        isolated = base / 'IsolatedProjects' / TARGETS[target]
+        for folder in ('Assets', 'Packages', 'ProjectSettings', 'Library/PackageCache'):
+            source = project / folder
+            if folder == 'Library/PackageCache' and not source.exists():
+                continue
+            if source.is_symlink() or any(p.is_symlink() for p in source.rglob('*')):
+                raise Blocked('Refusing links in isolated build inputs: ' + folder)
+            shutil.copytree(source, isolated / folder)
+    return base
 
 
 def run_exports(root, targets, unity, timeout_seconds=1800):
@@ -304,6 +334,8 @@ def main():
     parser.add_argument('action', choices=['check', 'plan-sync', 'apply-sync', 'test', 'validate', 'export'])
     parser.add_argument('--target', choices=['all', *TARGETS], default='all')
     parser.add_argument('--plan', type=Path)
+    parser.add_argument('--keep-settings', action='store_true', help='Preserve existing isolated SDK settings and salts when planning sync.')
+    parser.add_argument('--fresh', action='store_true', help='Export in new isolated directories without incremental build artifacts.')
     parser.add_argument('--suite', choices=['all', 'EditMode', 'PlayMode'], default='all')
     parser.add_argument('--filter')
     parser.add_argument('--timeout-seconds', type=float, default=1800, help='Positive per-Unity-process deadline (default: 1800)')
@@ -314,6 +346,10 @@ def main():
     targets = list(TARGETS) if args.target == 'all' else [args.target]
     try:
         if args.action in ('test', 'validate', 'export'):
+            import runpy
+            check = runpy.run_path(str(ROOT / 'Sources/ConfigSource/export_configs.py'))['generate']
+            if check(ROOT / 'Samples/Classic', check=True):
+                raise Blocked('Classic configuration has drifted.')
             generated = subprocess.run([sys.executable, str(ROOT / 'Sources/ConfigSource/export_configs.py'), '--check'], capture_output=True, text=True)
             if generated.returncode:
                 raise Blocked('Generated configs are invalid or have drifted. Run Sources/ConfigSource/export_configs.py --check for details.')
@@ -321,7 +357,7 @@ def main():
             for t in targets:
                 print(f'Passed preflight: {preflight(ROOT, t)}')
         elif args.action == 'plan-sync':
-            plan = make_plan(ROOT, targets)
+            plan = make_plan(ROOT, targets, args.keep_settings)
             if args.plan:
                 args.plan.write_text(json.dumps(plan, indent=2) + '\n')
             print(json.dumps(plan, indent=2))
@@ -330,7 +366,8 @@ def main():
                 parser.error('--plan is required for apply-sync')
             apply_plan(ROOT, json.loads(args.plan.read_text()))
         elif args.action == 'export':
-            return run_exports(ROOT, targets, args.unity, args.timeout_seconds)
+            base = fresh_export_root(ROOT, targets) if args.fresh else ROOT
+            return run_exports(base, targets, args.unity, args.timeout_seconds)
         else:
             suites = ['Assets'] if args.action == 'validate' else (['EditMode', 'PlayMode'] if args.suite == 'all' else [args.suite])
             return run_tests(ROOT, targets, suites, args.unity, args.filter, args.timeout_seconds)

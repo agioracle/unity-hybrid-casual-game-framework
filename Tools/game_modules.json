@@ -1,0 +1,26 @@
+{
+  "modules": [
+    {"id":"core","title":"Core & Bootstrap","group":"Required","assemblies":["HCGF.Core","HCGF.Bootstrap","HCGF.Bootstrap.Preset"]},
+    {"id":"platform","title":"Platform","group":"Required","assemblies":["HCGF.Platform"]},
+    {"id":"session","title":"Local player session","group":"Required","assemblies":["HCGF.Session"]},
+    {"id":"save","title":"Local save","group":"Required","assemblies":["HCGF.Save"]},
+    {"id":"assets","title":"Assets & pools","group":"Required","assemblies":["HCGF.Assets"]},
+    {"id":"ui","title":"UI & safe area","group":"Required","assemblies":["HCGF.UI"]},
+    {"id":"config","title":"Tables & localization","group":"Internal","assemblies":["HCGF.Config"],"installer":"HCGF.Config.ConfigInstaller","requires":["remote"]},
+    {"id":"remote","title":"Remote config service","group":"Internal","assemblies":["HCGF.Config"]},
+    {"id":"entitlements","title":"Purchase entitlements","group":"Internal","assemblies":["HCGF.Template.Entitlements"]},
+    {"id":"economy","title":"Economy & inventory","group":"Game features","description":"Balances, spending and regeneration. Supply your own items.","assemblies":["HCGF.Template.Economy"],"installer":"HCGF.Template.Economy.EconomyInstaller"},
+    {"id":"checkin","title":"Daily check-in","group":"Game features","description":"Claim state only. Define your own rewards.","assemblies":["HCGF.Template.LiveOps"],"installer":"HCGF.Template.LiveOps.CheckInInstaller"},
+    {"id":"quests","title":"Quests","group":"Game features","description":"Progress and claims without a quest screen.","assemblies":["HCGF.Template.LiveOps"],"installer":"HCGF.Template.LiveOps.QuestInstaller"},
+    {"id":"feedback","title":"Toast & flying rewards","group":"Game features","description":"UI services. Supply presentation prefabs for custom visuals.","assemblies":["HCGF.Template.UI"],"installer":"HCGF.Template.UI.TemplateUIInstaller"},
+    {"id":"ads","title":"Advertising","group":"Monetization","description":"Rewarded and interstitial ads. No login required.","assemblies":["HCGF.Template.Monetization"],"requires":["remote","entitlements"],"installer":"HCGF.Template.Monetization.MonetizationInstaller","simulation":"Replace the mock ad provider before release."},
+    {"id":"iap","title":"In-app purchases","group":"Monetization","description":"Orders and recovery with a development account.","assemblies":["HCGF.Purchases"],"requires":["account","entitlements"],"installer":"DevelopmentStoreInstaller","simulation":"Replace the simulated store and verification before release."},
+    {"id":"account","title":"Account","group":"Online services","description":"Local test login and guest import. No cross-platform linking.","assemblies":["HCGF.Cloud","HCGF.Network"],"requires":["debug"],"installer":"DevelopmentAccountInstaller","simulation":"Replace the local account and guest migration backend."},
+    {"id":"cloud","title":"Cloud save","group":"Online services","description":"Sync ordinary progress within one platform.","assemblies":["HCGF.Cloud"],"requires":["account","network"],"simulation":"Replace the local cloud transport before release."},
+    {"id":"network","title":"HTTP networking","group":"Advanced","description":"UnityWebRequest client. Configure endpoints in your game.","assemblies":["HCGF.Network"],"installer":"HCGF.Network.NetworkInstaller"},
+    {"id":"audio","title":"Audio","group":"Advanced","description":"Music and effects services. Configure asset addresses before use.","assemblies":["HCGF.Audio"],"installer":"HCGF.Audio.AudioInstaller"},
+    {"id":"debug","title":"Debug tools","group":"Advanced","description":"Development commands, FPS and memory overlay.","assemblies":["HCGF.Template.Debug"],"installer":"HCGF.Template.DebugTools.DebugToolsInstaller"},
+    {"id":"utility-ai","title":"Utility AI","group":"Advanced","description":"Scoring API for game features. No automatic runtime service.","assemblies":["HCGF.UtilityAI"],"library":true},
+    {"id":"rewind","title":"Rewind","group":"Advanced","description":"Timeline API for game features. Supply frame data.","assemblies":["HCGF.Rewind"],"library":true}
+  ]
+}

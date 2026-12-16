@@ -19,6 +19,25 @@ class VerificationTests(unittest.TestCase):
         (self.project / 'ProjectSettings/ProjectVersion.txt').write_text('m_EditorVersion: '+v.VERSION+'\n')
         (self.project / 'Assets/WX-WASM-SDK-V2').mkdir(parents=True)
 
+    def test_classic_sync_uses_game_fixture_and_respects_local_settings(self):
+        fixture = self.root / 'Samples/Classic/Assets/Game'
+        fixture.mkdir(parents=True)
+        (fixture / 'classic.cs').write_text('fixture')
+        (self.root / 'Assets/Game').mkdir(parents=True)
+        (self.root / 'Assets/Game/host.cs').write_text('host')
+        settings = 'Assets/Settings/FrameworkSettings_App.asset'
+        for directory, value in [(self.root, 'default'), (self.project, 'provisioned')]:
+            (directory / settings).parent.mkdir(parents=True)
+            (directory / settings).write_text(value)
+        with patch.object(v, 'SYNC_PATHS', ['Assets/Game', 'Assets/Settings']), patch.object(v, 'preflight', return_value=self.project):
+            full = v.make_plan(self.root, ['wechat'])
+            self.assertIn(settings, [x['path'] for x in full['changes']])
+            plan = v.make_plan(self.root, ['wechat'], keep_settings=True)
+            self.assertEqual(['Assets/Game/classic.cs'], [x['path'] for x in plan['changes']])
+            v.apply_plan(self.root, plan)
+            self.assertEqual('provisioned', (self.project / settings).read_text())
+            self.assertEqual('fixture', (self.project / 'Assets/Game/classic.cs').read_text())
+
     def test_missing_required_project_is_blocked(self):
         with self.assertRaises(v.Blocked): v.preflight(self.root, 'douyin', False)
 

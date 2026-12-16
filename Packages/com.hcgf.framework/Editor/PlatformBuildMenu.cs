@@ -27,7 +27,6 @@ namespace HCGF.Editor
             EditorApplication.delayCall += SyncInstalledSdkDefines;
         }
 
-        [MenuItem("HCGF/Switch Profile/Native App (Android)", priority = 10)]
         public static void SwitchToAndroidApp()
         {
             EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Android, BuildTarget.Android);
@@ -38,7 +37,6 @@ namespace HCGF.Editor
             Debug.Log("[HCGF] Switched profile -> Android Native App (IL2CPP + ARM64).");
         }
 
-        [MenuItem("HCGF/Switch Profile/Native App (iOS)", priority = 11)]
         public static void SwitchToIosApp()
         {
             EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.iOS, BuildTarget.iOS);
@@ -47,7 +45,6 @@ namespace HCGF.Editor
             Debug.Log("[HCGF] Switched profile -> iOS Native App.");
         }
 
-        [MenuItem("HCGF/Switch Profile/WeChat Mini Game (WebGL)", priority = 20)]
         public static void SwitchToWeChatMiniGame()
         {
             DetectInstalledMiniGameSdks(out var hasWeChatSdk, out var hasDouyinSdk);
@@ -58,7 +55,6 @@ namespace HCGF.Editor
             Debug.Log($"[HCGF] Switched profile -> WeChat Mini Game (SDK detected={hasWeChatSdk}).");
         }
 
-        [MenuItem("HCGF/Switch Profile/Douyin Mini Game (WebGL)", priority = 21)]
         public static void SwitchToDouyinMiniGame()
         {
             DetectInstalledMiniGameSdks(out var hasWeChatSdk, out var hasDouyinSdk);

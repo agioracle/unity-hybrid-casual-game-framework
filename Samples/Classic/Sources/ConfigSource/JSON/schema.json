@@ -1,0 +1,211 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "name": "LevelConfigEntry",
+      "fields": [
+        {
+          "name": "level",
+          "type": "int",
+          "default": 1,
+          "description": "关卡编号"
+        },
+        {
+          "name": "bossNameKey",
+          "type": "string",
+          "default": "boss.slime",
+          "description": "首领名称本地化键"
+        },
+        {
+          "name": "bossHp",
+          "type": "int",
+          "default": 85,
+          "description": "首领生命值"
+        },
+        {
+          "name": "timeLimitSeconds",
+          "type": "float",
+          "default": 15,
+          "description": "限时（秒）"
+        },
+        {
+          "name": "rewardCoins",
+          "type": "long",
+          "default": 50,
+          "description": "通关奖励金币数"
+        }
+      ]
+    },
+    {
+      "name": "ShopOfferConfig",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "default": "",
+          "description": "商品编号"
+        },
+        {
+          "name": "titleKey",
+          "type": "string",
+          "default": "",
+          "description": "标题本地化键"
+        },
+        {
+          "name": "costItemId",
+          "type": "string",
+          "default": "",
+          "description": "消耗道具编号"
+        },
+        {
+          "name": "costAmount",
+          "type": "long",
+          "default": 0,
+          "description": "消耗数量"
+        },
+        {
+          "name": "rewardItemId",
+          "type": "string",
+          "default": "",
+          "description": "奖励道具编号"
+        },
+        {
+          "name": "rewardAmount",
+          "type": "long",
+          "default": 0,
+          "description": "奖励数量"
+        },
+        {
+          "name": "isNoAdsIap",
+          "type": "bool",
+          "default": false,
+          "description": "是否为免广告内购"
+        },
+        {
+          "name": "isFree",
+          "type": "bool",
+          "default": false,
+          "description": "是否免费"
+        }
+      ]
+    },
+    {
+      "name": "LocalizationEntryDto",
+      "fields": [
+        {
+          "name": "key",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "PreviewItem",
+      "fields": [
+        {
+          "name": "itemId",
+          "type": "string",
+          "default": "",
+          "description": "道具编号"
+        },
+        {
+          "name": "amount",
+          "type": "long",
+          "default": 0,
+          "description": "道具数量"
+        }
+      ]
+    },
+    {
+      "name": "RewardPreview",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "default": "",
+          "description": "预览编号"
+        },
+        {
+          "name": "level",
+          "type": "int",
+          "default": 1,
+          "ref": "LevelConfigTable",
+          "description": "关联关卡编号"
+        },
+        {
+          "name": "kind",
+          "type": "PreviewKind",
+          "default": "Standard",
+          "description": "预览类型"
+        },
+        {
+          "name": "items",
+          "type": "PreviewItem[]",
+          "description": "道具编号,数量（多项用 | 分隔）"
+        }
+      ]
+    }
+  ],
+  "tables": [
+    {
+      "name": "LevelConfigTable",
+      "row": "LevelConfigEntry",
+      "member": "levels",
+      "file": "levels.json",
+      "constant": "LevelsLocation",
+      "location": "Configs/Tables/levels",
+      "manifestField": "levelsJson",
+      "key": "level"
+    },
+    {
+      "name": "ShopConfigTable",
+      "row": "ShopOfferConfig",
+      "member": "offers",
+      "file": "shop.json",
+      "constant": "ShopLocation",
+      "location": "Configs/Tables/shop",
+      "manifestField": "shopJson",
+      "key": "id"
+    },
+    {
+      "name": "RewardPreviewTable",
+      "row": "RewardPreview",
+      "member": "previews",
+      "file": "previews.json",
+      "constant": "PreviewsLocation",
+      "location": "Configs/Tables/previews",
+      "manifestField": "previewsJson",
+      "key": "id"
+    }
+  ],
+  "localization": {
+    "name": "LocalizationTableDto",
+    "row": "LocalizationEntryDto",
+    "member": "entries",
+    "bindings": [
+      {
+        "field": "locEnJson",
+        "file": "loc_en.json",
+        "language": "en",
+        "description": "英文文本"
+      },
+      {
+        "field": "locZhJson",
+        "file": "loc_zh.json",
+        "language": "zh",
+        "description": "简体中文文本"
+      }
+    ]
+  },
+  "enums": {
+    "PreviewKind": {
+      "Standard": 0,
+      "Bonus": 1
+    }
+  }
+}

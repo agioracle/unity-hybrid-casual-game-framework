@@ -1,0 +1,9 @@
+{
+  "name": "HCGF.Project.Editor.Tests",
+  "references": ["HCGF.Project.Editor", "UnityEditor.TestRunner", "UnityEngine.TestRunner"],
+  "includePlatforms": ["Editor"],
+  "overrideReferences": true,
+  "precompiledReferences": ["nunit.framework.dll"],
+  "autoReferenced": false,
+  "defineConstraints": ["UNITY_INCLUDE_TESTS"]
+}

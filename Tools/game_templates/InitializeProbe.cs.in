@@ -1,0 +1,64 @@
+// Added only to disposable verification projects, never to the main project.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using Game.Editor;
+using UnityEditor;
+using UnityEngine;
+
+public static class InitializeProbe
+{
+    private const BindingFlags Flags = BindingFlags.NonPublic | BindingFlags.Instance;
+    private static CreateGameWindow window;
+    private static int stage;
+    private static double deadline;
+    private static FieldInfo Field(string name) => typeof(CreateGameWindow).GetField(name, Flags);
+    private static void Invoke(bool create) =>
+        typeof(CreateGameWindow).GetMethod("Run", Flags).Invoke(window, new object[] { create, false });
+
+    public static void Run()
+    {
+        window = ScriptableObject.CreateInstance<CreateGameWindow>();
+        Field("gameName").SetValue(window, "Isolation Probe");
+        Field("gameId").SetValue(window, "com.test.initialization");
+        ((List<string>)Field("selected").GetValue(window)).Add("quests");
+        ((List<string>)Field("targets").GetValue(window)).AddRange(new[] { "Android", "iOS" });
+        deadline = EditorApplication.timeSinceStartup + 90;
+        EditorApplication.LockReloadAssemblies();
+        EditorApplication.update += Tick;
+        Invoke(false);
+    }
+
+    private static void Tick()
+    {
+        try
+        {
+            if (EditorApplication.timeSinceStartup > deadline) throw new TimeoutException();
+            if ((bool)Field("running").GetValue(window)) return;
+            if (Field("error").GetValue(window) is string error) throw new InvalidOperationException(error);
+            if (stage++ == 0)
+            {
+                if (File.Exists("game-profile.json")) throw new InvalidOperationException("Preview wrote project files");
+                Invoke(true);
+                return;
+            }
+            if (!File.Exists("game-profile.json") || PlayerSettings.productName != "Isolation Probe" ||
+                !File.Exists("IsolatedProjects/Profiles/Android/.hcgf-profile.json") ||
+                !File.Exists("IsolatedProjects/Profiles/iOS/.hcgf-profile.json") ||
+                Directory.Exists("IsolatedProjects/Profiles/WeChat") || Directory.Exists("Assets/Template/Modules/Economy"))
+                throw new InvalidOperationException("Invalid initialized project");
+            Debug.Log("HCGF initialization verified");
+            EditorApplication.update -= Tick;
+            EditorApplication.UnlockReloadAssemblies();
+            EditorApplication.Exit(0);
+        }
+        catch (Exception error)
+        {
+            Debug.LogException(error);
+            EditorApplication.update -= Tick;
+            EditorApplication.UnlockReloadAssemblies();
+            EditorApplication.Exit(1);
+        }
+    }
+}

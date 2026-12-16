@@ -13,8 +13,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: e1a2b3c4d5e64789a0b1c2d3e4f51001, type: 3}
   m_Name: ConfigManifest
   m_EditorClassIdentifier: 
-  levelsJson: {fileID: 4900000, guid: d1a2b3c4e5f64789a0b1c2d3e4f50001, type: 3}
-  shopJson: {fileID: 4900000, guid: d1a2b3c4e5f64789a0b1c2d3e4f50002, type: 3}
-  previewsJson: {fileID: 4900000, guid: 2b637644c02a57539def57b2c1060d4d, type: 3}
+  settingsJson: {fileID: 4900000, guid: 8d59948f86cb5114a894683bba5353d3, type: 3}
   locEnJson: {fileID: 4900000, guid: d1a2b3c4e5f64789a0b1c2d3e4f50003, type: 3}
   locZhJson: {fileID: 4900000, guid: d1a2b3c4e5f64789a0b1c2d3e4f50004, type: 3}

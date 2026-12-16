@@ -19,5 +19,5 @@ WeChat Mini Game (`WeChatWASM.WX`) adapter package. Compiled only when `HCGF_WEC
 > **Important — SDK Mutual Exclusion**: WeChat and Douyin Mini-Game SDKs conflict (WebGL templates, `.jslib` plugins, exporter hooks) and **must never be imported into the same Unity project**. Always build WeChat Mini Games from an isolated project workspace or `git worktree` containing only the WeChat SDK.
 
 1. Install the official WeChat Mini-Game Unity SDK following the [WeChat Mini-Game SDK Installation Guide](https://developers.weixin.qq.com/minigame/dev/guide/game-engine/unity-webgl-transform/Design/SDKInstaller.html).
-2. Click **HCGF -> Switch Profile -> WeChat Mini Game (WebGL)**.
+2. Click **HCGF -> WeChat 平台工程 (WebGL)**.
 3. `FrameworkLifetimeScope` installs `WeChatPlatformInstaller` automatically.

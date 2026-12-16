@@ -18,7 +18,7 @@ Initial legacy import reads primary and `.bak` keys without modifying them. It p
 
 Legacy `ICloudSaveSync` adapters that modify raw KV are rejected before initialization/network activity. `NullCloudSaveSync` remains valid. Use the [snapshot cloud coordinator](../Cloud/README.md) and transactional economy/purchase domain entry points. SaveBatch does not make custom, separated reward callbacks atomic.
 
-A/B commits require independent records and a trustworthy host completion result. File/mini-game adapters do not guarantee safety against device loss, uninstall or manual rollback. Strict cross-device paid balances require a transactional authority. Byte budgets reject oversized candidates before writing; production performance and real-channel gates are recorded in the [release guide](../../../../Docs/PLATFORM_SDK_AND_RELEASE.md).
+A/B commits require independent records and a trustworthy host completion result. File/mini-game adapters do not guarantee safety against device loss, uninstall or manual rollback. Strict cross-device paid balances require a transactional authority. Byte budgets reject oversized candidates before writing; production performance and real-channel gates are recorded in the [release guide](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/PLATFORM_SDK_AND_RELEASE.md).
 
 ## Model guardrails
 

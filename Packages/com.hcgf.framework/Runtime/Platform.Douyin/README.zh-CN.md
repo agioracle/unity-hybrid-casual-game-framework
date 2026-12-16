@@ -17,5 +17,5 @@
 > **重要提醒 — 小游戏 SDK 互斥**：抖音小游戏 SDK 与微信小游戏 SDK 存在底层冲突（WebGL 模板、`.jslib` 插件、转换导出工具等），**严禁同时导入到同一个 Unity 工程中**。构建抖音小游戏包时，请使用独立的隔离项目或 `git worktree` 仅导入抖音 SDK。
 
 1. 参考 [抖音小游戏 Unity SDK 官方安装指引](https://developer.open-douyin.com/docs/resource/zh-CN/mini-game/develop/guide/game-engine/rd-to-SCgame/unity-game-access/install-connect/install-sdk) 安装抖音小游戏 SDK。
-2. 在菜单栏点击 **HCGF -> Switch Profile -> Douyin Mini Game (WebGL)**。
+2. 从 **HCGF → Sync to Target Platforms** 打开对应工程。
 3. `FrameworkLifetimeScope` 将自动注入 `DouyinPlatformInstaller`。

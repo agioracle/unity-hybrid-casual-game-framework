@@ -15,43 +15,41 @@
 
 ---
 
-### 创建自己的第一个合成游戏
+### 初始化当前工程
 
-1. 安装 Python 3.9 或更高版本，让编辑器能找到 `python3`。在仓库工程选择 **HCGF → Create Game**。先用 **Merge**、**None** 和本地存档。输入独立游戏 ID，例如 `com.example.orchard`，选择仓库外的父目录。核对预览中的模块和目标文件夹后点 **Create Game**。已有目录不会被覆盖。
-2. 用 Unity Hub 打开新目录，打开 `Assets/Game/Scenes/Boot.unity`，点 Play。依次点第一行的两个 4，右边应变为 8。停止后再点 Play，检查 8 是否保留。
-3. 停止运行，选中层级中的 GameLifetimeScope，把 **Goal** 从 **Thirty Two** 调为 **Sixteen**，保存 Boot。再次运行，目标提示和胜利条件都变为 16。旧棋盘保留，已合成的 32 也算完成。点击 Restart 可以重玩。
-4. 用 Test Runner 的 PlayMode 运行 `StarterPlayTests`。如果启动失败，打开 **HCGF → Starter → Startup Diagnostics**。检查失败步骤和资源地址，停止运行后通过 **Bind Selected Prefab** 和 **Check Prefabs** 修正本地窗口绑定。完整的真实窗口练习见[转盘教程](FEATURE_COOKBOOK.zh-CN.md)。
+1. 为每款游戏准备一份新的框架检出，用 Unity 2022.3.62f3 打开。准备 Python 3.9+。在 **HCGF → Create Game** 填写游戏名（默认目录名）和永久游戏 ID。**Target Platforms** 可多选 Android、iOS、微信、抖音，也可全部留空。
+2. 选择功能模块与 JSON、Excel 或无表模式，核对自动依赖和平台目录后点击 **Initialize project**。主工程只初始化一次，保留 Git 和自定义内容。模板已修改时先处理冲突。Unity 重新编译后打开 `Assets/Game/Scenes/Boot.unity` 运行，使用 `GameEntry.cs` 替换启动窗口。
+3. 选中的平台在 `IsolatedProjects/Profiles/<平台>` 下分别创建。打开主工程 **HCGF → Sync to Target Platforms** 查看结果、打开副本或补选平台。关闭目标编辑器后点击 **Sync All**，一次同步所有已选和新选平台。遇到占用或失败时会继续其他平台，处理提示后再次同步。返回主工程时，切换到主工程的编辑器窗口，或通过 Unity Hub 打开主工程。
+4. 在主工程修改共享代码、配置和资源。每次同步完整核对 Assets、Packages、ProjectSettings、Sources、Tools、工程清单与基础说明，补齐缺失文件，更新改动并删除主工程已移除的受管文件。仅存在于平台的 SDK 目录和缓存保留。受管文件在副本中的修改会被备份后覆盖。不要在副本中开发共享功能。确认游戏 ID、盐与订单记录保持稳定。
 
-**其他起点**　Blank 只有一个空窗口。Counter 保存计数。Runner 和 Idle 需要广告，Idle 还需要背包。Levels 保留完整关卡、商店与活动。Inventory、Daily check-in、Quests 安装领域服务，具体奖励和界面由游戏提供。生成器保留完整框架包，按组合安装服务并选择模板目录。选择平台只创建对应菜单。安装构建模块后再用 **HCGF → Apply … Profile**，微信和抖音各用独立工程安装 SDK。
+Excel 使用 openpyxl 3.1.5 和 .NET 10，必要时给 Unity Hub 设置 HCGF_PYTHON 和 HCGF_DOTNET 可执行文件路径。改表后使用 **HCGF → Config → Export Configs**，或运行 `python3 Sources/ConfigSource/export_configs.py` 和 `--check` 再同步。正式发布前替换模拟服务。 参见[配置表与本地化使用指南](CONFIG_PIPELINE.zh-CN.md)。
 
-**模拟与升级**　在 Boot 引用的 FrameworkSettings 中调整 Mock Rewarded Result 和 Mock Ad Delay Seconds。Rewarded、Dismissed、NotReady、Failed 分别模拟成功、跳过、无填充和错误。存储故障通过 `Starter_RewardSurvivesPresetShutdownAfterRejectedWrite` 测试注入。Purchases 或 Hybrid 会安装本地测试账号和模拟商店，云进度可单独选装。GM → Simulation 可测试购买、停售、恢复和可选同步。正式发布前须替换开发适配器并完成[平台验收](PLATFORM_SDK_AND_RELEASE.zh-CN.md)。
+### CLI、示例和升级
 
-关闭原广告工程。以下命令先预览，再复制到新目录并接入模拟内购。去掉两行中的 `--cloud` 即可保持本地进度。仅支持本工具生成的离线广告工程。复制范围为 Assets、Packages、ProjectSettings、Sources 和起步说明文件。检查版本控制中的其他自定义目录。遇到已改写的装配代码时，按提示手工合并。已有玩家必须保留游戏 ID、平台、存档校验盐、脚本 GUID 和历史订单。
+当前工程的命令行等价操作如下。初始化前关闭 Unity。初始化与下方独立工程命令二选一，独立生成器和升级工具在未初始化的框架检出中运行。
 
 ```sh
-python3 Tools/upgrade_game.py ../MyAdGame --cloud
-python3 Tools/upgrade_game.py ../MyAdGame --cloud --output ../MyHybridGame
+python3 Tools/init_game.py --id com.studio.game --platform Android --platform WeChat --module quests
+python3 Tools/sync_profiles.py
+python3 Tools/sync_profiles.py --add iOS
 ```
 
-### 先跑一个计数器
+下列命令分别预览、创建新工程、创建独立示例、预览升级和创建升级副本。升级前关闭原工程。保留 ID、存档盐、GUID 和购买记录。遇到自定义装配冲突时手工合并。
 
-打开 `Assets/Game/Scenes/Boot.unity`，选择 **HCGF → Samples → Play Counter**。点击 +1，停止运行，再次选择同一菜单，确认数字保留。该入口仅在编辑器有效，使用独立的存档空间。普通 Play 仍进入完整游戏。
+```sh
+python3 Tools/create_game.py --id com.studio.game --output ../MyGame --module ads --preview
+python3 Tools/create_game.py --id com.studio.game --output ../MyGame --module ads
+python3 Tools/create_sample.py merge com.studio.merge ../Merge
+python3 Tools/create_sample.py levels com.studio.levels ../Levels
+python3 Tools/upgrade_game.py ../MyGame --cloud
+python3 Tools/upgrade_game.py ../MyGame --cloud --output ../Hybrid
+```
 
-依次阅读 `CounterEntry`、`CounterView`、`CounterPresenter` 和 `CounterModel`。在 [EditorSampleInstaller](../Assets/Game/Bootstrap/EditorSampleInstaller.cs) 中对照每种玩法实际安装的模块。
-
-### 按玩法选择起点
-
-在 Boot 场景通过 **HCGF → Samples** 启动。每个示例使用独立存档。示例中的广告由编辑器模拟，三种玩法都不接入支付。
-
-| 菜单 | 先试什么 | 重点代码 |
-| --- | --- | --- |
-| Play Merge | 选择同一行或列的两个相同数字，合成 32。尝试撤销、重做和重新进入 | `MergeBoard` 保存棋盘，撤销栈只属于当前会话 |
-| Play Runner | 左右换道避开红格，每 5 行记录进度。碰撞后可看一次广告从检查点复活 | `RelayRun` 将复活标记与广告记录一起提交 |
-| Play Idle | 收取面粉、升级磨坊、将最近一次收获翻倍。最多累计 8 小时 | `MillService` 先按旧等级结算，再在同一批次扣费升级 |
+可选参数为 `--config json|excel|none`、`--platform Android|iOS|WeChat|Douyin` 和可重复的 `--module`。模块 ID 见[模块目录](../Tools/game_modules.json)。升级按原始模板比对，复制 Assets、Packages、ProjectSettings、Sources、项目清单与基础说明文件。另行保留自定义根目录。旧 CLI 的玩法位置参数仍可用。
 
 ### 选择模块组合
 
-用 `python3 Tools/verify_combinations.py --list` 查看实际依赖，按需从下列组合起步。示例菜单在完整仓库内选择安装项。裁剪测试会另建只包含所选模块的工程。
+用 `python3 Tools/verify_combinations.py --list` 查看实际依赖，按需从下列组合起步。裁剪测试会另建只包含所选模块的工程。
 
 | 需求 | 验证组合 |
 | --- | --- |
@@ -63,9 +61,9 @@ python3 Tools/upgrade_game.py ../MyAdGame --cloud --output ../MyHybridGame
 
 例如，执行 `python3 Tools/verify_combinations.py --case iaa --case hybrid` 验证迁移两端的依赖组合。继续沿用原游戏 ID、玩家命名空间和历史存档。接入支付前单独验证账号绑定、历史交易核对和待处理订单恢复。合并前省略 `--case` 运行全部组合。
 
-## 2. 运行内置混合休闲起步游戏（2 分钟）
+## 2. 独立 Levels 示例（先运行上面的 levels 命令）
 
-1. 打开 `Assets/Game/Scenes/Boot.unity`（`Build Settings` 唯一勾选场景，仅含 `Main Camera` 与 `Game.Bootstrap.GameLifetimeScope`，详见 [Assets/Game/README.zh-CN.md](../Assets/Game/README.zh-CN.md)）。
+1. 打开 `Assets/Game/Scenes/Boot.unity`（`Build Settings` 唯一勾选场景，仅含 `Main Camera` 与 `Game.Bootstrap.GameLifetimeScope`，详见 [Assets/Game/README.zh-CN.md](../Samples/Classic/Assets/Game/README.zh-CN.md)）。
 2. 点击 **Play**：
    - **大厅（`HomePresenter`）**：查看 R3 实时绑定的金币/钻石/体力，点击 **LANG: EN / ZH** 实时切换多语言（`ILocalizationService`），点击 **CLAIM DAILY BONUS** 体验签到领奖、Toast 与贝塞尔飞币动效，点击 **UPGRADE TAP POWER** 升级伤害（`IHeroUpgradeService`），达成消费后领取任务消除红点（`IQuestService` + `RedDotBadgeView`），或打开**商店弹窗**（`ShopPopupPresenter`）。
    - **核心玩法（`GameplayState`）**：消耗 5 点体力进入 Boss 战，点击 **TAP TO ATTACK**（触发 `IGameObjectPool` 池化飘字）与 **UNDO MOVE**（体验 `CommandHistory` 撤回操作）。
@@ -76,9 +74,7 @@ python3 Tools/upgrade_game.py ../MyAdGame --cloud --output ../MyHybridGame
 
 ## 3. 运行单元与集成测试
 
-1. 打开 **Window -> General -> Test Runner**。
-2. 在 **EditMode** 页签点击 **Run All**，验证框架层（`HCGF.Tests`）、模板层（`HCGF.Template.Tests`）与业务层（`Game.Tests`）全部通过。
-3. 切换到 **PlayMode** 页签运行 `BootScene_EndToEnd_FullHybridCasualLoop`（`Game.Tests.PlayMode`），自动回归验证完整启动至结算闭环。
+运行 StarterPlayTests 验证新工程。完整业务测试位于 Samples/Classic，双平台隔离工程运行完整回归。
 
 ---
 
@@ -135,15 +131,6 @@ public sealed class MyGameLifetimeScope : FrameworkLifetimeScope
 
 ---
 
-## 5. 多端配置切换与小游戏隔离工程
+## 5. 平台隔离
 
-> **重要红线 — 严禁混装小游戏 SDK**：微信（`WX-WASM-SDK-V2`）与抖音（`com.bytedance.starksdk`）SDK 底层互斥，**严禁同时导入同一 Unity 工程或提交进主干 `Assets/`**。请通过 `Tools/sync_isolated_projects.sh` 将主干代码单向同步至 `IsolatedProjects/WeChatMiniGame` 与 `IsolatedProjects/DouyinMiniGame` 独立工程分别导入对应 SDK 构建（详见 [多端 SDK 对接与小游戏提审发布手册](PLATFORM_SDK_AND_RELEASE.zh-CN.md)）。
-
-| 目标操作 | Unity 顶部菜单 | 作用说明 |
-|---|---|---|
-| **Android / iOS 原生 App** | `HCGF -> Switch Profile -> Native App (Android / iOS)` | 配置 IL2CPP、ARM64、Medium 代码裁剪，清除小游戏宏定义。 |
-| **微信小游戏** | `HCGF -> Switch Profile -> WeChat Mini Game (WebGL)` | 配置 `HCGF_WECHAT_MINIGAME`、High 裁剪、`ExplicitlyThrownExceptionsOnly` 与 256 MB 线性内存。 |
-| **抖音小游戏** | `HCGF -> Switch Profile -> Douyin Mini Game (WebGL)` | 配置 `HCGF_DOUYIN_MINIGAME` 与 WebGL 小游戏参数，安装 `TTSDK` 后自动激活录屏与侧边栏适配。 |
-| **出包前合规质检** | `HCGF -> Validate Mini-Game Assets` | 一键扫描 IL2CPP DI 构造函数、DI 边界泄漏、违规 `Resources/`、`Build Settings` 场景、贴图/音频规格与 Release 存档默认盐值。 |
-
-继续阅读：[核心契约与时序速查表](CHEATSHEET.zh-CN.md) · [业务研发实战手册](FEATURE_COOKBOOK.zh-CN.md) · [架构设计指南](ARCHITECTURE.zh-CN.md)
+平台首次打开时自动应用构建目标。iOS 最低版本为 15，抖音添加 Newtonsoft Json 3.2.1。微信、抖音 SDK 必须分别安装在对应副本。如果本机有可用的经典回归工程，首次建项会从对应工程复制 SDK。回归工程和同步工具使用不同目录，详见[平台指南](PLATFORM_SDK_AND_RELEASE.zh-CN.md)。

@@ -6,8 +6,8 @@
 
 ## 菜单命令与构建防呆门禁
 
-- **`HCGF/Switch Profile/Native App (Android | iOS)`**：切换构建平台，自动设置 IL2CPP、ARM64、Medium 代码裁剪并清理小游戏宏。
-- **`HCGF/Switch Profile/WeChat Mini Game (WebGL)`** / **`Douyin Mini Game (WebGL)`**：切换至 WebGL，开启 `High` 裁剪、`ExplicitlyThrownExceptionsOnly`、单线程 256 MB 内存，自动检测并同步 `HCGF_*_SDK_INSTALLED` 宏，拦截微信与抖音 SDK 同工程混装冲突。
+- **`Android / iOS`**：切换构建平台，自动设置 IL2CPP、ARM64、Medium 代码裁剪并清理小游戏宏。
+- **`WeChat Mini Game (WebGL)`** / **`Douyin Mini Game (WebGL)`**：切换至 WebGL，开启 `High` 裁剪、`ExplicitlyThrownExceptionsOnly`、单线程 256 MB 内存，自动检测并同步 `HCGF_*_SDK_INSTALLED` 宏，拦截微信与抖音 SDK 同工程混装冲突。
 - **`HCGF/Create Preset FrameworkSettings Assets`**：在 `Assets/Settings/` 下生成 App 与小游戏预设配置资产。
 - **`HCGF/Validate Mini-Game Assets`**（`MiniGameAssetValidator` 7 项质检）：
   1. **贴图与音频预算**：检测开启 `Read/Write` 的贴图、超过 `2048px` 的尺寸上限以及超过 2 秒的未压缩 PCM 音频；

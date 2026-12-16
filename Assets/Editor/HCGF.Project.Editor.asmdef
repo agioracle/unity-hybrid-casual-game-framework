@@ -1,0 +1,7 @@
+{
+  "name": "HCGF.Project.Editor",
+  "rootNamespace": "Game.Editor",
+  "references": ["UniTask", "HCGF.Editor"],
+  "includePlatforms": ["Editor"],
+  "autoReferenced": false
+}

@@ -2,6 +2,8 @@
 
 [English](PROJECT_STRUCTURE.md) | 简体中文
 
+根工程只提供中性启动与建项工具。下文的完整目录和业务示例对应 `Samples/Classic`。新工程按选项创建有内容的目录，默认配置为 settings 表和启动文案。见[快速上手](QUICKSTART.zh-CN.md)。
+
 本规范基于 **HCGF 框架（UPM 包）+ Template 业务套件** 的三层架构，针对**无专职 TA 的混合变现休闲游戏小团队**优化，定义了面向 **原生移动端 App（iOS/Android）**、**微信小游戏** 与 **抖音小游戏** 的高内聚、可插拔、低心智负担目录结构。
 
 ---
@@ -21,6 +23,7 @@
 │   └── com.hcgf.framework/               # [L1 框架层] 纯领域无关基础框架（UPM 包，禁止写入业务代码）
 │
 ├── Assets/
+│   ├── Editor/                           # 工程管理工具（仅编辑器），不依赖游戏程序集
 │   ├── Game/                             # [L3 业务层] 本项目独有代码与资产（团队日常 90% 的工作区）
 │   │   ├── Bootstrap/                    # 顶层装配根：GameLifetimeScope、GameEntry、GameFlowNavigator
 │   │   ├── Core/                         # 业务公共契约（跨特性共享的接口、事件、常量）
@@ -54,7 +57,7 @@
 │   │   │   ├── Result/                   # 结算（Tag: feature_result：Scripts/ + Prefabs/）
 │   │   │   ├── HeroUpgrade/              # 局外养成（纯逻辑模块仅含 Scripts/）
 │   │   │   └── Shop/                     # 商店与礼包（Tag: feature_shop：Scripts/ + Prefabs/，整目录可插拔）
-│   │   ├── Editor/                       # 本项目专属编辑器工具（导表、刷新 ConfigManifest、关卡校验）
+│   │   ├── Editor/                       # 按需添加的游戏专属工具，如关卡编辑器
 │   │   └── Tests/                        # 业务 EditMode 单元测试 + PlayMode 流程回归测试
 │   │
 │   ├── Template/                         # [L2 模板层] 跨项目复用的混合休闲商业化套件
@@ -154,7 +157,8 @@ Game.Bootstrap
 | **`Game.Gameplay`** | `Assets/Game/Features/Gameplay/` | 核心玩法与战斗循环（不依赖商业化局外 UI，改局外不重编战斗） |
 | **`Game.Features`** | `Assets/Game/Features/`（大型系统可拆独立 `Game.Feature.<X>`） | 大厅、结算、养成、商店、活动等局外系统 |
 | **`Game.Bootstrap`** | `Assets/Game/Bootstrap/` | 唯一根装配入口（`GameLifetimeScope` + `GameEntry` + `GameFlowNavigator`） |
-| **`Game.Editor`** | `Assets/Game/Editor/` | Editor-only：导表、自动更新 `ConfigManifest.asset`、关卡校验、CI 打包 |
+| **`HCGF.Project.Editor`** | `Assets/Editor/` | 建项、平台同步、导表和构建检查。仅依赖 UniTask 与 HCGF.Editor |
+| **`Game.Editor`** | `Assets/Game/Editor/` | 按需创建的游戏专属编辑器工具，如关卡、Prefab 编辑器 |
 | **`Game.Tests`** | `Assets/Game/Tests/Editor/` & `PlayMode/` | 业务 EditMode 单元测试与 PlayMode 端到端回归测试 |
 
 ---

@@ -14,4 +14,4 @@
 
 裁剪工程可通过 `Tools/create_trimmed_module.py RemoteConfig <新目录>` 仅保留远程参数契约与默认实现。显式注册 `IRemoteConfigService`，自行触发拉取。该组合不包含表加载、多语言和 ConfigBootStep。
 
-表可选实现 `IConfigReferenceValidator`，在发布前检查本批次全部表的引用。仅在同步校验期间使用传入的查询函数，不缓存它，也不查询上一批已发布的数据。参见[配置表管线](../../../../Docs/CONFIG_PIPELINE.zh-CN.md)。
+表可选实现 `IConfigReferenceValidator`，在发布前检查本批次全部表的引用。仅在同步校验期间使用传入的查询函数，不缓存它，也不查询上一批已发布的数据。参见[配置表管线](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/CONFIG_PIPELINE.zh-CN.md)。

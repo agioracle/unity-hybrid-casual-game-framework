@@ -21,7 +21,10 @@ class ConfigGenerationTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         for path in [g.SOURCE, g.GENERATED, g.DATA]:
-            shutil.copytree(REPO / path, self.root / path, dirs_exist_ok=True)
+            classic = REPO / 'Samples/Classic'
+            if path == g.SOURCE:
+                shutil.copytree(REPO / path, self.root / path, ignore=shutil.ignore_patterns('JSON', 'registration.enabled'))
+            shutil.copytree(classic / path, self.root / path, dirs_exist_ok=True)
 
         # Run source-switch tests from JSON even when the checkout already uses Excel.
         source = self.root / g.SOURCE

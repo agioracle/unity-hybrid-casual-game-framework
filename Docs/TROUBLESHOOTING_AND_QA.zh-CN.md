@@ -14,10 +14,10 @@
 | 读取 `SaveableModel` 属性永远是默认值（`0` / `false`） | 在构造函数或 `IInitializable.Initialize()` 中过早读取了模型，此时 `SaveBootStep（Order = 300）` 尚未执行 `LoadAll()`。 | 改为在 `IGameEntry.OnBootCompletedAsync`、`Presenter.OnOpenAsync` 中读取，或通过 `Observe()` 响应式订阅。 |
 | 启动抛出 `Duplicate SaveKey '...' detected` | 两个 `SaveableModel<T>` 使用了相同的 `SaveKey`（常见于复制粘贴旧 Model 文件未改 Key）。 | 为新 Model 指定全局唯一 `SaveKey`（如 `"game.<feature>"`）；线上已发布的 `SaveKey` 严禁改名。 |
 | 抛出 `InvalidOperationException: Already continuation registered, can not await twice` | 多个并发异步调用方同时 `await` 了尚未完成的 `UniTask<T>.Preserve()`（`MemoizeSource<T>` 仅支持单等待者）。 | 改用 `UniTaskCompletionSource<T>` 共享加载任务，并对每个调用方单独调用 `.Task.AttachExternalCancellation(ct)`（参考 `UIService` 与 `GameObjectPool`）。 |
-| WebGL 取消 `UniTask` 或存档验签抛异常时直接触发 Emscripten `abort()` 崩溃 | `PlayerSettings.WebGL.exceptionSupport` 被设为了 `None`，导致 C# 受控异常触发底层 WASM 中断。 | 点击菜单 `HCGF -> Switch Profile -> WeChat / Douyin Mini Game (WebGL)` 自动开启 `ExplicitlyThrownExceptionsOnly`。 |
+| WebGL 取消 `UniTask` 或存档验签抛异常时直接触发 Emscripten `abort()` 崩溃 | `PlayerSettings.WebGL.exceptionSupport` 被设为了 `None`，导致 C# 受控异常触发底层 WASM 中断。 | 在 `HCGF → Sync to Target Platforms` 打开对应副本， 自动开启 `ExplicitlyThrownExceptionsOnly`。 |
 | 微信 / 抖音 WebGL 真机中文显示为空白或 `□□□` 方块 | WebGL 无法读取手机系统默认字体，且内置 `LegacyRuntime.ttf` 不含中文字形。 | 使用子集化静态 `TMP_FontAsset`（可选配 `WX.GetWXFont` 回退），或在原型期给 `TemplateUISettings.customFont` 指定中文字体（详见 [ASSET_AND_YOOASSET_GUIDE.zh-CN.md](ASSET_AND_YOOASSET_GUIDE.zh-CN.md)）。 |
 | UI 界面已显示，但所有按钮点击无反应 | 1. 自定义 `ViewBase` 预制体根节点漏挂 `GraphicRaycaster` 或 `CanvasGroup`；<br>2. 上层装饰背景图未取消勾选 `Raycast Target`。 | 确保窗口预制体根节点包含 `Canvas + GraphicRaycaster + CanvasGroup`，非交互图片/文本一律关闭 `Raycast Target`。 |
-| 弹出 `[HCGF] SDK Conflict Detected` 或导出小游戏脚本冲突 | 同一 Unity 工程中同时导入了微信（`WX-WASM-SDK-V2`）与抖音（`com.bytedance.starksdk`）SDK。 | 主干 `Assets/` 严禁提交小游戏 SDK；使用 `./Tools/sync_isolated_projects.sh` 同步至 `IsolatedProjects/` 各自独立构建。 |
+| 弹出 `[HCGF] SDK Conflict Detected` 或导出小游戏脚本冲突 | 同一 Unity 工程中同时导入了微信（`WX-WASM-SDK-V2`）与抖音（`com.bytedance.starksdk`）SDK。 | 主干 `Assets/` 严禁提交小游戏 SDK；通过主工程的 HCGF → Sync to Target Platforms 同步到独立副本。 |
 | 命令行跑测试报 `"another Unity instance is running with this project open"` | 桌面 Unity 编辑器已打开主干工程并持有单实例锁。 | 严禁对已打开的主工程跑 `-batchmode`；对 `IsolatedProjects/WeChatMiniGame` 或 `DouyinMiniGame` 执行命令行测试。 |
 
 ---
@@ -81,6 +81,7 @@ python3 Tools/verify_contracts.py --project IsolatedProjects/DouyinMiniGame
 python3 Tools/verify_cloud_protocol.py
 python3 Tools/verify_combinations.py
 python3 Tools/verify_starters.py --mac-player
+python3 Tools/verify_profile_workflow.py
 python3 Tools/verify_minigames.py export
 ```
 
@@ -175,6 +176,14 @@ HCGF001 禁止线程/阻塞；002 禁止游戏越层访问 SDK；003 禁止游�
 
 运行 `python3 Tools/verify_minigames.py test --suite EditMode`，在 `report.json` 各平台检查项的 `snapshotTimings` 中读取结果。在同一主机上，按 SDK、Unity 版本、存储后端和负载大小分别比较。每组在两份 64 或 256 KiB 的 ASCII 数据间交替，预热 4 次，记录 100 次创建草稿到签名提交的完整耗时。文件组包含临时 A/B 文件同步刷盘。分位数按最近秩计算。分配量为 null 表示运行时没有返回有效计数。性能记录与正确性判定分开。发布前还要在最低支持机型测量真实存档、宿主配额、GC 和卡帧。
 
-在 macOS 上用 `python3 Tools/verify_starters.py --mac-player` 验证六种新工程、真实转盘 Prefab 跨编辑器进程重开，以及广告版玩家包升级后读档、模拟购买、停售、恢复与再次启动。只跑一个模板可加 `--case merge` 并省略 `--mac-player`。开发包结果不能替代移动设备或渠道验收。
+在 macOS 上用 `python3 Tools/verify_starters.py --mac-player` 验证中性工具宿主、七组新工程（包含 Excel）、六种旧示例、真实转盘 Prefab 跨编辑器进程重开，以及广告版玩家包升级后读档、模拟购买、停售、恢复与再次启动。只跑一个模板可加 `--case merge` 并省略 `--mac-player`。开发包结果不能替代移动设备或渠道验收。
 
 新副本可能默认编译桌面平台。小游戏测试、资产检查、协议检查和导出均显式选择 WebGL。契约检查还会核对独立工程内的 SDK 适配器程序集和编译符号，缺失时需先按 WebGL 重新编译。
+
+
+### 初始化和平台同步排查
+
+- 原地初始化遇到模板冲突时，检查错误中列出的文件和 `Tools/host-seed.json`，不要通过重写摘要覆盖业务代码。调整框架模板时需同时评审对应 SHA-256 变更并在干净检出重测。
+- `game-profile.json` 是身份和模块记录，`game-platforms.json` 是需要创建的目标列表。两者应随项目提交。平台副本和 `.hcgf` 本地恢复记录不提交。
+- 框架维护者可运行 `python3 Tools/verify_config_menu.py`，在独立工程中验证 JSON、Excel、Classic Levels 和无表模式。检查内容包括只读校验、导出修复和脚本重载。批处理模式仅核对源目录路径，不打开文件管理器。
+- `Tools/verify_profile_workflow.py` 在临时副本中驱动实际向导，验证选中平台、重载和增删文件同步。SDK 回归需要已有隔离 SDK。Android Build Support 缺失时仅验证该平台的文件同步。

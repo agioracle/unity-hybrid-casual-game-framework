@@ -1,0 +1,213 @@
+import hashlib
+import importlib.util
+import itertools
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import create_game as game
+from game_plan import CATALOG, ROOT, TARGETS, assembly_graph, closure, project_plan, resolve_modules
+from upgrade_game import upgrade
+
+
+class ModuleProjects(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.project = self.base / 'New game'
+        self.rows = json.loads(CATALOG.read_text())['modules']
+
+    def test_classic_profiles_are_unchanged(self):
+        for fixture in json.loads(Path(__file__).with_name('classic_profiles.json').read_text()):
+            profile = fixture['profile']
+            folder = game.generate(self.base / profile['game'], profile)
+            tool = folder / game.EDITOR / 'Config/ConfigManifestRefreshTool.cs'
+            self.assertEqual(tool.exists(), profile['game'] == 'levels')
+            if tool.exists():
+                self.assertEqual(tool.with_suffix('.cs.meta').read_bytes(),
+                                 (ROOT / tool.relative_to(folder)).with_suffix('.cs.meta').read_bytes())
+            hashes = {str(f.relative_to(folder)): hashlib.sha256(f.read_bytes()).hexdigest()
+                      for tree in (game.GAME, game.EDITOR) for f in (folder / tree).rglob('*') if f.suffix in ('.cs', '.asmdef', '.unity')}
+            self.assertEqual(fixture['sha256'], hashes, profile['game'])
+
+    def test_every_capability_combination(self):
+        options = [m['id'] for m in self.rows if m['group'] not in ('Internal', 'Required')]
+        graph, paths = assembly_graph()
+        for size in range(len(options) + 1):
+            for selection in itertools.combinations(options, size):
+                for mode in ('none', 'json', 'excel'):
+                    items, _ = resolve_modules(self.rows, selection, mode)
+                    ids = [x['id'] for x in items]
+                    self.assertEqual(len(ids), len(set(ids)))
+                    self.assertEqual('account' in ids, bool({'account', 'iap', 'cloud'} & set(selection)))
+                    self.assertEqual('config' in ids, mode != 'none')
+                    self.assertEqual('ads' in ids, 'ads' in selection)
+                    self.assertEqual('cloud' in ids, 'cloud' in selection)
+                    assemblies, _ = closure(graph, [a for m in items for a in m['assemblies']])
+                    self.assertTrue(all(a in paths for a in assemblies))
+
+    def test_closure_rejects_invalid_catalog(self):
+        for graph in [{'a': ['b'], 'b': ['a']}, {'a': ['missing']}]:
+            with self.assertRaises(ValueError):
+                closure(graph, ['a'])
+        for extra in [{'conflicts': ['quests']}, {'installer': 'HCGF.Template.LiveOps.QuestInstaller'}]:
+            with self.assertRaises(ValueError):
+                resolve_modules(self.rows + [dict(id='bad', group='advanced', **extra)], ['quests', 'bad'], 'none')
+        for key in ['merging', 'core', 'config', 'entitlements']:
+            with self.assertRaises(ValueError):
+                project_plan('game.test', [key])
+
+    def test_selection_order_shared_kits_and_reasons(self):
+        first = project_plan('game.test', ['cloud', 'iap', 'quests', 'checkin', 'cloud'])
+        self.assertEqual(first, project_plan('game.test', ['iap', 'cloud', 'checkin', 'quests']))
+        self.assertEqual(['Debug', 'LiveOps', 'Monetization/Entitlements'], first['kits'])
+        self.assertIn('Account ← cloud, iap', first['dependencies'])
+        explicit = project_plan('game.test', ['account'])
+        self.assertIn('account', explicit['requestedModules'])
+        self.assertNotIn('network', explicit['resolvedModules'])
+        self.assertIn('HCGF.Network', explicit['assemblies'])
+
+    def test_technical_references_do_not_enable_services(self):
+        for platform in TARGETS:
+            p = project_plan('game.test', platform=platform)
+            output = game.generate(self.base / platform, p)
+            self.assertIn('HCGF.Audio', p['assemblies'])
+            self.assertNotIn('audio', p['resolvedModules'])
+            self.assertFalse((output / 'Assets/Template').exists())
+            self.assertFalse((output / 'Assets/Game/Editor').exists())
+            editor = json.loads((output / game.EDITOR / 'HCGF.Project.Editor.asmdef').read_text())
+            self.assertEqual(['Editor'], editor['includePlatforms'])
+            self.assertEqual({'UniTask', 'HCGF.Editor'}, set(editor['references']))
+            self.assertFalse((output / game.EDITOR / 'Creation').exists())
+            self.assertFalse(list((output / 'Assets').rglob('.gitkeep')))
+            self.assertIn(TARGETS[platform], (output / 'Assets/Editor/Platforms/ApplyTarget.cs').read_text())
+            manifest = json.loads((output / 'Packages/manifest.json').read_text())['dependencies']
+            package = 'com.unity.nuget.newtonsoft-json'
+            self.assertEqual(platform == 'Douyin', package in manifest)
+            if platform == 'Douyin':
+                lock = json.loads((output / 'Packages/packages-lock.json').read_text())['dependencies']
+                self.assertEqual('3.2.1', manifest[package])
+                self.assertEqual(manifest[package], lock[package]['version'])
+            if platform == 'iOS':
+                self.assertIn('iOSTargetOSVersionString: 15.0', (output / 'ProjectSettings/ProjectSettings.asset').read_text())
+            self.assertFalse((output / 'Assets/Game/Features/Samples').exists())
+            self.assertFalse((output / game.SOURCE / 'Luban').exists())
+            self.assertNotIn('integritySalt', (output / 'game-profile.json').read_text())
+            self.assertIn('configs.Register', (output / game.GAME / 'Core/Configs/Generated/ConfigManifest.cs').read_text())
+
+    def test_config_editor_reports(self):
+        for kind, directory in [('json', 'JSON'), ('excel', 'Luban/Excels')]:
+            root = game.generate(self.base / kind, project_plan('game.test', config=kind))
+            command = [sys.executable, '-B', str(root / game.SOURCE / 'export_configs.py')]
+            self.assertEqual(subprocess.check_output(command + ['--source-dir'], text=True).strip(), directory)
+            report = json.loads(subprocess.check_output(command + ['--check', '--bindings']))
+            manifest = (root / game.GAME / 'Data/ConfigManifest.asset').read_text()
+            self.assertEqual(len(report['bindings']), 3)
+            for item in report['bindings']:
+                guid = (root / (item['path'] + '.meta')).read_text().split('guid: ')[1].splitlines()[0]
+                self.assertIn(item['field'] + ': {fileID: 4900000, guid: ' + guid, manifest)
+            code = (root / game.GAME / 'Core/Configs/Generated/ConfigManifest.cs').read_text()
+            self.assertNotIn('CreateAssetMenu', code)
+            table = root / report['bindings'][0]['path']
+            table.write_text('[]')
+            check = subprocess.run(command + ['--check', '--bindings'], capture_output=True)
+            self.assertEqual(check.returncode, 1)
+            self.assertEqual(table.read_text(), '[]')
+
+    def test_generated_table_registration_tracks_schema_changes(self):
+        output = game.generate(self.project, project_plan('game.test'))
+        folder = output / game.SOURCE / 'JSON'
+        path = folder / 'schema.json'
+        schema = json.loads(path.read_text())
+        original = schema['tables'][0]
+        schema['tables'].append(dict(original, name='OtherTable', constant='OtherLocation',
+                                     location='Configs/other', manifestField='other', file='other.json'))
+        shutil.copy2(folder / 'settings.json', folder / 'other.json')
+        path.write_text(json.dumps(schema))
+        game.export(output, 'json')
+        manifest = output / game.GAME / 'Core/Configs/Generated/ConfigManifest.cs'
+        self.assertIn('configs.Register(@OtherLocation, @OtherTable.Parse)', manifest.read_text())
+        schema['tables'].pop()
+        (folder / 'other.json').unlink()
+        path.write_text(json.dumps(schema))
+        game.export(output, 'json')
+        self.assertNotIn('OtherTable', manifest.read_text())
+
+    def test_no_config_ads_and_quests(self):
+        p = project_plan('game.test', ['ads', 'quests'], config='none')
+        info = game.preview(p, self.project)
+        self.assertFalse(self.project.exists())
+        folder = game.generate(self.project, p, info['token'])
+        self.assertFalse((folder / 'Sources').exists())
+        self.assertFalse((folder / game.EDITOR / 'Config/ConfigManifestRefreshTool.cs').exists())
+        self.assertNotIn('configManifest', (folder / game.GAME / 'Scenes/Boot.unity').read_text())
+        code = (folder / game.GAME / 'Bootstrap/SelectionInstaller.cs').read_text()
+        self.assertIn('RemoteConfigService', code)
+        self.assertIn('QuestInstaller', code)
+        self.assertNotIn('CheckInInstaller', code)
+        self.assertNotIn('AccountInstaller', code)
+
+    def test_stale_preview_and_rollback(self):
+        profile = project_plan('game.test')
+        with self.assertRaisesRegex(ValueError, 'Preview again'):
+            game.generate(self.project, profile, 'stale')
+        with patch.object(game, 'export', side_effect=ValueError('bad table')):
+            with self.assertRaisesRegex(ValueError, 'bad table'):
+                game.generate(self.project, profile)
+        self.assertEqual([], list(self.base.iterdir()))
+        self.project.mkdir()
+        stage = self.base / 'stage'
+        stage.mkdir()
+        with self.assertRaises(OSError):
+            game.publish(stage, self.project)
+        self.assertTrue(stage.exists())
+
+    def test_editor_roundtrip(self):
+        payload = dict(name='项目 A', id='game.test', platform='WeChat', config='json',
+                       modules=['quests'], output=str(self.project))
+        def invoke(*args):
+            proc = subprocess.run([sys.executable, str(ROOT / 'Tools/create_game.py'), '--editor', *args],
+                                  env=dict(os.environ, HCGF_REQUEST=json.dumps(payload)),
+                                  capture_output=True, text=True)
+            self.assertEqual(0, proc.returncode, proc.stderr)
+            return json.loads(proc.stdout)
+        plan = invoke('--resolve')
+        preview = invoke('--preview')
+        self.assertFalse(self.project.exists())
+        payload['token'] = preview['token']
+        self.assertEqual(plan, invoke())
+        self.assertIn('项目 A', (self.project / 'ProjectSettings/ProjectSettings.asset').read_text())
+
+    @unittest.skipUnless(shutil.which(os.environ.get('HCGF_DOTNET', 'dotnet')) and
+                         importlib.util.find_spec('openpyxl'), 'Excel requires .NET 10 and openpyxl')
+    def test_excel_keeps_one_source_and_upgrade_preserves_workbooks(self):
+        game.generate(self.project, project_plan('game.test', ['ads'], config='excel'))
+        self.assertFalse((self.project / game.SOURCE / 'JSON').exists())
+        books = list(self.project.rglob('*.xlsx'))
+        self.assertTrue(books)
+        target = self.base / 'hybrid'
+        upgrade(self.project, target)
+        for book in books:
+            self.assertEqual(book.read_bytes(), (target / book.relative_to(self.project)).read_bytes())
+
+    def test_upgrade_custom_game_entry_and_conflicts(self):
+        game.generate(self.project, project_plan('game.test', ['ads']))
+        target = self.base / 'hybrid'
+        entry = game.GAME / 'Bootstrap/GameEntry.cs'
+        (self.project / entry).write_text('// custom gameplay')
+        result = upgrade(self.project, target, cloud=True)
+        self.assertIn('cloud', result['profile']['requestedModules'])
+        self.assertIn('account', result['profile']['resolvedModules'])
+        for path in [entry, game.GAME / 'Scenes/Boot.unity', 'Assets/Settings/FrameworkSettings_App.asset']:
+            self.assertEqual((self.project / path).read_bytes(), (target / path).read_bytes())
+        (self.project / game.GAME / 'Bootstrap/SelectionInstaller.cs').write_text('// customized')
+        with self.assertRaisesRegex(ValueError, 'manual merge'):
+            upgrade(self.project)

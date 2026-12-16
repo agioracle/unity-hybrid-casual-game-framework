@@ -2,6 +2,8 @@
 
 [English](CHEATSHEET.md) | 简体中文
 
+根工程只提供中性启动与建项工具。下文的完整目录和业务示例对应 `Samples/Classic`。新工程按选项创建有内容的目录，默认配置为 settings 表和启动文案。见[快速上手](QUICKSTART.zh-CN.md)。
+
 面向人类开发者与 AI Agent 的一页纸速查表。在编写启动步骤、UI 窗口、跨模块事件或接入第三方 SDK 前请先查阅本表。
 
 ---

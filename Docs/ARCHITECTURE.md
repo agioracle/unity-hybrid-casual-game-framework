@@ -2,6 +2,8 @@
 
 English | [简体中文](ARCHITECTURE.zh-CN.md)
 
+The root hosts neutral startup and creation tools. Full gameplay and directory examples refer to `Samples/Classic`. New projects create populated folders on demand and default to a settings table and startup text. See [Quickstart](QUICKSTART.md).
+
 ## 1. Architectural Goals & Constraints
 
 Hybrid-casual games combine **hyper-casual instant core gameplay** (3-second time-to-fun, tactile 60 FPS feel) with **mid-core meta progression** (currencies, stamina, equipment/talent upgrades, daily live-ops, rewarded ads + IAP hybrid monetization). Shipping the exact same codebase simultaneously on **iOS/Android Apps**, **WeChat Mini Games**, and **Douyin Mini Games** imposes strict engineering constraints:
@@ -90,7 +92,7 @@ Mobile and WebGL frame budgets are often bottlenecked by uGUI Canvas rebuilds an
 
 ### Integrating Official WeChat / Douyin Unity Exporters
 1. Install the official **WeChat MiniGame Unity SDK** (`com.qq.weixin.minigame`) or **ByteDance StarkSDK / TTSDK** (`com.bytedance.starksdk`) and YooAsset's **MiniGame FileSystem extension**.
-2. Click `HCGF -> Switch Profile -> WeChat Mini Game (WebGL)` (or `Douyin Mini Game (WebGL)`). This sets `HCGF_WECHAT_MINIGAME` / `HCGF_DOUYIN_MINIGAME`, enables `High` IL2CPP stripping, sets WebGL exception support to `ExplicitlyThrownExceptionsOnly`, and disables redundant Unity WebGL compression.
+2. Open the matching copy through `HCGF → Sync to Target Platforms`. This sets `HCGF_WECHAT_MINIGAME` / `HCGF_DOUYIN_MINIGAME`, enables `High` IL2CPP stripping, sets WebGL exception support to `ExplicitlyThrownExceptionsOnly`, and disables redundant Unity WebGL compression.
 3. In your `FrameworkLifetimeScope` subclass, override `CreateYooParametersFactory()` to return `WechatFileSystemCreater` / `TiktokFileSystemCreater` from YooAsset's MiniGame sample.
 
 ---

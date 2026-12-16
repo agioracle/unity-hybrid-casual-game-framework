@@ -7,7 +7,7 @@
 - **微信小游戏**（WebGL/WASM 单线程、`<4 MB` 首包、流式按需加载、`WX` 同步存储/登录/多广告位/胶囊安全区/低内存预警）
 - **抖音小游戏**（WebGL/WASM、`TTSDK` 同步存储/登录/激励与插屏广告、录屏裂变分享、侧边栏复访领奖）
 
-第一次做游戏可从 **HCGF → Create Game → Merge** 开始。选择新目录后，普通 Play 和开发包都进入合成棋盘。参见[快速上手](Docs/QUICKSTART.zh-CN.md)。
+用 **HCGF → Create Game** 初始化当前工程，在 **Target Platforms** 中可多选目标平台，也可留空。以后在主工程使用 **HCGF → Sync to Target Platforms → Sync All** 同步全部隔离工程。参见[快速上手](Docs/QUICKSTART.zh-CN.md)。
 
 ---
 
@@ -57,11 +57,12 @@ unity-hybrid-casual-game-framework/
 │   │   │   ├── UI/                          # 支持自定义 Prefab 的 ToastService 与贝塞尔飞币 FlyingRewardService
 │   │   │   └── Debug/                       # 可扩展命令注册表 IDebugCommandRegistry + 开发期 GM 浮窗（Release 0 字节）
 │   │   └── Tests/Editor/                    # 模板层独立性单元测试（HCGF.Template.Tests）
-│   ├── Game/                                # [L3 业务层] 起步游戏工程（Bootstrap / Core / Scenes/Boot.unity / Data / Art / Shared / Features / Editor / Tests）
+│   ├── Game/                                # 中性启动工程与建项工具
 │   ├── Settings/                            # 多端配置预设（FrameworkSettings_App / MiniGame）
 │   ├── Packages/                            # 预置 R3 1.3.1 NuGet DLL（克隆后首次打开零 Safe Mode 报错）
 │   └── link.xml                             # 极简 IL2CPP 防裁剪配置
 ├── Sources/                                 # Unity 工程外：ConfigSource（策划源表与导表脚本）与 ArtSource（美术 DCC 源文件）
+├── Samples/Classic/                         # 独立示例与业务测试，使用 Tools/create_sample.py 生成
 ├── Tools/                                   # 小游戏隔离工程同步与 CI/CD 辅助脚本
 ├── .agents/skills/                          # 项目级 AI Agent 技能包（新建特性脚手架、配表流、小游戏隔离验证）
 ├── Docs/                                    # 中英双语完整工程文档、实战 Cookbook 与上线验收清单

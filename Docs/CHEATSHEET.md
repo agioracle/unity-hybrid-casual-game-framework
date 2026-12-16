@@ -2,6 +2,8 @@
 
 English | [简体中文](CHEATSHEET.zh-CN.md)
 
+The root hosts neutral startup and creation tools. Full gameplay and directory examples refer to `Samples/Classic`. New projects create populated folders on demand and default to a settings table and startup text. See [Quickstart](QUICKSTART.md).
+
 Single-page lookup table for human engineers and AI coding agents. Read this before wiring boot steps, UI windows, events, or custom platform services.
 
 ---

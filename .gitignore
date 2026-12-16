@@ -33,3 +33,6 @@
 
 # Local verification tooling
 __pycache__/
+
+# Local initialization rollback journal and backups
+/.hcgf/

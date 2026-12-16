@@ -2,6 +2,8 @@
 
 [English](INTRODUCTION.md) | 简体中文
 
+根工程只提供中性启动与建项工具。下文的完整目录和业务示例对应 `Samples/Classic`。新工程按选项创建有内容的目录，默认配置为 settings 表和启动文案。见[快速上手](QUICKSTART.zh-CN.md)。
+
 **HCGF（Hybrid-Casual Game Framework）** 是一套面向 **Unity `2022.3.62f3`** 的模块化、可复用、高性能三层架构框架与游戏模板，专为一套代码同时交付 **iOS / Android 原生 App**、**微信小游戏** 与 **抖音小游戏** 的混合变现休闲项目而设计。
 
 ---
@@ -64,4 +66,4 @@
 | **Template.LiveOps** | `HCGF.Template.LiveOps` | [LiveOps/README.zh-CN.md](../Assets/Template/Modules/LiveOps/README.zh-CN.md) | 支持自定义时区与跨点重置的独立每日签到（`DailyCheckInModel`）与每日任务（`QuestTrackerModel`）内核，提供独立于 UI 的响应式领取状态与切前台跨天刷新。 |
 | **Template.UI** | `HCGF.Template.UI` | [UI/README.zh-CN.md](../Assets/Template/Modules/UI/README.zh-CN.md) | 支持替换生产 Prefab 的 `ToastViewBase` / `IToastService` 与贝塞尔曲线飞币 `IFlyingRewardService`（支持单颗/全部到账回调）。 |
 | **Template.Debug** | `HCGF.Template.Debug` | [Debug/README.zh-CN.md](../Assets/Template/Modules/Debug/README.zh-CN.md) | 可扩展命令注册表 `IDebugCommandRegistry` + 开发期可折叠 FPS/内存/GM 调试浮窗（Release 编译为 0 字节）。 |
-| **业务起步工程 (L3)** | `Game.Bootstrap` / `Game.Core` / `Game.Gameplay` / `Game.Features` | [Assets/Game/README.zh-CN.md](../Assets/Game/README.zh-CN.md) | 同级特性零互引的零美术资源可运行混合休闲起步工程，完整演示 `Boot -> Home -> Shop -> Gameplay -> Result` 全链路。 |
+| **业务起步工程 (L3)** | `Game.Bootstrap` / `Game.Core` / `Game.Gameplay` / `Game.Features` | [Assets/Game/README.zh-CN.md](../Samples/Classic/Assets/Game/README.zh-CN.md) | 同级特性零互引的零美术资源可运行混合休闲起步工程，完整演示 `Boot -> Home -> Shop -> Gameplay -> Result` 全链路。 |

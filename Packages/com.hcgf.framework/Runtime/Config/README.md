@@ -24,4 +24,4 @@ Registration rejects duplicate types and freezes when loading starts. Use concre
 
 Trimmed projects can run `Tools/create_trimmed_module.py RemoteConfig <new-directory>` for the remote contract and implementation alone. Register `IRemoteConfigService` explicitly and initiate fetching. This subset omits local tables, localization and ConfigBootStep.
 
-Optional `IConfigReferenceValidator` tables validate keys against the complete staged batch before publication. Use the supplied lookup synchronously, without retaining it or querying the previous live generation. See [JSON and Excel](../../../../Docs/CONFIG_PIPELINE.md).
+Optional `IConfigReferenceValidator` tables validate keys against the complete staged batch before publication. Use the supplied lookup synchronously, without retaining it or querying the previous live generation. See [JSON and Excel](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/CONFIG_PIPELINE.md).

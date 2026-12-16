@@ -305,7 +305,7 @@ def pretty(value):
     return json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + '\n'
 
 
-def build(root):
+def build(root, binding_report=None):
     source = root / SOURCE
     mode, paths = inputs(source)
     excel = mode == 'excel'
@@ -385,7 +385,7 @@ def build(root):
              f"        public @{loc['row']}[] @{loc['member']} = Array.Empty<@{loc['row']}>();\n    }}\n\n")
     outputs[GENERATED / 'GameConfigTables.cs'] = code + '}\n'
     localization = loc
-    manifest = HEADER + 'using UnityEngine;\n\nnamespace Game.Core.Configs\n{\n    [CreateAssetMenu(menuName = "Game/Config Manifest", fileName = "ConfigManifest")]\n    public sealed class ConfigManifest : ScriptableObject\n    {\n'
+    manifest = HEADER + 'using UnityEngine;\n\nnamespace Game.Core.Configs\n{\n    public sealed class ConfigManifest : ScriptableObject\n    {\n'
     bindings = []
     for table in tables:
         const, field = identifier(table['constant']), identifier(table['manifestField'])
@@ -398,7 +398,20 @@ def build(root):
     for field, _ in bindings: manifest += f'        public TextAsset @{field};\n'
     manifest += '\n        public TextAsset ResolveByLocation(string location)\n        {\n            switch (location)\n            {\n'
     for table in tables: manifest += f'                case @{table["constant"]}: return @{table["manifestField"]};\n'
-    manifest += '                default: return null;\n            }\n        }\n    }\n}\n'
+    manifest += '                default: return null;\n            }\n        }\n'
+    if (source / 'registration.enabled').is_file():
+        manifest += '        public void Register(HCGF.Config.IConfigService configs, HCGF.Config.ILocalizationService languages)\n        {\n'
+        for table in tables:
+            manifest += f'            configs.Register(@{table["constant"]}, @{table["name"]}.Parse);\n'
+        for binding in localization['bindings']:
+            lang = json.dumps(binding['language'])
+            manifest += ('            {\n'
+                         '                var entries = new System.Collections.Generic.Dictionary<string, string>();\n'
+                         f'                var dto = JsonUtility.FromJson<@{loc["name"]}>(@{binding["field"]}.text);\n'
+                         f'                foreach (var row in dto.@{loc["member"]}) entries.Add(row.key, row.value);\n'
+                         f'                languages.LoadLanguageTable({lang}, entries);\n            }}\n')
+        manifest += '        }\n'
+    manifest += '    }\n}\n'
     outputs[GENERATED / 'ConfigManifest.cs'] = manifest
 
     def guid(path):
@@ -421,6 +434,8 @@ def build(root):
         if path not in outputs and not (root / path).is_file(): raise ValueError(f'Missing manifest asset: {path}')
         asset += f'  {field}: {{fileID: 4900000, guid: {guid(path)}, type: 3}}\n'
     outputs[DATA / 'ConfigManifest.asset'] = asset
+    if binding_report is not None:
+        binding_report.extend({'field': field, 'path': path.as_posix()} for field, path in bindings)
     for path in list(outputs):
         if path.suffix != '.meta': guid(path)
     return outputs, data, schema
@@ -430,8 +445,8 @@ def render(root):
     return build(root)[0]
 
 
-def generate(root, check=False):
-    outputs = render(root) # Validate everything before any write.
+def generate(root, check=False, binding_report=None):
+    outputs = build(root, binding_report)[0] # Validate everything before any write.
     drift = []
     for relative, content in outputs.items():
         path = root / relative
@@ -445,11 +460,20 @@ def generate(root, check=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--check', action='store_true')
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument('--check', action='store_true')
+    action.add_argument('--source-dir', action='store_true', help='Print the active source directory without generating outputs.')
+    parser.add_argument('--bindings', action='store_true', help='Include expected Unity field and asset paths in the report.')
     args = parser.parse_args()
     try:
-        drift = generate(ROOT, args.check)
-        print(json.dumps({'status': 'Drift' if args.check and drift else 'Passed', 'changed': drift}, ensure_ascii=False))
+        if args.source_dir:
+            mode, _ = inputs(ROOT / SOURCE)
+            print('JSON' if mode == 'json' else 'Luban/Excels')
+            return 0
+        report = {'bindings': []} if args.bindings else {}
+        drift = generate(ROOT, args.check, report.get('bindings'))
+        report.update(status='Drift' if args.check and drift else 'Passed', changed=drift)
+        print(json.dumps(report, ensure_ascii=False))
         return 1 if args.check and drift else 0
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(json.dumps({'status': 'Failed', 'reason': str(error)}, ensure_ascii=False), file=sys.stderr)

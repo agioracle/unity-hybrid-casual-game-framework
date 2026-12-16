@@ -3,15 +3,10 @@ using UnityEngine;
 
 namespace Game.Core.Configs
 {
-    [CreateAssetMenu(menuName = "Game/Config Manifest", fileName = "ConfigManifest")]
     public sealed class ConfigManifest : ScriptableObject
     {
-        public const string @LevelsLocation = "Configs/Tables/levels";
-        public const string @ShopLocation = "Configs/Tables/shop";
-        public const string @PreviewsLocation = "Configs/Tables/previews";
-        public TextAsset @levelsJson;
-        public TextAsset @shopJson;
-        public TextAsset @previewsJson;
+        public const string @SettingsLocation = "Configs/Tables/settings";
+        public TextAsset @settingsJson;
         public TextAsset @locEnJson;
         public TextAsset @locZhJson;
 
@@ -19,10 +14,24 @@ namespace Game.Core.Configs
         {
             switch (location)
             {
-                case @LevelsLocation: return @levelsJson;
-                case @ShopLocation: return @shopJson;
-                case @PreviewsLocation: return @previewsJson;
+                case @SettingsLocation: return @settingsJson;
                 default: return null;
+            }
+        }
+        public void Register(HCGF.Config.IConfigService configs, HCGF.Config.ILocalizationService languages)
+        {
+            configs.Register(@SettingsLocation, @ProjectSettingsTable.Parse);
+            {
+                var entries = new System.Collections.Generic.Dictionary<string, string>();
+                var dto = JsonUtility.FromJson<@LocalizationTableDto>(@locEnJson.text);
+                foreach (var row in dto.@entries) entries.Add(row.key, row.value);
+                languages.LoadLanguageTable("en", entries);
+            }
+            {
+                var entries = new System.Collections.Generic.Dictionary<string, string>();
+                var dto = JsonUtility.FromJson<@LocalizationTableDto>(@locZhJson.text);
+                foreach (var row in dto.@entries) entries.Add(row.key, row.value);
+                languages.LoadLanguageTable("zh", entries);
             }
         }
     }

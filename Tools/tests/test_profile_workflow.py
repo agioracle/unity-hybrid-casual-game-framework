@@ -1,0 +1,213 @@
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import project_files
+from game_plan import ROOT, TARGETS
+from sync_profiles import SHARED, sync, sync_all
+from upgrade_game import upgrade
+
+
+class ProfileWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve() / 'Puzzle Studio'
+        self.root.mkdir()
+        self.profiles = self.root / 'IsolatedProjects/Profiles'
+        for name in SHARED:
+            f = ROOT / name
+            if f.is_dir():
+                shutil.copytree(f, self.root / name, ignore=shutil.ignore_patterns('__pycache__', '.DS_Store'))
+            elif f.is_file():
+                shutil.copy2(f, self.root / name)
+
+    def initialize(self, *args, ok=True):
+        result = subprocess.run([sys.executable, 'Tools/init_game.py', '--id', 'com.test.puzzle', *args],
+                                cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(ok, result.returncode == 0, result.stderr)
+        return result
+
+    def test_no_target_until_first_switch_and_no_repeat_initialization(self):
+        user = self.root / 'Assets/Game/Features/UserNotes.txt'
+        user.write_text('keep me')
+        self.initialize('--preview', '--module', 'quests')
+        self.assertFalse((self.root / 'game-profile.json').exists())
+        self.initialize('--module', 'quests')
+        self.assertFalse(self.profiles.exists())
+        self.assertEqual('keep me', user.read_text())
+        profile = json.loads((self.root / 'game-profile.json').read_text())
+        self.assertEqual('Shared', profile['platform'])
+        self.assertEqual(self.root.name, profile['displayName'])
+        self.assertFalse((self.root / 'Assets/Editor/Platforms/ApplyTarget.cs').exists())
+        self.assertFalse((self.root / 'Assets/Template/Modules/Economy').exists())
+        self.assertTrue((self.root / 'Assets/Template/Modules/LiveOps').exists())
+        before = project_files.inventory(self.root, SHARED)
+        self.assertIn('Already initialized', self.initialize(ok=False).stderr)
+        self.assertEqual(before, project_files.inventory(self.root, SHARED))
+        for i, target in enumerate(TARGETS, 1):
+            result = sync(target, self.root)
+            self.assertEqual('Created', result['action'])
+            self.assertEqual(i, len([f for f in self.profiles.iterdir() if not f.name.startswith('.')]))
+            self.assertEqual(0, sync(target, self.root)['updated'])
+            self.assertEqual(profile, json.loads((self.profiles / target / 'game-profile.json').read_text()))
+
+    def test_multiselect_and_partial_failure_recovery(self):
+        self.initialize('--platform', 'Android', '--platform', 'WeChat', '--platform', 'WeChat')
+        self.assertEqual({'Android', 'WeChat'}, {f.name for f in self.profiles.iterdir()})
+        lock = self.profiles / 'Android/Temp/UnityLockfile'
+        lock.parent.mkdir()
+        lock.touch()
+        (self.root / 'Sources/multi.txt').write_text('updated')
+        result = sync_all(self.root, ['iOS'])
+        self.assertFalse(result['succeeded'])
+        self.assertEqual(['Failed', 'Created', 'Synchronized'], [row['action'] for row in result['results']])
+        self.assertFalse((self.profiles / 'Android/Sources/multi.txt').exists())
+        self.assertFalse((self.profiles / 'Douyin').exists())
+        for target in ['WeChat', 'iOS']:
+            self.assertEqual('updated', (self.profiles / target / 'Sources/multi.txt').read_text())
+        lock.unlink()
+        self.assertTrue(sync_all(self.root)['succeeded'])
+        self.assertTrue((self.profiles / 'Android/Sources/multi.txt').exists())
+
+    def test_refresh_reconciles_all_files_and_preserves_local_sdk(self):
+        self.initialize('--config', 'none')
+        self.assertFalse((self.root / 'Assets/Game/Data').exists())
+        self.assertFalse((self.root / 'Assets/Editor/Config').exists())
+        self.assertFalse((self.root / 'Assets/Game/Editor').exists())
+        self.assertFalse((self.root / 'Assets/Editor/Creation').exists())
+        self.assertFalse((self.root / 'Sources/ConfigSource/JSON').exists())
+        old = 'Assets/Game/Features/Old.txt'
+        (self.root / old).write_text('before')
+        copy = Path(sync('WeChat', self.root)['output'])
+        sdk = copy / 'Assets/WX-WASM-SDK-V2'
+        sdk.mkdir()
+        (sdk / 'local').write_text('retained')
+        manifest = copy / 'Packages/manifest.json'
+        data = json.loads(manifest.read_text())
+        data['dependencies']['com.qq.weixin.minigame'] = 'file:../vendor/wechat'
+        manifest.write_text(json.dumps(data))
+        (copy / 'Library').mkdir()
+        (copy / 'Library/local').touch()
+        (self.root / old).unlink()
+        (self.root / 'Sources/New.txt').write_text('new')
+        shared = 'Assets/Game/Bootstrap/GameEntry.cs'
+        (self.root / shared).write_text('latest')
+        (copy / shared).write_text('local change')
+        result = sync('WeChat', self.root)
+        self.assertEqual('latest', (copy / shared).read_text())
+        self.assertEqual('local change', (Path(result['backup']) / 'before' / shared).read_text())
+        self.assertFalse((copy / old).exists())
+        self.assertEqual('new', (copy / 'Sources/New.txt').read_text())
+        self.assertEqual('retained', (sdk / 'local').read_text())
+        self.assertTrue((copy / 'Library/local').exists())
+        self.assertEqual('file:../vendor/wechat', json.loads(manifest.read_text())['dependencies']['com.qq.weixin.minigame'])
+        mini = (copy / 'Assets/Settings/FrameworkSettings_MiniGame.asset.meta').read_text().splitlines()[1]
+        self.assertIn(mini, (copy / 'Assets/Game/Scenes/Boot.unity').read_text())
+        self.assertNotIn(mini, (self.root / 'Assets/Game/Scenes/Boot.unity').read_text())
+        self.assertEqual(0, sync('WeChat', self.root)['updated'])
+        (copy / shared).unlink()
+        self.assertEqual(1, sync('WeChat', self.root)['updated'])
+        with self.assertRaisesRegex(ValueError, 'main project'):
+            sync('Android', copy)
+        (copy / 'Temp').mkdir()
+        (copy / 'Temp/UnityLockfile').touch()
+        with self.assertRaisesRegex(ValueError, 'Close'):
+            sync('WeChat', self.root)
+
+    def test_douyin_editor_settings_are_local_across_migration(self):
+        from verify_generated_platforms import copy_sdk_input
+        from sync_profiles import STARK_SETTINGS
+        self.initialize()
+        donor = self.root.parent / 'donor'
+        settings = donor / STARK_SETTINGS
+        settings.parent.mkdir(parents=True)
+        settings.write_text('original')
+        settings.with_suffix('.asset.meta').write_text('guid: original')
+        (settings.parent / 'Unexpected.cs').write_text('must not be copied')
+        project = Path(sync('Douyin', self.root)['output'])
+        copy_sdk_input(donor, project, STARK_SETTINGS)
+        self.assertFalse((project / 'Assets/Editor/Unexpected.cs').exists())
+        with self.assertRaisesRegex(ValueError, 'collides'):
+            copy_sdk_input(donor, project, STARK_SETTINGS)
+        (project / STARK_SETTINGS).write_text('local')
+        marker = project / '.hcgf-profile.json'
+        state = json.loads(marker.read_text())
+        del state['managed']['Assets/Editor.meta']
+        marker.write_text(json.dumps(state))
+        (project / 'Assets/Editor.meta').write_text('guid: previous')
+        for _ in range(2):
+            sync('Douyin', self.root)
+            self.assertEqual('local', (project / STARK_SETTINGS).read_text())
+            self.assertEqual('guid: previous', (project / 'Assets/Editor.meta').read_text())
+            self.assertTrue((project / 'Assets/Editor/Platforms/PlatformSyncWindow.cs').exists())
+
+    def test_refuses_unknown_targets_collisions_and_mixed_sdks(self):
+        (self.profiles / 'Android').mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, 'unmanaged'):
+            sync('Android', self.root)
+        copy = Path(sync('Douyin', self.root)['output'])
+        for base in (copy, self.root):
+            (base / 'Assets/local.txt').write_text(str(base))
+        with self.assertRaisesRegex(ValueError, 'conflicts'):
+            sync('Douyin', self.root)
+        (copy / 'Assets/WX-WASM-SDK-V2').mkdir()
+        with self.assertRaisesRegex(ValueError, 'Unexpected SDK'):
+            sync('Douyin', self.root)
+
+    def test_modified_host_is_not_replaced(self):
+        custom = self.root / 'Assets/Game/Bootstrap/SelectionInstaller.cs'
+        custom.write_text('// modified')
+        self.assertIn('Modified starter', self.initialize(ok=False).stderr)
+        self.assertEqual('// modified', custom.read_text())
+        self.assertFalse((self.root / 'game-profile.json').exists())
+
+    def test_shared_upgrade_keeps_platform_tools(self):
+        custom = self.root / 'Assets/Game/Editor/MyLevelEditor.cs'
+        custom.parent.mkdir()
+        custom.write_text('// custom')
+        self.initialize('--module', 'ads')
+        target = self.root.parent / 'upgraded'
+        result = upgrade(self.root, target)
+        self.assertIn('iap', result['profile']['resolvedModules'])
+        self.assertTrue((target / 'Tools/sync_profiles.py').is_file())
+        self.assertEqual('// custom', (target / custom.relative_to(self.root)).read_text())
+        self.assertTrue((target / 'Assets/Editor/Platforms/PlatformSyncWindow.cs').is_file())
+        self.assertTrue((target / 'Assets/Editor/Validation/DevelopmentAdapterGuard.cs').is_file())
+        self.assertFalse((target / 'Assets/Editor/Creation').exists())
+        self.assertEqual((self.root / 'README.md').read_bytes(), (target / 'README.md').read_bytes())
+        self.assertFalse((target / 'IsolatedProjects').exists())
+
+    def test_transaction_restores_prior_bytes_on_io_error(self):
+        copy = Path(sync('Android', self.root)['output'])
+        paths = ['Assets/Game/Bootstrap/GameEntry.cs', 'Assets/Game/Bootstrap/GameLifetimeScope.cs']
+        before = [f.read_bytes() for f in (copy / path for path in paths)]
+        for name in paths:
+            (self.root / name).write_text('new')
+        original = project_files.atomic_copy
+        def fail(source, target):
+            if target == copy / paths[-1] and source.read_text() == 'new':
+                raise OSError('injected')
+            original(source, target)
+        with patch.object(project_files, 'atomic_copy', fail), self.assertRaisesRegex(OSError, 'injected'):
+            sync('Android', self.root)
+        self.assertEqual(before, [(copy / path).read_bytes() for path in paths])
+        sync('Android', self.root, recover=True)
+        self.assertEqual(2, sync('Android', self.root)['updated'])
+
+    @unittest.skipUnless(shutil.which(os.environ.get('HCGF_DOTNET', 'dotnet')) and
+                         importlib.util.find_spec('openpyxl'), 'Requires .NET 10 and openpyxl')
+    def test_in_place_excel(self):
+        self.initialize('--config', 'excel', '--module', 'ads')
+        source = self.root / 'Sources/ConfigSource'
+        self.assertFalse((source / 'JSON').exists())
+        self.assertTrue(list((source / 'Luban/Excels').rglob('*.xlsx')))
+        subprocess.run([sys.executable, 'export_configs.py', '--check'], cwd=source, check=True, capture_output=True)

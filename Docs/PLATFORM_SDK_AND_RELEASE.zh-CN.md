@@ -33,6 +33,8 @@ _time.SyncServerTime(loginResp.serverUtcSeconds);
 
 ---
 
+游戏项目在 **HCGF → Sync to Target Platforms → Sync All** 同步到 `IsolatedProjects/Profiles/<平台>`。以下旧路径与同步脚本专用于 Classic 回归。
+
 ## 2. 微信 / 抖音小游戏隔离工程工作流
 
 ### 为什么必须使用隔离工程
@@ -54,24 +56,32 @@ _time.SyncServerTime(loginResp.serverUtcSeconds);
 每次主干更新后，先生成并审查同步计划，再应用精确的文件哈希。脚本不再直接覆盖隔离工程。SDK、缓存和平台验证目录保持独立；每次覆盖前保留备份。
 
 ```bash
-python3 Tools/verify_minigames.py plan-sync --plan /tmp/hcgf-sync.json
+python3 Tools/verify_minigames.py plan-sync --keep-settings --plan /tmp/hcgf-sync.json
 # 审查 changes 后执行；任何源/目标变化都会要求重新生成计划
 python3 Tools/verify_minigames.py apply-sync --plan /tmp/hcgf-sync.json
 python3 Tools/verify_minigames.py test
 python3 Tools/verify_minigames.py validate
-python3 Tools/verify_minigames.py export
+python3 Tools/verify_minigames.py export --fresh
 ```
+
+SDK 回归使用 Samples/Classic 中的游戏、共享框架和套件。保留现有平台设置与存档盐时加 `--keep-settings`，需要迁移设置时另行检查差异。`--fresh` 将工程复制到新的验证目录，避免复用旧 WASM。以 report.json 中的 output 为准。
 
 `--target wechat|douyin` 可选择单端。工具检查 Unity 版本、Editor 占用、SDK 隔离和同步路径；不删除锁文件，不停止用户 Editor。退出后残留的锁文件只有在进程与文件占用均排除后才允许由 Unity 自行处理。测试 XML 缺失、零测试、跳过或失败都不会通过。结构化结果与日志保存在 `IsolatedProjects/VerificationLogs/`。PlayMode 使用注入的临时存储，不清空设备 PlayerPrefs；SDK 存储由专用适配器测试验证。构建产物和开发者工具运行结果仍需单独验收。
 
 ---
+
+### 新工程的独立验证
+
+运行 `python3 Tools/verify_generated_platforms.py --export`。该脚本从现有隔离项目分别取用 SDK，对带经济和任务的全新工程执行 Apply Profile、SDK 专项测试、PlayMode、资产检查及本地导出。证据放在 `IsolatedProjects/Generated-*/IsolatedProjects/VerificationLogs`。按需加 `--target wechat` 或 `--target douyin`。新建抖音工程固定 Newtonsoft Json 3.2.1，供已验证的 SDK Editor 工具首次导入使用。
+
+安装 iOS Build Support 和 Xcode 后，运行 `python3 Tools/verify_ios_project.py` 验证 Unity 导出及无签名 arm64 Release 编译。新建 iOS 工程最低目标为 iOS 15，避免 Xcode 27.1 拒绝 Unity 2022 默认的 iOS 12。导出后自动移除误识别为原生库的 HCGF 源包链接。保留实体原生框架及磁盘文件。上述验证不涉及设备安装、签名或上传。
 
 ## 3. 微信 / 抖音小游戏提审必过合规红线
 
 ### 3.1 微信小游戏提审核心检查项
 1. **主包 / 首包 `< 4 MB`**：`Boot.unity` 保持极简（仅相机 + `GameLifetimeScope`），`Assets/Resources/` 必须为空，在微信转换面板启用**代码分包**与**游戏资源分包/CDN 托管**。
 2. **右上角原生胶囊按钮零遮挡**：所有顶部货币栏、暂停键、设置按钮**必须**放置在 `SafeAreaFitter` 容器内（`WeChatPlatformService.GetSafeArea()` 已自动计算胶囊底边 `+ 4px` 避让）。
-3. **iOS 内存峰值控制（初始堆 `256 MB`）**：`Switch Profile -> WeChat Mini Game` 已默认锁定 `256 MB` 初始堆；提审前务必在 iOS 真机测试连续切关 10 次不触发 Jetsam 闪退。
+3. **iOS 内存峰值控制（初始堆 `256 MB`）**：`WeChat 平台工程` 已默认锁定 `256 MB` 初始堆；提审前务必在 iOS 真机测试连续切关 10 次不触发 Jetsam 闪退。
 
 ### 3.2 抖音小游戏提审强制要求（漏接必被拒审！）
 字节跳动审核团队对以下两项平台能力有严格的真机必测要求：

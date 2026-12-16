@@ -17,5 +17,5 @@ Douyin Mini Game (`TTSDK.TT`) adapter package. Compiled only when `HCGF_DOUYIN_M
 > **Important — SDK Mutual Exclusion**: Douyin and WeChat Mini-Game SDKs conflict (WebGL templates, `.jslib` plugins, exporter hooks) and **must never be imported into the same Unity project**. Always build Douyin Mini Games from an isolated project workspace or `git worktree` containing only the Douyin SDK.
 
 1. Install the official Douyin Mini-Game Unity SDK following the [Douyin Mini-Game SDK Installation Guide](https://developer.open-douyin.com/docs/resource/zh-CN/mini-game/develop/guide/game-engine/rd-to-SCgame/unity-game-access/install-connect/install-sdk).
-2. Click **HCGF -> Switch Profile -> Douyin Mini Game (WebGL)**.
+2. Open the corresponding copy from **HCGF → Sync to Target Platforms**.
 3. `FrameworkLifetimeScope` installs `DouyinPlatformInstaller` automatically.

@@ -41,7 +41,9 @@ jobs:
           python3 Tools/verify_cloud_protocol.py
           python3 Tools/verify_combinations.py
           python3 Tools/verify_starters.py --mac-player
-          python3 Tools/verify_minigames.py export
+          python3 Tools/verify_generated_platforms.py
+          python3 Tools/verify_profile_workflow.py
+          python3 Tools/verify_minigames.py export --fresh
       - name: Preserve structured evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -49,5 +51,7 @@ jobs:
           name: unity-candidate-evidence
           path: |
             ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/**/report.json
-            ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/**/*.xml
+            ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/*/*.xml
+            ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/Generated-*/IsolatedProjects/VerificationLogs/run-*/*.xml
+            ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/Generated-*/IsolatedProjects/VerificationLogs/run-*/report.json
           if-no-files-found: error

@@ -6,8 +6,8 @@ Editor tooling under the top `HCGF/` menu for one-click multi-platform profile s
 
 ## Menu Commands & Pre-Build Guardrails
 
-- **`HCGF/Switch Profile/Native App (Android | iOS)`**: Switches active build target, configures IL2CPP + ARM64 + Medium stripping, and clears mini-game defines.
-- **`HCGF/Switch Profile/WeChat Mini Game (WebGL)`** / **`Douyin Mini Game (WebGL)`**: Switches to WebGL, configures `High` stripping, `ExplicitlyThrownExceptionsOnly`, single-threaded 256 MB memory, syncs `HCGF_*_SDK_INSTALLED` defines, and detects conflicting WeChat + Douyin SDK co-installations.
+- **`Android / iOS`**: Switches active build target, configures IL2CPP + ARM64 + Medium stripping, and clears mini-game defines.
+- **`WeChat Mini Game (WebGL)`** / **`Douyin Mini Game (WebGL)`**: Switches to WebGL, configures `High` stripping, `ExplicitlyThrownExceptionsOnly`, single-threaded 256 MB memory, syncs `HCGF_*_SDK_INSTALLED` defines, and detects conflicting WeChat + Douyin SDK co-installations.
 - **`HCGF/Create Preset FrameworkSettings Assets`**: Generates `FrameworkSettings_App.asset` and `FrameworkSettings_MiniGame.asset` under `Assets/Settings/`.
 - **`HCGF/Validate Mini-Game Assets`** (`MiniGameAssetValidator`):
   1. **Texture & Audio Budgets**: Warns on Texture `Read/Write`, `maxTextureSize > 2048`, and uncompressed PCM audio `> 2s`.

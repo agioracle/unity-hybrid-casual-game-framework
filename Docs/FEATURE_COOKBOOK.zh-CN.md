@@ -10,7 +10,7 @@
 
 目标：在 `Assets/Game/Features/SpinWheel/` 下新增转盘系统，并从大厅 `HomePresenter` 打开它，同时保证删除 `SpinWheel/` 目录时大厅无需大改且同级零直接引用。
 
-**先用菜单跑通**　选择 **HCGF → Create Game → Levels**，选择 Ads 并勾选 **Spin Wheel tutorial**。生成器会在新工程中加入下方脚本、独立的大厅按钮和测试，原商店保留。打开新工程的 Boot，选择 **HCGF → Starter → Create Spin Wheel Prefab** 并保存场景。再次执行只会选中已有资源。点击 Play 后在大厅点击 SPIN WHEEL。需要手动接入现有完整游戏时，再按以下步骤操作。
+在仓库运行 `python3 Tools/create_sample.py levels com.example.wheel ../Wheel --module wheel`. 生成器会在新工程中加入下方脚本、独立的大厅按钮和测试，原商店保留。打开新工程的 Boot，选择 **HCGF → Starter → Create Spin Wheel Prefab** 并保存场景。再次执行只会选中已有资源。点击 Play 后在大厅点击 SPIN WHEEL。需要手动接入现有完整游戏时，再按以下步骤操作。
 
 ### 第 1 步：在 `Assets/Game/Core/` 下沉跨特性契约（`Game.Core`）
 ```csharp
@@ -294,11 +294,11 @@ _pool.TrimInactive();
 
 ## 配方 4：策划配置表导表管线 + 云控（A/B 实验）动态覆盖
 
-[JSON 与 Excel 迁移指南](CONFIG_PIPELINE.zh-CN.md)
+[配置表与本地化使用指南](CONFIG_PIPELINE.zh-CN.md)
 
 1. 策划在 `Sources/ConfigSource/` 维护 全游戏统一的 JSON 或 Excel 源表（严禁把 `.xlsx` 放进 `Assets/`）。
-2. 在 `Sources/ConfigSource/JSON/schema.json` 或 Excel 工作簿中定义字段和绑定，运行 `python3 Sources/ConfigSource/export_configs.py`，生成 DTO、表数据及 `ConfigManifest.asset`；既有 Unity GUID 保留。禁止手改生成结果；查询/玩法策略放在 `Core/Configs/GameConfigQueries.cs` 的 partial 类中。
-3. 运行 `python3 Sources/ConfigSource/export_configs.py --check` 做无写入漂移检查；CI 和隔离 runner 会执行同一检查。**`Game -> Refresh Config Manifest`** 只重新导入并检查已生成绑定。新增表仍需在 `GameConfigBootStep`（`Order = BootOrder.Config - 1`）显式注册解析器。
+2. 在 `Sources/ConfigSource/JSON/schema.json` 或 Excel 工作簿中定义字段和绑定。导出时自动生成 DTO、表数据及 `ConfigManifest.asset`，保留既有 Unity GUID。禁止手改生成结果；查询/玩法策略放在 `Core/Configs/GameConfigQueries.cs` 的 partial 类中。
+3. 用 **HCGF → Config → Export Configs** 导出并核对 Unity 引用，命令行可运行 `python3 Sources/ConfigSource/export_configs.py`。只读检查用 **Validate Configs**，CI 使用 `python3 Sources/ConfigSource/export_configs.py --check`。新建模块化工程自动生成表注册代码，Classic Levels 示例仍需在 `GameConfigBootStep` 显式注册新表。
 4. 关键调优参数叠加 `IRemoteConfigService`，无需发版即可线上做 A/B 测试：
 
 ```csharp

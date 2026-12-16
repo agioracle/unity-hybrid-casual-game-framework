@@ -33,6 +33,8 @@ _time.SyncServerTime(loginResp.serverUtcSeconds);
 
 ---
 
+Use **HCGF → Sync to Target Platforms → Sync All** for game copies under `IsolatedProjects/Profiles/<platform>`. The separate paths and scripts below are for Classic regression.
+
 ## 2. Isolated WeChat & Douyin Mini-Game Workspace Workflow
 
 ### Why Isolation Is Mandatory
@@ -54,17 +56,25 @@ Keep trunk (`Assets/` + `Packages/`) 100% free of mini-game SDKs, and maintain d
 After trunk changes, generate and review a sync plan, then apply its exact file hashes. The script no longer overwrites isolated projects immediately. SDKs, caches and platform verification directories remain independent; overwritten files are backed up.
 
 ```bash
-python3 Tools/verify_minigames.py plan-sync --plan /tmp/hcgf-sync.json
+python3 Tools/verify_minigames.py plan-sync --keep-settings --plan /tmp/hcgf-sync.json
 # Review changes first; changed source/target inputs invalidate this plan
 python3 Tools/verify_minigames.py apply-sync --plan /tmp/hcgf-sync.json
 python3 Tools/verify_minigames.py test
 python3 Tools/verify_minigames.py validate
-python3 Tools/verify_minigames.py export
+python3 Tools/verify_minigames.py export --fresh
 ```
+
+SDK regressions use the game under Samples/Classic with shared framework and kits. Use `--keep-settings` to preserve existing platform settings and save salts. Review settings migrations separately. `--fresh` copies the project into a new verification folder to avoid cached WASM. Read output in report.json for the actual build path.
 
 Select one platform with `--target wechat|douyin`. The runner checks Unity version, Editor ownership, SDK isolation and sync paths; it never deletes locks or stops user Editors. A stale lock is left for Unity to handle only after both process and open-file checks rule out an owner. Missing XML, zero tests, skipped tests and failures cannot pass. JSON reports and logs live in `IsolatedProjects/VerificationLogs/`. PlayMode uses injected temporary storage without clearing device PlayerPrefs; dedicated adapter tests cover SDK storage. SDK exports have separate reports; developer-tool runtime checks still require separate acceptance.
 
 ---
+
+### Verify generated projects
+
+Run `python3 Tools/verify_generated_platforms.py --export`. This copies each provisioned SDK separately into a new economy and quests project. It applies the generated profile, runs SDK tests, PlayMode and asset checks, then exports locally. Evidence is under `IsolatedProjects/Generated-*/IsolatedProjects/VerificationLogs`. Use `--target wechat` or `--target douyin` for one platform. New Douyin projects pin Newtonsoft Json 3.2.1 for the tested SDK editor tools on first import.
+
+With iOS Build Support and Xcode installed, run `python3 Tools/verify_ios_project.py` to export and compile an unsigned arm64 Release application. New iOS projects target at least iOS 15 because Xcode 27.1 rejects Unity 2022's iOS 12 default. The iOS postprocessor unlinks the managed HCGF source package if Unity misidentifies it as a native framework. It leaves native frameworks and files on disk intact. No installation, signing or upload is performed.
 
 ## 3. Platform Review & Store Compliance Redlines
 

@@ -19,5 +19,5 @@
 > **重要提醒 — 小游戏 SDK 互斥**：微信小游戏 SDK 与抖音小游戏 SDK 存在底层冲突（WebGL 模板、`.jslib` 插件、转换导出工具等），**严禁同时导入到同一个 Unity 工程中**。构建微信小游戏包时，请使用独立的隔离项目或 `git worktree` 仅导入微信 SDK。
 
 1. 参考 [微信小游戏 Unity SDK 官方安装指引](https://developers.weixin.qq.com/minigame/dev/guide/game-engine/unity-webgl-transform/Design/SDKInstaller.html) 安装微信小游戏 SDK。
-2. 在菜单栏点击 **HCGF -> Switch Profile -> WeChat Mini Game (WebGL)**。
+2. 在菜单栏点击 **HCGF -> WeChat 平台工程 (WebGL)**。
 3. `FrameworkLifetimeScope` 将自动注入 `WeChatPlatformInstaller`。

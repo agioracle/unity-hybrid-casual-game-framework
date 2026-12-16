@@ -2,6 +2,8 @@
 
 English | [简体中文](INTRODUCTION.zh-CN.md)
 
+The root hosts neutral startup and creation tools. Full gameplay and directory examples refer to `Samples/Classic`. New projects create populated folders on demand and default to a settings table and startup text. See [Quickstart](QUICKSTART.md).
+
 **HCGF** is a modular, reusable, high-performance Unity (`2022.3.62f3`) framework, feature-kit suite, and starter project engineered for shipping **multi-platform Hybrid-Casual games** across **iOS / Android Native Apps**, **WeChat Mini Games (微信小游戏)**, and **Douyin Mini Games (抖音小游戏)** from a single codebase.
 
 ---
@@ -64,4 +66,4 @@ To keep core infrastructure stable across multiple titles while letting each gam
 | **Template.LiveOps** | `HCGF.Template.LiveOps` | [LiveOps/README.md](../Assets/Template/Modules/LiveOps/README.md) | Independent timezone-aware `DailyCheckInModel` (`ICheckInService`) and `QuestTrackerModel` (`IQuestService`) kernels with UI-independent reactive claim state and overnight resume sync. |
 | **Template.UI** | `HCGF.Template.UI` | [UI/README.md](../Assets/Template/Modules/UI/README.md) | Customizable `ToastViewBase` / `IToastService` and pooled bezier `IFlyingRewardService` (`FlyingRewardRequest` arrival callbacks). |
 | **Template.Debug** | `HCGF.Template.Debug` | [Debug/README.md](../Assets/Template/Modules/Debug/README.md) | Extensible `IDebugCommandRegistry` + collapsible dev-only GM / FPS / Memory overlay (`0 bytes` in Release builds). |
-| **Starter Game (Tier 3)** | `Game.Bootstrap` / `Game.Core` / `Game.Gameplay` / `Game.Features` | [Assets/Game/README.md](../Assets/Game/README.md) | Peer-decoupled zero-asset runnable Hybrid-Casual starter game demonstrating `Boot -> Home -> Shop -> Gameplay -> Result` end-to-end. |
+| **Starter Game (Tier 3)** | `Game.Bootstrap` / `Game.Core` / `Game.Gameplay` / `Game.Features` | [Assets/Game/README.md](../Samples/Classic/Assets/Game/README.md) | Peer-decoupled zero-asset runnable Hybrid-Casual starter game demonstrating `Boot -> Home -> Shop -> Gameplay -> Result` end-to-end. |

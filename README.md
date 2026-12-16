@@ -7,7 +7,7 @@ A modular, reusable, high-performance Unity (`2022.3.62f3`) framework and three-
 - **WeChat Mini Games (微信小游戏)** (WebGL/WASM single-threaded, `<4 MB` first package, on-demand streaming, `WX` sync storage/login/ads/capsule safe-area/memory warnings)
 - **Douyin Mini Games (抖音小游戏)** (WebGL/WASM, `TTSDK` sync storage/login/ads, gameplay video recorder sharing, sidebar revisit entry)
 
-Start with **HCGF → Create Game → Merge**. Choose a new directory to open the same board in Play Mode and a development player. See the [quickstart](Docs/QUICKSTART.md).
+Use **HCGF → Create Game** to initialize this checkout. Select any combination under **Target Platforms** or leave it blank. Refresh all platform copies from the main project with **HCGF → Sync to Target Platforms → Sync All**. See the [quickstart](Docs/QUICKSTART.md).
 
 ---
 
@@ -57,11 +57,12 @@ unity-hybrid-casual-game-framework/
 │   │   │   ├── UI/                          # Prefab-customizable ToastService & bezier FlyingRewardService
 │   │   │   └── Debug/                       # Extensible IDebugCommandRegistry + dev-only GM overlay (0 bytes in Release)
 │   │   └── Tests/Editor/                    # Template EditMode unit tests (HCGF.Template.Tests)
-│   ├── Game/                                # [Tier 3] Concrete Game Starter (Bootstrap, Core, Scenes/Boot.unity, Data, Art, Shared, Features, Editor, Tests)
+│   ├── Game/                                # Neutral startup and authoring tools
 │   ├── Settings/                            # Multi-platform presets (FrameworkSettings_App / MiniGame)
 │   ├── Packages/                            # Pre-bundled R3 1.3.1 NuGet DLLs (zero Safe Mode on fresh clone)
 │   └── link.xml                             # Minimal IL2CPP preservation
 ├── Sources/                                 # Outside Assets/: ConfigSource (JSON/Excel/Luban) & ArtSource (raw DCC files)
+├── Samples/Classic/                         # Independent examples and gameplay tests for Tools/create_sample.py
 ├── Tools/                                   # Isolated mini-game workspace sync & CI/CD helper scripts
 ├── .agents/skills/                          # Workspace AI Agent skills (feature scaffolding, config pipeline, mini-game verification)
 ├── Docs/                                    # Bilingual (EN / zh-CN) engineering guides, cookbooks, and release checklists

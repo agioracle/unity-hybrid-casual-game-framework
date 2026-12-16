@@ -65,7 +65,7 @@ class GameCreationTests(unittest.TestCase):
             self.assertTrue((folder / 'Assets/Game/Scenes/Boot.unity').is_file())
             self.assertFalse((folder / 'Assets/Game/Features/Home').exists())
             self.assertFalse((folder / 'Assets/Game/Bootstrap/DevelopmentStoreInstaller.cs').exists())
-            self.assertIn('SwitchToWeChatMiniGame', (folder / 'Assets/Game/Editor/ApplyTarget.cs').read_text())
+            self.assertIn('SwitchToWeChatMiniGame', (folder / 'Assets/Editor/Platforms/ApplyTarget.cs').read_text())
             self.assertNotIn('#if UNITY_EDITOR', (folder / 'Assets/Game/Features/Samples/Scripts/MergeBoard.cs').read_text())
             self.assertEqual(self.profile, json.loads((folder / 'game-profile.json').read_text()))
         self.assertNotEqual(*salts)

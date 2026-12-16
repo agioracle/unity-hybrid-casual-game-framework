@@ -223,6 +223,8 @@ def switch(root, mode):
         # Preserve current Unity GUIDs and bring the latest Excel translations back to JSON.
         for path in (config.DATA, config.GENERATED):
             shutil.copytree(root / path, stage / path)
+        if (source / 'registration.enabled').is_file():
+            shutil.copy2(source / 'registration.enabled', destination)
         if mode == 'excel':
             write_workbooks(destination, schema, data, translations)
         else:

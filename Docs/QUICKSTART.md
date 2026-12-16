@@ -15,43 +15,41 @@ Get the HCGF framework, Feature Kits, and starter game running in **Unity 2022.3
 
 ---
 
-### Create your first merge game
+### Initialize this checkout
 
-1. Install Python 3.9 or newer and make `python3` available to the Editor. In the repository project choose **HCGF → Create Game**. Start with **Merge**, **None** and local saves. Enter a unique game ID such as `com.example.orchard` and choose a parent outside the repository. Review the modules and destination. Choose **Create Game**. Existing folders are protected.
-2. Open the new directory in Unity Hub. Open `Assets/Game/Scenes/Boot.unity` and press Play. Click the two 4s on the first row. The right tile becomes 8. Stop, press Play again and check that the 8 persists.
-3. Stop, select GameLifetimeScope in the hierarchy and change **Goal** from **Thirty Two** to **Sixteen**. Save Boot. The hint and victory check now use 16. A saved 32 still wins. Press Restart to play again.
-4. Run `StarterPlayTests` in PlayMode. For a startup failure open **HCGF → Starter → Startup Diagnostics**. Check the step and asset address. Stop Play Mode and use **Bind Selected Prefab** and **Check Prefabs** to repair a local binding. Try the [wheel tutorial](FEATURE_COOKBOOK.md) for a real window.
+1. Start with a fresh framework checkout per game, Unity 2022.3.62f3 and Python 3.9+. In **HCGF → Create Game** enter a name (defaults to the directory name) and permanent ID. Under **Target Platforms**, select any combination of Android, iOS, WeChat and Douyin, or none.
+2. Choose modules and JSON, Excel or no tables. Review dependencies and platform paths, then click **Initialize project**. Initialization runs once in place and preserves Git and custom files. Resolve modified starter files first. After recompilation, play `Assets/Game/Scenes/Boot.unity`. Replace the first window in GameEntry.cs.
+3. Selected copies appear in `IsolatedProjects/Profiles/<platform>`. In **HCGF → Sync to Target Platforms**, view results, open a copy or add platforms. Close target Editors, then click **Sync All** to refresh all existing and newly selected targets. Failures are reported separately. Retry after resolving them. To return, switch to the main Editor window or open the main project in Unity Hub.
+4. Edit shared files in the main project. Sync compares all Assets, Packages, ProjectSettings, Sources, Tools, profiles and standard documentation. It repairs missing files, updates changes and removes deleted managed files. SDK folders and caches local to each platform are retained. Managed edits made in a copy are backed up and replaced. Keep game identity, salts and purchase evidence stable.
 
-**Other games**　Blank opens an empty window. Counter persists a number. Runner and Idle require ads. Idle also needs inventory. Levels includes combat, shop and events. Inventory, Daily check-in and Quests install services. The game defines rewards and screens. The generator keeps the framework package, selects template folders and installs the chosen services. The target selects a menu shortcut. Install build support before using **HCGF → Apply … Profile**. Install WeChat and Douyin SDKs in separate projects.
+Excel requires openpyxl 3.1.5 and .NET 10. Set HCGF_PYTHON and HCGF_DOTNET in Unity Hub's environment if needed. Use **HCGF → Config → Export Configs** or run `python3 Sources/ConfigSource/export_configs.py` then `--check` before sync. Replace simulations before release. See the [configuration tables and localization guide](CONFIG_PIPELINE.md).
 
-**Simulation and upgrades**　Use Mock Rewarded Result and Mock Ad Delay Seconds on the active FrameworkSettings. Rewarded, Dismissed, NotReady and Failed simulate success, skip, no fill and error. The test `Starter_RewardSurvivesPresetShutdownAfterRejectedWrite` injects storage faults. Purchases and Hybrid install a local test account and simulated store. Cloud progress is optional. Use GM → Simulation to buy, suspend sales, restore and optionally sync. Replace development adapters and complete [platform acceptance](PLATFORM_SDK_AND_RELEASE.md) before release.
+### CLI, samples and upgrades
 
-Close the original game. Preview adding simulated purchases, then write a separate copy. Omit `--cloud` from both commands to keep progress local. This tool accepts generated offline ad games. It copies Assets, Packages, ProjectSettings, Sources and starter documentation. Check any additional custom directories in version control. Customized composition files require manual merging. Keep the game ID, platform, integrity salt, script GUIDs and historical orders stable.
+For the same workflow from a terminal, close Unity before initialization. Alternatively run the independent generator and upgrade CLI from an uninitialized framework checkout.
 
 ```sh
-python3 Tools/upgrade_game.py ../MyAdGame --cloud
-python3 Tools/upgrade_game.py ../MyAdGame --cloud --output ../MyHybridGame
+python3 Tools/init_game.py --id com.studio.game --platform Android --platform WeChat --module quests
+python3 Tools/sync_profiles.py
+python3 Tools/sync_profiles.py --add iOS
 ```
 
-### Start with a counter
+Preview and create a project, create independent examples or upgrade a closed ad game to a new copy. Keep IDs, salts, GUIDs and purchase evidence stable. Merge customized wiring manually if the upgrade stops.
 
-Open `Assets/Game/Scenes/Boot.unity` and choose **HCGF → Samples → Play Counter**. Click +1, stop and launch the menu again to verify persistence. This Editor-only path uses separate saves. Normal Play starts the full game.
+```sh
+python3 Tools/create_game.py --id com.studio.game --output ../MyGame --module ads --preview
+python3 Tools/create_game.py --id com.studio.game --output ../MyGame --module ads
+python3 Tools/create_sample.py merge com.studio.merge ../Merge
+python3 Tools/create_sample.py levels com.studio.levels ../Levels
+python3 Tools/upgrade_game.py ../MyGame --cloud
+python3 Tools/upgrade_game.py ../MyGame --cloud --output ../Hybrid
+```
 
-Read `CounterEntry`, `CounterView`, `CounterPresenter` and `CounterModel`. Compare installed modules in [EditorSampleInstaller](../Assets/Game/Bootstrap/EditorSampleInstaller.cs).
-
-### Pick a gameplay example
-
-Launch from **HCGF → Samples** with Boot active. Each sample has its own saves. Ads use the Editor mock. All three examples omit purchases.
-
-| Menu | Try it | Code to inspect |
-| --- | --- | --- |
-| Play Merge | Join two equal tiles in one row or column to reach 32. Try undo, redo and reopening | `MergeBoard` persists the board and keeps undo history within the session |
-| Play Runner | Switch lanes to dodge red tiles. Checkpoints occur every five rows. Revive once per run with an ad | `RelayRun` commits the revive flag and ad proof together |
-| Play Idle | Harvest flour, upgrade the mill and double the last harvest. Production caps at eight hours | `MillService` settles production at the old rate and pays for the upgrade in one batch |
+Use `--config json|excel|none`, `--platform Android|iOS|WeChat|Douyin` and repeat `--module` with IDs from the [catalog](../Tools/game_modules.json). Upgrades copy Assets, Packages, ProjectSettings, Sources, the profile and standard documentation. Preserve any other top-level folders separately. Positional v1 starter commands remain supported.
 
 ### Pick a module combination
 
-Run `python3 Tools/verify_combinations.py --list` for exact dependencies. The Editor menu selects registrations in the full checkout. Composition tests create separate projects containing only the selected modules.
+Run `python3 Tools/verify_combinations.py --list` for exact dependencies. Composition tests create separate projects containing only the selected modules.
 
 | Need | Test cases |
 | --- | --- |
@@ -63,9 +61,9 @@ Run `python3 Tools/verify_combinations.py --list` for exact dependencies. The Ed
 
 Run `python3 Tools/verify_combinations.py --case iaa --case hybrid` to check dependencies on both sides of a migration. Preserve the game ID, owner namespace and historical saves. Verify account binding, legacy transaction reconciliation and pending order recovery separately before enabling sales. Omit `--case` for the full pre-merge matrix.
 
-## 2. Run the Built-in Hybrid-Casual Starter Game (2 Minutes)
+## 2. Independent Levels sample (run the levels command above first)
 
-1. Open `Assets/Game/Scenes/Boot.unity` (the **only** scene in `Build Settings`, containing `Main Camera` + `Game.Bootstrap.GameLifetimeScope` — see [Assets/Game/README.md](../Assets/Game/README.md)).
+1. Open `Assets/Game/Scenes/Boot.unity` (the **only** scene in `Build Settings`, containing `Main Camera` + `Game.Bootstrap.GameLifetimeScope` — see [Assets/Game/README.md](../Samples/Classic/Assets/Game/README.md)).
 2. Press **Play**:
    - **Home Lobby (`HomePresenter`)**: Observe live R3 currency balances (`Coins / Gems / Energy`), toggle **LANG: EN / ZH** (`ILocalizationService`), click **CLAIM DAILY BONUS** (`ICheckInService` + `IFlyingRewardService` + `IToastService`), upgrade hero power (`IHeroUpgradeService`), claim ready quests (`IQuestService` + `RedDotBadgeView`), or open the **Shop Popup** (`ShopPopupPresenter`).
    - **Gameplay (`GameplayState`)**: Spend 5 Energy to enter Boss combat; tap **ATTACK** (spawning pooled `FloatingDamageText` via `IGameObjectPool`) and test **UNDO MOVE** (`CommandHistory`).
@@ -76,9 +74,7 @@ Run `python3 Tools/verify_combinations.py --case iaa --case hybrid` to check dep
 
 ## 3. Run Unit & Integration Tests
 
-1. Open **Window -> General -> Test Runner**.
-2. Run **EditMode** tests (`HCGF.Tests`, `HCGF.Template.Tests`, and `Game.Tests`).
-3. Switch to **PlayMode** and run `BootScene_EndToEnd_FullHybridCasualLoop` (`Game.Tests.PlayMode`) to verify the full boot-to-gameplay loop automatically.
+Run StarterPlayTests for new projects. The full business tests live in Samples/Classic and run in isolated SDK projects.
 
 ---
 
@@ -135,15 +131,6 @@ For complete copy-pasteable code templates, see [Feature Development Cookbook](F
 
 ---
 
-## 5. Multi-Platform Switching & Isolated Mini-Game Workspaces
+## 5. Platform isolation
 
-> **Important — Never Mix Mini-Game SDKs**: WeChat (`WX-WASM-SDK-V2`) and Douyin (`com.bytedance.starksdk`) SDKs conflict and **must never be imported into the same Unity project or committed to trunk `Assets/`**. Maintain isolated workspaces (`IsolatedProjects/WeChatMiniGame` and `IsolatedProjects/DouyinMiniGame`, synced via `Tools/sync_isolated_projects.sh` — see [Platform SDK & Release Guide](PLATFORM_SDK_AND_RELEASE.md)).
-
-| Action | Unity Menu | Purpose |
-|---|---|---|
-| **Android / iOS App** | `HCGF -> Switch Profile -> Native App (Android / iOS)` | Sets IL2CPP, ARM64, Medium stripping, and clears mini-game defines. |
-| **WeChat Mini Game** | `HCGF -> Switch Profile -> WeChat Mini Game (WebGL)` | Sets `HCGF_WECHAT_MINIGAME`, High stripping, `ExplicitlyThrownExceptionsOnly`, 256 MB WASM heap. |
-| **Douyin Mini Game** | `HCGF -> Switch Profile -> Douyin Mini Game (WebGL)` | Sets `HCGF_DOUYIN_MINIGAME` + WebGL mini-game settings; activates recorder & sidebar adapters when `TTSDK` is present. |
-| **Pre-Build Guardrail** | `HCGF -> Validate Mini-Game Assets` | Audits IL2CPP DI constructors, DI boundary leaks, forbidden `Resources/`, `Build Settings` scenes, texture/audio budgets, and Release save salts. |
-
-Next: [API & Event Cheatsheet](CHEATSHEET.md) · [Feature Development Cookbook](FEATURE_COOKBOOK.md) · [Architecture Guide](ARCHITECTURE.md)
+Each copy applies its build profile on opening. iOS targets at least 15. Douyin adds Newtonsoft Json 3.2.1. Install each mini-game SDK only in its own copy. A provisioned classic SDK workspace can supply the SDK on first creation. Regression workspaces remain separate. See the [platform guide](PLATFORM_SDK_AND_RELEASE.md).

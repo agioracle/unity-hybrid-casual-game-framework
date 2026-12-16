@@ -14,10 +14,10 @@ Fast-lookup diagnostic dictionary for **Engineers & AI Coding Agents**, paired w
 | `SaveableModel` properties always read as `0` / `false` / default values | State was read inside a constructor or `IInitializable.Initialize()`, **before** `SaveBootStep` (`BootOrder.Save = 300`) ran `ISaveService.LoadAll()`. | Read initial hydrated values inside `IGameEntry.OnBootCompletedAsync` or `Presenter.OnOpenAsync`, or subscribe reactively via `Observe()`. |
 | `InvalidOperationException: Duplicate SaveKey '...' detected` | Two `SaveableModel<T>` classes returned the same `SaveKey` (often from copy-pasting a model file). | Assign a globally unique `SaveKey` (e.g., `"game.<feature_name>"`). Never rename keys that have already shipped to production. |
 | `InvalidOperationException: Already continuation registered, can not await twice` | Two concurrent callers awaited a `UniTask<T>.Preserve()` (`MemoizeSource<T>`) before it completed. | Share in-flight async creation via `UniTaskCompletionSource<T>` + `.Task.AttachExternalCancellation(ct)` (as implemented in `UIService` and `GameObjectPool`). |
-| WebGL crashes with Emscripten `abort()` / `RuntimeError: unreachable` on `UniTask` cancel or save check | `PlayerSettings.WebGL.exceptionSupport` was set to `None`, causing managed `OperationCanceledException` / `try-catch` to abort WASM. | Run `HCGF -> Switch Profile -> WeChat / Douyin Mini Game (WebGL)` to set `WebGLExceptionSupport.ExplicitlyThrownExceptionsOnly`. |
+| WebGL crashes with Emscripten `abort()` / `RuntimeError: unreachable` on `UniTask` cancel or save check | `PlayerSettings.WebGL.exceptionSupport` was set to `None`, causing managed `OperationCanceledException` / `try-catch` to abort WASM. | Open the platform project from `HCGF → Sync to Target Platforms` to set `WebGLExceptionSupport.ExplicitlyThrownExceptionsOnly`. |
 | Chinese characters render as blank spaces or `□□□` boxes in WebGL Mini Games | Unity WebGL cannot fall back to OS fonts, and built-in `LegacyRuntime.ttf` has zero CJK glyphs. | Use a static subset `TMP_FontAsset` (+ optional `WX.GetWXFont` fallback) or assign a CJK font to `TemplateUISettings.customFont`. See [ASSET_AND_YOOASSET_GUIDE.md](ASSET_AND_YOOASSET_GUIDE.md). |
 | Window opens visually, but buttons do not respond to clicks | 1. Custom `ViewBase` prefab root is missing `GraphicRaycaster` or `CanvasGroup`; or<br>2. A full-screen decorative `Image` above it left `raycastTarget = true`. | Ensure prefab root has `Canvas + GraphicRaycaster + CanvasGroup`, and uncheck `Raycast Target` on non-interactive images/texts. |
-| `[HCGF] SDK Conflict Detected` error dialog or broken WebGL build | Both WeChat (`WX-WASM-SDK-V2`) and Douyin (`com.bytedance.starksdk`) SDKs exist in the same Unity project. | Keep trunk `Assets/` free of mini-game SDKs; sync to `IsolatedProjects/{WeChatMiniGame,DouyinMiniGame}` via `./Tools/sync_isolated_projects.sh`. |
+| `[HCGF] SDK Conflict Detected` error dialog or broken WebGL build | Both WeChat (`WX-WASM-SDK-V2`) and Douyin (`com.bytedance.starksdk`) SDKs exist in the same Unity project. | Keep trunk `Assets/` free of mini-game SDKs; use HCGF → Sync to Target Platforms in the main project. |
 | Headless Unity CLI fails with `"another Unity instance is running with this project open"` | Desktop Unity Editor holds a single-instance lock on the trunk directory. | Never run `-batchmode` against an open trunk directory; run CLI tests against `IsolatedProjects/WeChatMiniGame` or `IsolatedProjects/DouyinMiniGame`. |
 
 ---
@@ -81,6 +81,7 @@ python3 Tools/verify_contracts.py --project IsolatedProjects/DouyinMiniGame
 python3 Tools/verify_cloud_protocol.py
 python3 Tools/verify_combinations.py
 python3 Tools/verify_starters.py --mac-player
+python3 Tools/verify_profile_workflow.py
 python3 Tools/verify_minigames.py export
 ```
 
@@ -175,6 +176,14 @@ Fault injection covers both no effect and committed-but-response-lost outcomes. 
 
 `python3 Tools/verify_minigames.py test --suite EditMode` writes `snapshotTimings` in each platform check in `report.json`. Compare matching SDK, Unity version, backend and payload size on the same host. Each case alternates 64 or 256 KiB of ASCII data, warms up four times and records 100 complete draft and commit cycles with signing. The file backend includes synchronous flushes to a temporary A/B store. Percentiles use nearest rank. A null allocation value means the runtime did not report a usable counter. Keep timing separate from correctness gates. Profile actual saves, host quotas, GC and frame stalls on minimum supported devices before release.
 
-On macOS run `python3 Tools/verify_starters.py --mac-player` for six fresh games, the saved wheel prefab across Editor processes and a player upgrade with simulated purchases, stopped sales, restore and restart. For a single template use `--case merge` without `--mac-player`. Development players do not establish mobile device or store acceptance.
+On macOS run `python3 Tools/verify_starters.py --mac-player` for the neutral host, seven new combinations (including Excel), six classic starters, the saved wheel prefab across Editor processes and both v1 and v2 player upgrades with simulated purchases, stopped sales, restore and restart. For a single template use `--case merge` without `--mac-player`. Development players do not establish mobile device or store acceptance.
 
 Fresh copies can default to desktop. Mini-game tests, asset validation, protocol checks and exports explicitly target WebGL. The contract checker also requires the installed SDK adapter assembly and its platform define. Recompile for WebGL if either is missing.
+
+
+### Initialization and platform troubleshooting
+
+- On a template conflict inspect the file and `Tools/host-seed.json`. Never rehash customized game code to bypass the guard. Framework template changes require review of the matching SHA-256 values and tests from a clean checkout.
+- Track `game-profile.json` for identity and modules and `game-platforms.json` for targets. Keep platform copies and local `.hcgf` recovery records out of version control.
+- Framework maintainers can run `python3 Tools/verify_config_menu.py` to exercise JSON, Excel, Classic Levels and no-table projects in isolation. It checks read-only validation, export repair and script reload. Batch mode verifies the source path without opening a file manager.
+- `Tools/verify_profile_workflow.py` drives the Editor wizard in a temporary copy and tests selection, reload, additions and deletions. SDK checks need provisioned SDK workspaces. Without Android Build Support it verifies Android file synchronization only.

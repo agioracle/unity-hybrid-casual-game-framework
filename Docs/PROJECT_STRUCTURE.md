@@ -2,6 +2,8 @@
 
 English | [简体中文](PROJECT_STRUCTURE.zh-CN.md)
 
+The root hosts neutral startup and creation tools. Full gameplay and directory examples refer to `Samples/Classic`. New projects create populated folders on demand and default to a settings table and startup text. See [Quickstart](QUICKSTART.md).
+
 Built on the **HCGF Framework (UPM Package) + Game Template Feature Kits** three-tier architecture, this specification is tailored for **lean Hybrid-Casual teams (without a dedicated Technical Artist)** targeting **Native Mobile Apps (iOS/Android)**, **WeChat Mini Games**, and **Douyin Mini Games**.
 
 ---
@@ -21,6 +23,7 @@ Built on the **HCGF Framework (UPM Package) + Game Template Feature Kits** three
 │   └── com.hcgf.framework/               # [Tier 1 Framework] Pure domain-agnostic UPM package (zero game logic)
 │
 ├── Assets/
+│   ├── Editor/                           # Editor-only project tools, independent of game assemblies
 │   ├── Game/                             # [Tier 3 Concrete Game] Project-specific code & assets (90% of daily work)
 │   │   ├── Bootstrap/                    # Root composition: GameLifetimeScope, GameEntry, GameFlowNavigator
 │   │   ├── Core/                         # Cross-feature contracts (shared interfaces, events, constants)
@@ -54,7 +57,7 @@ Built on the **HCGF Framework (UPM Package) + Game Template Feature Kits** three
 │   │   │   ├── Result/                   # Level outcome (Tag: feature_result: Scripts/ + Prefabs/)
 │   │   │   ├── HeroUpgrade/              # Pure logic progression slice (Scripts/ only)
 │   │   │   └── Shop/                     # Pluggable shop & IAP slice (Tag: feature_shop: Scripts/ + Prefabs/)
-│   │   ├── Editor/                       # Project-specific editor tools (config export, manifest refresh, validation)
+│   │   ├── Editor/                       # Optional game tools such as a level editor
 │   │   └── Tests/                        # Game EditMode unit tests + PlayMode end-to-end regression tests
 │   │
 │   ├── Template/                         # [Tier 2 Feature Kits] Cross-project Hybrid-Casual monetization & LiveOps kits
@@ -154,7 +157,8 @@ Game.Bootstrap
 | **`Game.Gameplay`** | `Assets/Game/Features/Gameplay/` | Core gameplay & combat loop (zero dependency on meta UI) |
 | **`Game.Features`** | `Assets/Game/Features/` (large meta systems may split `Game.Feature.<X>`) | Lobby, result, progression, shop, live-ops meta features |
 | **`Game.Bootstrap`** | `Assets/Game/Bootstrap/` | Root composition (`GameLifetimeScope`, `GameEntry`, `GameFlowNavigator`) |
-| **`Game.Editor`** | `Assets/Game/Editor/` | Editor-only tools (config export, `ConfigManifest` refresh, validation, CI builds) |
+| **`HCGF.Project.Editor`** | `Assets/Editor/` | Creation, platform sync, config export and build checks. References only UniTask and HCGF.Editor |
+| **`Game.Editor`** | `Assets/Game/Editor/` | Optional game-specific level and prefab editors |
 | **`Game.Tests`** | `Assets/Game/Tests/Editor/` & `PlayMode/` | EditMode unit tests & PlayMode end-to-end regression tests |
 
 ---
