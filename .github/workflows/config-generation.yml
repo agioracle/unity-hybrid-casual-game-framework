@@ -10,6 +10,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: python3 -m pip install openpyxl==3.1.5
       - run: python3 Sources/ConfigSource/export_configs.py --check
       - run: python3 Tools/verify_dependencies.py
       - run: python3 -m unittest discover -s Tools/tests -v

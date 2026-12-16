@@ -294,6 +294,8 @@ _pool.TrimInactive();
 
 ## Recipe 4: Design Config Tables + Remote Config A/B Overrides
 
+[JSON and Excel migration](CONFIG_PIPELINE.md)
+
 1. Author source data in `Sources/ConfigSource/` (Excel / Luban / JSON) — never commit `.xlsx` inside `Assets/`.
 2. Define DTO fields/defaults, table locations and manifest bindings in `Sources/ConfigSource/schema.json`. Run `python3 Sources/ConfigSource/export_configs.py` to generate DTOs, table data and `ConfigManifest.asset`, preserving existing Unity GUIDs. Never hand-edit outputs; keep query/game policies in partial classes in `Core/Configs/GameConfigQueries.cs`.
 3. Run `python3 Sources/ConfigSource/export_configs.py --check` for a non-writing drift check, also enforced by CI and the isolated runner. **`Game -> Refresh Config Manifest`** only reimports and checks generated bindings. Explicitly register new tables in `GameConfigBootStep` at `Order = BootOrder.Config - 1`.

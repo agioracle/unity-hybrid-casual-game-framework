@@ -1,0 +1,8 @@
+{
+  "previews": [
+    { "id": "preview_01", "level": 1, "kind": 1, "items": [
+      { "itemId": "coin", "amount": 50 },
+      { "itemId": "energy", "amount": 1 }
+    ] }
+  ]
+}

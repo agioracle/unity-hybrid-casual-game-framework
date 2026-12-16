@@ -22,10 +22,8 @@ namespace Game.Core.Configs
         {
             if (_rows.Length > 0)
             {
-                for (var i = 0; i < _rows.Length; i++)
-                {
-                    if (_rows[i].level == level) return _rows[i].Copy();
-                }
+                var authored = FindByKey(level);
+                if (authored != null) return authored;
 
                 // Infinite progression scaling beyond authored table rows
                 var last = _rows[_rows.Length - 1];
@@ -69,12 +67,21 @@ namespace Game.Core.Configs
         private static bool KnownItem(string id) => id == "coin" || id == "gem" || id == "energy";
         public ShopOfferConfig FindById(string id)
         {
-            if (string.IsNullOrEmpty(id)) return null;
-            for (var i = 0; i < _rows.Length; i++)
+            return string.IsNullOrEmpty(id) ? null : FindByKey(id);
+        }
+    }
+
+    public sealed partial class RewardPreviewTable
+    {
+        static partial void ValidateParsed(RewardPreviewTable table)
+        {
+            foreach (var row in table._rows)
             {
-                if (string.Equals(_rows[i].id, id, StringComparison.Ordinal)) return _rows[i].Copy();
+                if (row.items.Length == 0) throw new ArgumentException("Empty reward preview.");
+                foreach (var item in row.items)
+                    if (string.IsNullOrWhiteSpace(item.itemId) || item.amount <= 0)
+                        throw new ArgumentException("Invalid reward preview.");
             }
-            return null;
         }
     }
 

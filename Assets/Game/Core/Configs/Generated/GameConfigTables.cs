@@ -4,6 +4,12 @@ using UnityEngine;
 
 namespace Game.Core.Configs
 {
+    public enum @PreviewKind
+    {
+        @Standard = 0,
+        @Bonus = 1,
+    }
+
     [Serializable]
     public sealed partial class @LevelConfigEntry
     {
@@ -38,18 +44,48 @@ namespace Game.Core.Configs
     }
 
     [Serializable]
+    public sealed partial class @PreviewItem
+    {
+        public string @itemId = "";
+        public long @amount = 0L;
+        internal @PreviewItem Copy() => (@PreviewItem)MemberwiseClone();
+    }
+
+    [Serializable]
+    public sealed partial class @RewardPreview
+    {
+        public string @id = "";
+        public int @level = 1;
+        public @PreviewKind @kind = @PreviewKind.@Standard;
+        public @PreviewItem[] @items = Array.Empty<@PreviewItem>();
+        internal @RewardPreview Copy()
+        {
+            var result = (@RewardPreview)MemberwiseClone();
+            result.@items = Array.ConvertAll(@items, item => item.Copy());
+            return result;
+        }
+    }
+
+    [Serializable]
     public sealed partial class @LevelConfigTable
     {
         private @LevelConfigEntry[] _rows = Array.Empty<@LevelConfigEntry>();
         public @LevelConfigEntry[] @levels => Array.ConvertAll(_rows, row => row.Copy());
         [Serializable] private sealed class Raw { public @LevelConfigEntry[] @levels; }
         static partial void ValidateParsed(@LevelConfigTable table);
+        private readonly System.Collections.Generic.Dictionary<int, @LevelConfigEntry> _index = new System.Collections.Generic.Dictionary<int, @LevelConfigEntry>();
+        internal bool ContainsKey(int key) => _index.ContainsKey(key);
+        public @LevelConfigEntry FindByKey(int key) => _index.TryGetValue(key, out var value) ? value.Copy() : null;
         public static @LevelConfigTable Parse(TextAsset asset)
         {
             if (asset == null || string.IsNullOrWhiteSpace(asset.text)) throw new ArgumentException("Config asset is empty.");
             var raw = JsonUtility.FromJson<Raw>(asset.text);
             if (raw?.@levels == null || Array.Exists(raw.@levels, row => row == null)) throw new ArgumentException("Config rows are missing or null.");
             var table = new @LevelConfigTable { _rows = raw.@levels };
+            foreach (var row in table._rows)
+            {
+                table._index.Add(row.@level, row);
+            }
             ValidateParsed(table); return table;
         }
     }
@@ -61,12 +97,58 @@ namespace Game.Core.Configs
         public @ShopOfferConfig[] @offers => Array.ConvertAll(_rows, row => row.Copy());
         [Serializable] private sealed class Raw { public @ShopOfferConfig[] @offers; }
         static partial void ValidateParsed(@ShopConfigTable table);
+        private readonly System.Collections.Generic.Dictionary<string, @ShopOfferConfig> _index = new System.Collections.Generic.Dictionary<string, @ShopOfferConfig>();
+        internal bool ContainsKey(string key) => _index.ContainsKey(key);
+        public @ShopOfferConfig FindByKey(string key) => _index.TryGetValue(key, out var value) ? value.Copy() : null;
         public static @ShopConfigTable Parse(TextAsset asset)
         {
             if (asset == null || string.IsNullOrWhiteSpace(asset.text)) throw new ArgumentException("Config asset is empty.");
             var raw = JsonUtility.FromJson<Raw>(asset.text);
             if (raw?.@offers == null || Array.Exists(raw.@offers, row => row == null)) throw new ArgumentException("Config rows are missing or null.");
             var table = new @ShopConfigTable { _rows = raw.@offers };
+            foreach (var row in table._rows)
+            {
+                if (string.IsNullOrWhiteSpace(row.@id)) throw new ArgumentException("Empty ShopConfigTable key.");
+                table._index.Add(row.@id, row);
+            }
+            ValidateParsed(table); return table;
+        }
+    }
+
+    [Serializable]
+    public sealed partial class @RewardPreviewTable : HCGF.Config.IConfigReferenceValidator
+    {
+        private @RewardPreview[] _rows = Array.Empty<@RewardPreview>();
+        public @RewardPreview[] @previews => Array.ConvertAll(_rows, row => row.Copy());
+        [Serializable] private sealed class Raw { public @RewardPreview[] @previews; }
+        static partial void ValidateParsed(@RewardPreviewTable table);
+        private readonly System.Collections.Generic.Dictionary<string, @RewardPreview> _index = new System.Collections.Generic.Dictionary<string, @RewardPreview>();
+        internal bool ContainsKey(string key) => _index.ContainsKey(key);
+        public @RewardPreview FindByKey(string key) => _index.TryGetValue(key, out var value) ? value.Copy() : null;
+        void HCGF.Config.IConfigReferenceValidator.ValidateReferences(Func<Type, object> resolve)
+        {
+            foreach (var row in _rows)
+            {
+                if (!((@LevelConfigTable)resolve(typeof(@LevelConfigTable))).ContainsKey(row.@level)) throw new ArgumentException("Missing LevelConfigTable reference.");
+            }
+        }
+        public static @RewardPreviewTable Parse(TextAsset asset)
+        {
+            if (asset == null || string.IsNullOrWhiteSpace(asset.text)) throw new ArgumentException("Config asset is empty.");
+            var raw = JsonUtility.FromJson<Raw>(asset.text);
+            if (raw?.@previews == null || Array.Exists(raw.@previews, row => row == null)) throw new ArgumentException("Config rows are missing or null.");
+            var table = new @RewardPreviewTable { _rows = raw.@previews };
+            foreach (var row in table._rows)
+            {
+                if (row.@kind != @PreviewKind.@Standard && row.@kind != @PreviewKind.@Bonus) throw new ArgumentException("Invalid PreviewKind.");
+                if (row.@items == null) throw new ArgumentException("Missing PreviewItem[].");
+                foreach (var item1 in row.@items)
+                {
+                    if (item1 == null) throw new ArgumentException("Missing PreviewItem.");
+                }
+                if (string.IsNullOrWhiteSpace(row.@id)) throw new ArgumentException("Empty RewardPreviewTable key.");
+                table._index.Add(row.@id, row);
+            }
             ValidateParsed(table); return table;
         }
     }

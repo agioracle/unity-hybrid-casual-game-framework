@@ -210,10 +210,46 @@ namespace Game.Tests
             Assert.AreEqual(authoredCost, shop.FindById("coin_pack_small").costAmount);
             Assert.IsNotNull(shop.FindById("coin_pack_small"));
 
+            var previews = configs.Get<RewardPreviewTable>();
+            var preview = previews.FindByKey("preview_01");
+            Assert.AreEqual(PreviewKind.Bonus, preview.kind);
+            Assert.AreEqual(2, preview.items.Length);
+            preview.items[0].amount = -1;
+            previews.previews[0].items[0].itemId = "changed";
+            Assert.AreEqual(50L, previews.FindByKey("preview_01").items[0].amount);
+            Assert.AreEqual("coin", previews.FindByKey("preview_01").items[0].itemId);
+            Assert.IsNull(previews.FindByKey("missing"));
+
             loc.SetLanguage("en");
             Assert.AreEqual("King Slime", loc.Get("boss.slime"));
             loc.SetLanguage("zh");
             Assert.AreEqual("史莱姆王", loc.Get("boss.slime"));
+        }
+
+        [Test]
+        public void ConfigReferences_ValidateUnpublishedBatchAndPreserveLastGoodGeneration()
+        {
+            var manifest = UnityEngine.Object.Instantiate(AssetDatabase.LoadAssetAtPath<ConfigManifest>("Assets/Game/Data/ConfigManifest.asset"));
+            var changed = new UnityEngine.TextAsset("{\"levels\":[{\"level\":2,\"bossHp\":10,\"bossNameKey\":\"boss\",\"timeLimitSeconds\":5}]}");
+            try
+            {
+                var service = new ConfigService(new ProceduralSampleAssetService(manifest));
+                service.Register(ConfigManifest.PreviewsLocation, RewardPreviewTable.Parse);
+                service.Register(ConfigManifest.LevelsLocation, LevelConfigTable.Parse);
+                service.LoadAllAsync(null, default).GetAwaiter().GetResult();
+                var previous = service.Get<LevelConfigTable>();
+                var previews = service.Get<RewardPreviewTable>();
+                manifest.levelsJson = changed;
+                var error = Assert.Throws<System.ArgumentException>(() => service.LoadAllAsync(null, default).GetAwaiter().GetResult());
+                StringAssert.Contains("LevelConfigTable reference", error.Message);
+                Assert.AreSame(previous, service.Get<LevelConfigTable>());
+                Assert.AreSame(previews, service.Get<RewardPreviewTable>());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(changed);
+                UnityEngine.Object.DestroyImmediate(manifest);
+            }
         }
 
         [Test]

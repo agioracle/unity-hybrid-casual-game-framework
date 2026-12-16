@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
 """Generate DTOs, manifest and tables from schema.json. --check never writes."""
 import argparse
+import importlib.util
 import json
 import math
 from pathlib import Path
 import re
 import sys
 import uuid
+
+if __name__ == '__main__' and '--check' in sys.argv:
+    sys.dont_write_bytecode = True
+
+# Resolve the sibling adapter even when a starter imports this file by path.
+_spec = importlib.util.spec_from_file_location('luban_input', Path(__file__).with_name('luban_input.py'))
+luban_input = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(luban_input)
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = Path('Sources/ConfigSource')
@@ -49,56 +58,276 @@ def literal(value, kind):
     return str(value) + {'long': 'L', 'float': 'f'}.get(kind, '')
 
 
-def render(root):
-    schema = json.loads((root / SOURCE / 'schema.json').read_text())
-    if schema['version'] != 1: raise ValueError('Unsupported schema version')
-    records, tables, localization = schema['records'], schema['tables'], schema['localization']
-    all_tables = [*tables, localization]
-    unique([x['name'] for x in [*records, *all_tables]], 'type name')
-    for key in ('file', 'location', 'constant'): unique([x[key] for x in tables], key)
-    unique([x['manifestField'] for x in tables] + [x['field'] for x in localization['bindings']], 'manifest field')
-    record_map = {r['name']: r for r in records}
-    outputs = {}
-    code = HEADER + 'using System;\nusing UnityEngine;\n\nnamespace Game.Core.Configs\n{\n'
-    for record in records:
-        name = identifier(record['name'])
-        unique([f['name'] for f in record['fields']], f'{name} field')
-        code += f'    [Serializable]\n    public sealed partial class @{name}\n    {{\n'
-        for f in record['fields']:
-            field, kind = identifier(f['name']), f['type']
-            if kind not in TYPES: raise ValueError(f'Unsupported field type: {kind}')
-            code += f'        public {kind} @{field} = {literal(f["default"], kind)};\n'
-        code += f'        internal @{name} Copy() => (@{name})MemberwiseClone();\n'
-        code += '    }\n\n'
-    for table in all_tables:
-        name, row, member = (identifier(table[k]) for k in ('name', 'row', 'member'))
-        if row not in record_map: raise ValueError(f'Unknown row type: {row}')
-        code += f'    [Serializable]\n    public sealed partial class @{name}\n    {{\n'
-        if table in tables:
-            code += (f'        private @{row}[] _rows = Array.Empty<@{row}>();\n'
-                     f'        public @{row}[] @{member} => Array.ConvertAll(_rows, row => row.Copy());\n'
-                     f'        [Serializable] private sealed class Raw {{ public @{row}[] @{member}; }}\n'
-                     f'        static partial void ValidateParsed(@{name} table);\n'
-                     f'        public static @{name} Parse(TextAsset asset)\n        {{\n'
-                     f'            if (asset == null || string.IsNullOrWhiteSpace(asset.text)) throw new ArgumentException("Config asset is empty.");\n'
-                     f'            var raw = JsonUtility.FromJson<Raw>(asset.text);\n'
-                     f'            if (raw?.@{member} == null || Array.Exists(raw.@{member}, row => row == null)) throw new ArgumentException("Config rows are missing or null.");\n'
-                     f'            var table = new @{name} {{ _rows = raw.@{member} }};\n'
-                     f'            ValidateParsed(table); return table;\n        }}\n')
-            file = filename(table['file'])
-            text = (root / SOURCE / file).read_text()
-            data = json.loads(text)
-            if set(data) != {member} or not isinstance(data[member], list): raise ValueError(f'{file}: expected one array field {member}')
-            fields = record_map[row]['fields']
-            for i, entry in enumerate(data[member]):
-                if not isinstance(entry, dict) or set(entry) != {f['name'] for f in fields}: raise ValueError(f'{file}[{i}]: missing or unknown field')
-                for f in fields: validate_value(entry[f['name']], f['type'], f'{file}[{i}].{f["name"]}')
-            outputs[DATA / 'Configs/Tables' / file] = text
-        else:
-            code += f'        public @{row}[] @{member} = Array.Empty<@{row}>();\n'
-        code += '    }\n\n'
-    outputs[GENERATED / 'GameConfigTables.cs'] = code + '}\n'
+def element(kind):
+    return kind[:-2] if kind.endswith('[]') else kind
 
+
+def fields_for(record, target):
+    return [f for f in record['fields'] if f.get('group', 'both') in ('both', target)]
+
+
+def check_schema(records, tables, enums):
+    unique([*records, *enums, *(t['name'] for t in tables)], 'type name')
+    for name, members in enums.items():
+        identifier(name)
+        if name in TYPES or not members:
+            raise ValueError(f'Invalid enum {name}')
+        unique(members.values(), name)
+        for member, number in members.items():
+            identifier(member)
+            validate_value(number, 'int', name)
+    visiting, done = set(), set()
+    def visit(name):
+        if name in visiting:
+            raise ValueError(f'Recursive record {name}')
+        if name in done:
+            return
+        identifier(name)
+        visiting.add(name)
+        record = records[name]
+        if name in TYPES or not fields_for(record, 'client'):
+            raise ValueError(f'Invalid record {name}')
+        unique([f['name'] for f in record['fields']], name + ' field')
+        for field in record['fields']:
+            identifier(field['name'])
+            kind = element(field['type'])
+            if field.get('group', 'both') not in ('client', 'server', 'both'):
+                raise ValueError('Unknown field group')
+            if kind in records:
+                visit(kind)
+            elif kind not in TYPES and kind not in enums:
+                raise ValueError(f'Unsupported field type: {kind}')
+        visiting.remove(name)
+        done.add(name)
+    for name in records:
+        visit(name)
+    for t in tables:
+        for attr in ('name', 'row', 'member'):
+            identifier(t[attr])
+        if t['row'] not in records:
+            raise ValueError(f"Unknown row type: {t['row']}")
+        if 'server' in t and type(t['server']) is not bool:
+            raise ValueError('server must be a boolean')
+        record = records[t['row']]
+        if 'key' in t:
+            key = next((f for f in record['fields'] if f['name'] == t['key']), None)
+            if not key or key['type'] not in ('string', 'int', 'long') or key.get('group', 'both') != 'both':
+                raise ValueError('Expected a shared string or integer key')
+        elif 'excel' in t and 'file' in t:
+            raise ValueError('Excel requires a key')
+    for record in records.values():
+        for field in record['fields']:
+            if 'ref' in field:
+                target = next((t for t in tables if t['name'] == field['ref']), None)
+                if not target or 'key' not in target or not any(
+                        f['name'] == target['key'] and f['type'] == field['type']
+                        for f in records[target['row']]['fields']):
+                    raise ValueError('Invalid reference ' + field['ref'])
+
+
+def validate_rows(data, tables, records, enums):
+    keys = {}
+    for t in tables:
+        rows = data[t['name']]
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise ValueError('Invalid rows: ' + t['name'])
+        if 'key' in t:
+            values = [row.get(t['key']) for row in rows]
+            if any(v is None or isinstance(v, str) and not v.strip() for v in values):
+                raise ValueError('Missing key: ' + t['name'])
+            unique(values, t['name'] + ' key')
+            keys[t['name']] = set(values)
+
+    def validate(value, kind, label):
+        if kind.endswith('[]'):
+            if not isinstance(value, list):
+                raise ValueError(label + ': expected array')
+            for i, item in enumerate(value):
+                validate(item, element(kind), f'{label}[{i}]')
+        elif kind in records:
+            fields = records[kind]['fields']
+            if not isinstance(value, dict) or set(value) != {f['name'] for f in fields}:
+                raise ValueError(label + ': missing or unknown field')
+            for f in fields:
+                item = value[f['name']]
+                validate(item, f['type'], label + '.' + f['name'])
+                if 'ref' in f and item not in keys[f['ref']]:
+                    raise ValueError(f"{label}: missing {f['ref']} key {item}")
+        elif kind in enums:
+            if type(value) is not int or value not in enums[kind].values():
+                raise ValueError(label + ': invalid ' + kind)
+        else:
+            validate_value(value, kind, label)
+    for t in tables:
+        validate(data[t['name']], t['row'] + '[]', t['name'])
+
+
+def project(value, kind, records, target):
+    if kind.endswith('[]'):
+        return [project(v, element(kind), records, target) for v in value]
+    if kind not in records:
+        return value
+    return {f['name']: project(value[f['name']], f['type'], records, target)
+            for f in fields_for(records[kind], target)}
+
+
+def render_records(records, enums):
+    code = ''
+    for name, members in enums.items():
+        code += f'    public enum @{name}\n    {{\n'
+        for member, number in members.items():
+            code += f'        @{member} = {number},\n'
+        code += '    }\n\n'
+    for name, record in records.items():
+        code += f'    [Serializable]\n    public sealed partial class @{name}\n    {{\n'
+        copies = []
+        for f in fields_for(record, 'client'):
+            field, kind = f['name'], f['type']
+            base = element(kind)
+            cs = base if base in TYPES else '@' + base
+            if kind.endswith('[]'):
+                if f.get('default', []) != []:
+                    raise ValueError('Array defaults must be empty')
+                default = f'Array.Empty<{cs}>()'
+                cs += '[]'
+                copy = 'item.Copy()' if base in records else 'item'
+                copies.append(f'            result.@{field} = Array.ConvertAll(@{field}, item => {copy});')
+            elif kind in records:
+                if 'default' in f:
+                    raise ValueError('Nested defaults are generated')
+                default = f'new {cs}()'
+                copies.append(f'            result.@{field} = @{field}.Copy();')
+            elif kind in enums:
+                if f['default'] not in enums[kind]:
+                    raise ValueError('Invalid enum default')
+                default = cs + '.@' + f['default']
+            else:
+                default = literal(f['default'], kind)
+            code += f'        public {cs} @{field} = {default};\n'
+        if copies:
+            code += (f'        internal @{name} Copy()\n        {{\n'
+                     f'            var result = (@{name})MemberwiseClone();\n' +
+                     '\n'.join(copies) + '\n            return result;\n        }\n')
+        else:
+            code += f'        internal @{name} Copy() => (@{name})MemberwiseClone();\n'
+        code += '    }\n\n'
+    return code
+
+
+def render_table(t, records, enums):
+    name, row, member = t['name'], t['row'], t['member']
+    checks, refs = [], []
+    def walk(expr, kind, depth):
+        pad = ' ' * (16 + max(0, depth - 1) * 4)
+        if kind.endswith('[]'):
+            item = 'item' + str(depth)
+            checks.append(pad + f'if ({expr} == null) throw new ArgumentException("Missing {kind}.");')
+            for lines in (checks, refs):
+                lines.extend([pad + f'foreach (var {item} in {expr})', pad + '{'])
+            sizes = len(checks), len(refs)
+            walk(item, element(kind), depth + 1)
+            for lines, size in zip((checks, refs), sizes):
+                if len(lines) == size:
+                    del lines[-2:]
+                else:
+                    lines.append(pad + '}')
+        elif kind in records:
+            if depth:
+                checks.append(pad + f'if ({expr} == null) throw new ArgumentException("Missing {kind}.");')
+            for f in fields_for(records[kind], 'client'):
+                path = expr + '.@' + f['name']
+                if 'ref' in f:
+                    target = f['ref']
+                    refs.append(pad + f'if (!((@{target})resolve(typeof(@{target}))).ContainsKey({path})) throw new ArgumentException("Missing {target} reference.");')
+                walk(path, f['type'], max(depth, 1))
+        elif kind in enums:
+            invalid = ' && '.join(f'{expr} != @{kind}.@{key}' for key in enums[kind])
+            checks.append(pad + f'if ({invalid}) throw new ArgumentException("Invalid {kind}.");')
+    walk('row', row, 0)
+    contract = ' : HCGF.Config.IConfigReferenceValidator' if refs else ''
+    code = f'    [Serializable]\n    public sealed partial class @{name}{contract}\n    {{\n'
+    code += (f'        private @{row}[] _rows = Array.Empty<@{row}>();\n'
+             f'        public @{row}[] @{member} => Array.ConvertAll(_rows, row => row.Copy());\n'
+             f'        [Serializable] private sealed class Raw {{ public @{row}[] @{member}; }}\n'
+             f'        static partial void ValidateParsed(@{name} table);\n')
+    if 'key' in t:
+        key = t['key']
+        kind = next(f['type'] for f in records[row]['fields'] if f['name'] == key)
+        code += (f'        private readonly System.Collections.Generic.Dictionary<{kind}, @{row}> _index = new System.Collections.Generic.Dictionary<{kind}, @{row}>();\n'
+                 f'        internal bool ContainsKey({kind} key) => _index.ContainsKey(key);\n'
+                 f'        public @{row} FindByKey({kind} key) => _index.TryGetValue(key, out var value) ? value.Copy() : null;\n')
+        if kind == 'string':
+            checks.append(f'                if (string.IsNullOrWhiteSpace(row.@{key})) throw new ArgumentException("Empty {name} key.");')
+        checks.append(f'                table._index.Add(row.@{key}, row);')
+    if refs:
+        code += ('        void HCGF.Config.IConfigReferenceValidator.ValidateReferences(Func<Type, object> resolve)\n'
+                 '        {\n            foreach (var row in _rows)\n            {\n' +
+                 '\n'.join(refs) + '\n            }\n        }\n')
+    code += (f'        public static @{name} Parse(TextAsset asset)\n        {{\n'
+             '            if (asset == null || string.IsNullOrWhiteSpace(asset.text)) throw new ArgumentException("Config asset is empty.");\n'
+             '            var raw = JsonUtility.FromJson<Raw>(asset.text);\n'
+             f'            if (raw?.@{member} == null || Array.Exists(raw.@{member}, row => row == null)) throw new ArgumentException("Config rows are missing or null.");\n'
+             f'            var table = new @{name} {{ _rows = raw.@{member} }};\n')
+    if checks:
+        code += '            foreach (var row in table._rows)\n            {\n' + '\n'.join(checks) + '\n            }\n'
+    return code + '            ValidateParsed(table); return table;\n        }\n    }\n\n'
+
+
+def pretty(value):
+    return json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + '\n'
+
+
+def render(root):
+    source = root / SOURCE
+    schema = json.loads((source / 'schema.json').read_text())
+    if schema['version'] != 1:
+        raise ValueError('Unsupported schema version')
+    tables, loc = schema['tables'], schema['localization']
+    enums = schema.get('enums', {})
+    records = {r['name']: r for r in schema['records']}
+    unique([r['name'] for r in schema['records']], 'record name')
+    unique([t['name'].lower() for t in tables] + (['l10n'] if 'excel' in loc else []), 'table name')
+    for key in ('file', 'location', 'constant'):
+        unique([t[key] for t in tables], key)
+    unique([filename(t['file']).lower() for t in tables], 'filename')
+    unique([t['manifestField'] for t in tables] + [b['field'] for b in loc['bindings']], 'manifest field')
+    unique([filename(b['file']).lower() for b in loc['bindings']], 'language file')
+    if 'excel' in loc:
+        if 'L10nRow' in records or 'L10nRow' in enums:
+            raise ValueError('L10nRow is reserved for Excel localization')
+        unique([identifier(b['language']) for b in loc['bindings']] + ['key'], 'language')
+    check_schema(records, tables + [loc], enums)
+    outputs, original = {}, {}
+    data, languages = luban_input.load(source, schema)
+    for t in tables:
+        if 'excel' in t:
+            continue
+        text = (source / t['file']).read_text()
+        obj = json.loads(text)
+        if not isinstance(obj, dict) or set(obj) != {t['member']}:
+            raise ValueError(f"{t['file']}: expected one array field {t['member']}")
+        data[t['name']] = obj[t['member']]
+        original[t['name']] = text
+    validate_rows(data, tables, records, enums)
+    code = HEADER + 'using System;\nusing UnityEngine;\n\nnamespace Game.Core.Configs\n{\n'
+    code += render_records(records, enums)
+    for t in tables:
+        name, member = t['name'], t['member']
+        rows = data[name]
+        client = project(rows, t['row'] + '[]', records, 'client')
+        text = original[name] if name in original and client == rows else pretty({member: client})
+        outputs[DATA / 'Configs/Tables' / t['file']] = text
+        if t.get('server'):
+            server = project(rows, t['row'] + '[]', records, 'server')
+            outputs[SOURCE / 'Server' / t['file']] = pretty({member: server})
+        code += render_table(t, records, enums)
+    for file, entries in languages.items():
+        outputs[DATA / 'Configs/Localization' / file] = pretty({
+            loc['member']: [{'key': key, 'value': value} for key, value in entries.items()]})
+    code += (f"    [Serializable]\n    public sealed partial class @{loc['name']}\n    {{\n"
+             f"        public @{loc['row']}[] @{loc['member']} = Array.Empty<@{loc['row']}>();\n    }}\n\n")
+    outputs[GENERATED / 'GameConfigTables.cs'] = code + '}\n'
+    localization = loc
     manifest = HEADER + 'using UnityEngine;\n\nnamespace Game.Core.Configs\n{\n    [CreateAssetMenu(menuName = "Game/Config Manifest", fileName = "ConfigManifest")]\n    public sealed class ConfigManifest : ScriptableObject\n    {\n'
     bindings = []
     for table in tables:

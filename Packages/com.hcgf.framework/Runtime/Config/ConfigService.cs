@@ -9,6 +9,12 @@ using UnityEngine;
 
 namespace HCGF.Config
 {
+    /// <summary>Optional, synchronous checks against the complete unpublished batch. Do not retain the resolver.</summary>
+    public interface IConfigReferenceValidator
+    {
+        void ValidateReferences(Func<Type, object> resolve);
+    }
+
     /// <summary>
     /// Read-only game design data (levels, economy, shop, ads policy overrides).
     /// Designed to wrap a table generator such as <b>Luban</b>: register one entry per generated Tables class
@@ -76,6 +82,10 @@ namespace HCGF.Config
                     staged.Add(entry.Type, entry.Parse(lease.Asset) ?? throw new InvalidOperationException($"Config parser {entry.Type.Name} returned null."));
                     progress?.Report((i + 1f) / _entries.Count);
                 }
+                cancellationToken.ThrowIfCancellationRequested();
+                foreach (var table in staged.Values)
+                    if (table is IConfigReferenceValidator validator)
+                        validator.ValidateReferences(type => staged[type]);
                 cancellationToken.ThrowIfCancellationRequested();
                 _tables = staged; IsLoaded = true;
             }

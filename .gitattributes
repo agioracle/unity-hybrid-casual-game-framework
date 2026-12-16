@@ -60,3 +60,6 @@
 # forcing LF makes a fresh checkout dirty before CI has run any command.
 Assets/Packages/**/*.xml -text
 Assets/Packages/**/PACKAGE.md -text
+
+# Preserve the pinned offline Luban distribution byte-for-byte.
+Sources/ConfigSource/Tools/Luban/** -text

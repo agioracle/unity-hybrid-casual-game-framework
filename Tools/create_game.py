@@ -229,6 +229,15 @@ def generate(destination, profile):
         for file in (ROOT / 'Sources/ConfigSource').iterdir():
             if file.suffix in ('.json', '.py'):
                 copy(file.relative_to(ROOT))
+        source = Path('Sources/ConfigSource')
+        copy(source / 'Tools/Luban')
+        schema = json.loads((ROOT / source / 'schema.json').read_text())
+        for table in [*schema['tables'], schema['localization']]:
+            if 'excel' in table:
+                book = Path(table['excel'])
+                if book.name != table['excel'] or book.suffix != '.xlsx':
+                    raise ValueError('Invalid workbook path')
+                copy(source / 'Luban' / book)
     elif name == 'blank':
         for path in ('Bootstrap/EmptyLayout.cs', 'Features/Empty/Scripts/EmptyView.cs'):
             write(GAME / path, (ROOT / 'Tools/game_templates' / (Path(path).name + '.in')).read_text())

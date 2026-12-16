@@ -33,6 +33,9 @@ class GameCreationTests(unittest.TestCase):
             plan('merge', 'game.wheel', ['wheel'])
         generate(self.source, plan('levels', 'game.wheel', ['wheel']))
         presenter = (self.source / 'Assets/Game/Features/Home/Scripts/HomePresenter.cs').read_text()
+        tools = self.source / 'Sources/ConfigSource/Tools/Luban'
+        self.assertTrue((tools / 'Luban.dll').is_file())
+        self.assertTrue((tools / 'sha256.json').is_file())
         self.assertIn('OpenShopAsync', presenter)
         self.assertIn('OpenSpinWheelAsync', presenter)
         self.assertTrue((self.source / 'Assets/Game/Editor/CookbookPrefab.cs').is_file())
