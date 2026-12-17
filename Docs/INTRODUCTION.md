@@ -18,9 +18,10 @@ Preview the module selection before you write game code. The [catalog](../Tools/
 
 - Open **Features → Included framework** to see startup, platform, local session, save, assets and pools, safe-area UI, Audio, HTTP, Utility AI and Rewind. Every new game includes them.
 - Inject `IAudioService` and `IHttpService` directly. Register audio addresses with the asset loader before playback. HTTP waits for the game to issue a request. Use Utility AI and Rewind from `Game.Features` with your own scoring inputs and timeline frames.
-- `json` (default) and `excel` enable `config → remote`. `none` omits local tables and localization. Ads can still request remote parameters without local tables.
+- `json` (default) and `excel` enable local tables and localization only. Choose `none` to omit both.
+- **Online services → Remote Config** is off by default for all three sources. Select it at creation with `--module remote` or add it later in **Manage Modules** (CLI preview with `--add remote`). No account is required. The built-in provider stores overrides in memory and makes no requests.
 - `economy` manages string-keyed balances and regeneration. `checkin` and `quests` track separate claim states. `feedback` supplies toast and flying-reward services. Supply presentation assets and reward plans.
-- `ads → remote + entitlements`. `iap → account + entitlements`. `cloud → account`. IAP alone does not select ads or progress sync. Check `simulations` before building.
+- `ads → entitlements`. `iap → account + entitlements`. `cloud → account`. IAP alone does not select ads or progress sync. Check `simulations` before building.
 - **Developer tools → Debug tools** is optional. Select `debug` for manual test purchase, restore and cloud sync commands. Development login and order recovery still run without the debug panel when their services are enabled.
 
 ## Read the result
@@ -29,7 +30,9 @@ Preview the module selection before you write game code. The [catalog](../Tools/
 
 | Action | What appears under Automatic dependencies |
 |---|---|
-| Choose only JSON or Excel | Remote config service, required by Tables & localization. Choosing the source already selects tables and localization. |
+| Choose only JSON or Excel | No automatic dependencies. |
+| Choose None and Remote Config | No automatic dependencies. No local tables or localization. |
+| Choose Advertising | Only Purchase entitlements. Add Remote Config for the optional interstitial switch. |
 | Choose None, Cloud save and In-app purchases | Account appears once with both features under Required by. In-app purchases also adds Purchase entitlements. |
 | Add In-app purchases to an Advertising game in Manage Modules | Only Account appears. The game already has Purchase entitlements. |
 
@@ -46,7 +49,9 @@ Compare `requestedModules` to `resolvedModules` and `dependencies` in `game-prof
 
 ### CLI and existing games
 
-Generator 2.1 accepts older creation flags for `audio`, `network`, `utility-ai` and `rewind` and records these built-ins only in the resolved set. Additions and upgrades for 2.0 projects retain the original rules, including the account dependency on Debug. Missing framework capabilities remain available as additions. Keep the original `generatorVersion`.
+New games use generator 2.2. Additions and upgrades in 2.0 and 2.1 retain their original table and ad dependencies. Remote Config remains internal for those versions.
+
+Since 2.1 the generator accepts older creation flags for `audio`, `network`, `utility-ai` and `rewind` and records these built-ins only in the resolved set. Additions and upgrades for 2.0 projects retain the original rules, including the account dependency on Debug. Missing framework capabilities remain available as additions. Keep the original `generatorVersion`.
 
 Close the main Editor and run these commands from the game root. The first command only previews. Replace `TOKEN` with the returned `token`, keeping both selections identical.
 

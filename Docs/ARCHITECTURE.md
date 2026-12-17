@@ -6,7 +6,7 @@ The composition root selects the services. Each feature receives the interfaces 
 
 ## Composition and lifetime
 
-`MinimalFrameworkLifetimeScope` in `HCGF.Bootstrap` is the explicit composition option. `FrameworkLifetimeScope` and `FrameworkSettings` require the `HCGF.Bootstrap.Preset` assembly. The starter registers base services in `InstallFrameworkModules`. Its `ConfigureGame` override calls `InstallSelection` to register the resolved services. In generator 2.1 this includes Audio and HTTP even with an empty feature selection. Utility AI and Rewind require assembly references only. Do not infer availability from preset defaults. When trimming physically, remove preset-dependent editor, test and sample consumers too.
+`MinimalFrameworkLifetimeScope` in `HCGF.Bootstrap` is the explicit composition option. `FrameworkLifetimeScope` and `FrameworkSettings` require the `HCGF.Bootstrap.Preset` assembly. The starter registers base services in `InstallFrameworkModules`. Its `ConfigureGame` override calls `InstallSelection` to register the resolved services. Since generator 2.1, this includes Audio and HTTP even with an empty feature selection. Utility AI and Rewind require assembly references only. Do not infer availability from preset defaults. When trimming physically, remove preset-dependent editor, test and sample consumers too.
 
 Override `ConfigureGame`. Register one `IGameEntry` and install the dependencies before you use each service. Use VContainer for root services, models, boot steps, states and presenters. Keep the builder and resolver in the composition root. For deferred creation, use a typed factory or registry.
 
@@ -23,7 +23,8 @@ Apply `[UnityEngine.Scripting.Preserve]` or `[VContainer.Inject]` directly to ea
 | 10 | Initialize the player session. |
 | 20 | `AccountBindingBootStep` restores the saved account binding when present. |
 | 100 | Initialize the selected asset backend. |
-| 199, 200 | GameConfigBootStep registers manifest bindings, then ConfigBootStep loads tables. |
+| 199, 200 | GameConfigBootStep registers bindings, then LocalConfigBootStep loads local tables. |
+| 201 | RemoteConfigBootStep runs only for an explicit required fetch. Retries apply to this step alone. |
 | 300 | SaveBootStep loads the active owner's snapshot. |
 | 400, 401 | In the local simulation, sign in to the test account at `BootOrder.Services` and recover test orders at the next step. |
 | 1000 | Use `BootOrder.Game` for game-specific steps. |

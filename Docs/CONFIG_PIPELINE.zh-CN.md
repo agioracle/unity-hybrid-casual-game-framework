@@ -6,6 +6,12 @@
 
 未初始化的宿主禁用配置菜单，命令行也会拒绝就地导出和格式转换。在宿主运行 `python3 -m unittest Tools.tests.test_host_skeleton -v`，通过临时工程验证默认配置。
 
+## 区分本地表与远程参数
+
+生成器 2.2 用 `LocalConfigInstaller` 注册表和多语言。`GameConfigBootStep` 注册清单后，`LocalConfigBootStep` 加载本地表。表加载失败仍交给启动流程处理。导表、读取译文和启动均不需要远程参数。
+
+需要实验参数时，在 **Online services** 勾选 **Remote Config**。即使选择 None 也可以使用。该服务不会自动修改生成的表。由游戏决定参数的默认值、范围与应用时机。详见[安装与获取策略](../Packages/com.hcgf.framework/Runtime/Config/README.zh-CN.md)。
+
 ## 写入前先检查
 
 在已启用配置的游戏主工程根目录运行[导出工具](../Sources/ConfigSource/export_configs.py)。处理示例工程时，给每条命令都追加 `--sample`。第一条命令使用 `--source-dir` 显示相对路径 `JSON` 或 `Luban/Excels`。第二条命令使用 `--check --bindings` 比对输出并列出预期的 Unity 绑定，不写入文件。

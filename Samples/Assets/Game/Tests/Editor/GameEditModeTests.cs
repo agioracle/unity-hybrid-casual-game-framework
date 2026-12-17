@@ -79,9 +79,10 @@ namespace Game.Tests
             new CoreInstaller().Install(builder);
             builder.RegisterInstance<IKeyValueStorage>(new InMemoryKeyValueStorage());
             new AssetsInstaller(new AssetSettings()).Install(builder);
-            new ConfigInstaller().Install(builder);
+            new LocalConfigInstaller().Install(builder);
             GameConfigBootStep.Register(builder, AssetDatabase.LoadAssetAtPath<ConfigManifest>("Assets/Game/Data/ConfigManifest.asset"));
             using var root = builder.Build();
+            Assert.IsFalse(root.TryResolve<IRemoteConfigService>(out _));
             Assert.IsInstanceOf<YooAssetService>(root.Resolve<IAssetService>());
             Assert.IsInstanceOf<YooSceneService>(root.Resolve<ISceneService>());
             foreach (var step in root.Resolve<IEnumerable<HCGF.Core.Lifecycle.IBootStep>>())

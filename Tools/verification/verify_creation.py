@@ -22,7 +22,7 @@ from verification.platforms.minigames import run_tests, run_exports
 
 PROJECTS = {
     'standard': ('json', []),
-    'full': ('json', ['ads', 'iap', 'cloud', 'economy', 'quests', 'checkin', 'feedback', 'debug']),
+    'full': ('json', ['ads', 'iap', 'cloud', 'economy', 'quests', 'checkin', 'feedback', 'debug', 'remote']),
     'no-config': ('none', []),
     'xlsx': ('excel', ['quests', 'ads']),
     'daily': ('json', ['checkin']),
@@ -157,7 +157,7 @@ def workflow(args, host, logs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mac-player', action='store_true')
-    parser.add_argument('--case', action='append', choices=[*PROJECTS, 'modules', 'config-menu', 'workflow', 'generated', 'ios'])
+    parser.add_argument('--case', action='append', choices=[*PROJECTS, 'remote-only', 'modules', 'config-menu', 'workflow', 'generated', 'ios'])
     parser.add_argument('--sdk-root', type=Path, default=ROOT, help='Parent of SDK donor IsolatedProjects')
     parser.add_argument('--target', choices=TARGETS, help='Limit generated SDK verification to one platform')
     parser.add_argument('--export', action='store_true', help='Verify generated mini-game exports')
@@ -331,7 +331,9 @@ def run(args, directory):
             if case == 'config-menu':
                 config_menu()
                 continue
-            if case not in ('host', 'modules'):
+            if case == 'remote-only':
+                config, modules = 'none', ['remote']
+            elif case not in ('host', 'modules'):
                 config, modules = PROJECTS[case]
             if archive:
                 project = initialize_archive(case, config, modules)

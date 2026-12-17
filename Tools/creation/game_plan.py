@@ -107,17 +107,26 @@ def resolve_assemblies(rows):
 
 
 SCHEMA_VERSION = 2
-GENERATOR_VERSION = '2.1'
+GENERATOR_VERSION = '2.2'
+COMBINED_CONFIG_VERSIONS = ('2.0', '2.1')
 
 
 def require_current_profile(profile):
     if (not isinstance(profile, dict) or profile.get('schemaVersion') != SCHEMA_VERSION
-            or profile.get('generatorVersion') not in ('2.0', GENERATOR_VERSION)):
+            or profile.get('generatorVersion') not in (*COMBINED_CONFIG_VERSIONS, GENERATOR_VERSION)):
         raise ValueError('Expected a current Create Game profile.')
 
 
 def module_catalog(version):
     rows = json.loads(CATALOG.read_text())['modules']
+    if version in COMBINED_CONFIG_VERSIONS:
+        modules = {row['id']: row for row in rows}
+        modules['config'].update(installer='HCGF.Config.ConfigInstaller', requires=['remote'])
+        modules['ads']['requires'] = ['remote', 'entitlements']
+        modules['remote'].update(title='Remote config service', group='Internal')
+        modules['remote'].pop('installer')
+    elif version != GENERATOR_VERSION:
+        raise ValueError('Unsupported generator version')
     if version == '2.0':
         # Rebuild the original graph for additive installs and byte-for-byte upgrade checks.
         for row in rows:
@@ -127,8 +136,6 @@ def module_catalog(version):
                 row['requires'] = ['debug']
             if row['id'] == 'cloud':
                 row['requires'] = ['account', 'network']
-    elif version != GENERATOR_VERSION:
-        raise ValueError('Unsupported generator version')
     return rows
 
 
@@ -160,16 +167,17 @@ def project_plan(game_id, requested=(), platform='Android', config='json', name=
     if not name or len(name) > 80 or re.search(r'[\x00-\x1f/\\:*?"<>|]', name):
         raise ValueError('Enter a valid display name (1–80 characters)')
     rows = module_catalog(version)
-    if version == GENERATOR_VERSION:
+    if version != '2.0':
         # Accept older CLI invocations without recording built-ins as user choices.
         requested = set(requested) - {m['id'] for m in rows if m['group'] == 'Included'}
     requested = sorted(set(requested))
     items, reasons = resolve_modules(rows, requested, config)
     direct, assemblies, kits = resolve_assemblies(items)
     resolved = [m['id'] for m in items]
-    # Existing 2.x profiles and upgrade checks rely on this exact serialization.
+    # Preserve the synthetic configuration reason only for older profiles.
     automatic = [m['title'] + ' ← ' + ', '.join(reasons.get(m['id'], ['configuration']))
-                 for m in items if m['id'] not in requested and m['group'] not in ('Required', 'Included')]
+                 for m in items if m['id'] not in requested and m['group'] not in ('Required', 'Included')
+                 and (m['id'] != 'config' or version in COMBINED_CONFIG_VERSIONS)]
     return dict(schemaVersion=SCHEMA_VERSION, generatorVersion=version, unity='2022.3.62f3', gameId=game_id,
                 displayName=name, platform=platform, platformNote=PLATFORM_NOTES.get(platform, ''),
                 configSource=config, requestedModules=requested,

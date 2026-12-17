@@ -4,6 +4,8 @@
 
 Open `Samples/` directly in Unity 2022.3.62f3. Leave the framework root uninitialized. Keep the folder in its original location. The [package manifest](Packages/manifest.json) uses relative UPM paths to load the framework and template kits from the parent checkout.
 
+The sample overrides `GameLifetimeScope.InstallConfiguration` to install both services separately. Boot loads only local tables. Use **LiveOps → Toggle A/B RemoteCfg** in the debug panel to change energy cost and the ad reward multiplier. These overrides stay in memory and use no remote backend.
+
 ## A short acceptance run
 
 1. Open `Assets/Game/Scenes/Boot.unity` and press Play. Start a round from Home. Pause, resume and finish the round. Record the balance before and after settlement. Return to Home.

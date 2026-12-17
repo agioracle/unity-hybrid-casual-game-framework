@@ -40,14 +40,14 @@ node Tools/tests/test_minigame_storage_bridge.js
 ```sh
 python3 Tools/verification/verify_sample.py
 python3 Tools/verification/verify_creation.py --case host --case standard
-python3 Tools/verification/verify_creation.py --case config-menu --case modules
+python3 Tools/verification/verify_creation.py --case config-menu --case modules --case remote-only
 python3 Tools/verification/verify_creation.py --mac-player
 python3 Tools/verification/verify_combinations.py --list
 python3 Tools/verification/verify_combinations.py
 ```
 
 - Sample checks include the illustrated game, asset validation and contracts. The first three C# blocks of both [feature guides](FEATURE_COOKBOOK.md) compile as consumers. Separately check scene wiring in PlayMode.
-- Creation defaults to `host`, `standard`, `full`, `no-config`, `xlsx`, `daily`, `offline` and `store`. The host checks the camera scene, wizard and assets. Generated games exercise Boot and reload. Standard JSON and Excel games also check serialized manifest bindings. `--case` selects a subset. `--mac-player` adds a guest save, ad-to-hybrid upgrade, resume and restart. `config-menu`, `workflow`, `generated` and `ios` require explicit selection.
+- Creation defaults to `host`, `standard`, `full`, `no-config`, `xlsx`, `daily`, `offline` and `store`. The host checks the camera scene, wizard and assets. Generated games exercise Boot and reload. Standard JSON and Excel games also check serialized manifest bindings. `--case` selects a subset. `--mac-player` adds a guest save, ad-to-hybrid upgrade, resume and restart. `remote-only` checks Remote Config without tables or localization. `remote-only`, `modules`, `config-menu`, `workflow`, `generated` and `ios` require explicit selection.
 - Run module combinations to check that creation removes unused dependencies. Use `--case iaa --case hybrid` for a quick comparison. Omit the filters for full coverage. The runner removes temporary projects even if a test fails. For debugging, use `--keep-project`. Clean up only the copy you kept for this run.
 
 ### In-place creation from a Release ZIP

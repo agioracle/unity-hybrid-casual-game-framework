@@ -5,6 +5,11 @@ using Cysharp.Threading.Tasks;
 using HCGF.Assets;
 using HCGF.Config;
 using HCGF.Core.FSM;
+using HCGF.Core.Events;
+using HCGF.Core.Storage;
+using HCGF.Core.Lifecycle;
+using System.Linq;
+using VContainer;
 using HCGF.UI;
 using NUnit.Framework;
 using R3;
@@ -14,6 +19,71 @@ namespace HCGF.Tests
 {
     public sealed partial class FrameworkEditModeTests
     {
+        private sealed class FailingRemote : IRemoteConfigService
+        {
+            public int Calls;
+            public bool IsFetched => false;
+            public UniTask FetchAsync(CancellationToken cancellationToken = default)
+            {
+                Calls++;
+                return UniTask.FromException(new InvalidOperationException("offline"));
+            }
+            public void ApplyOverrides(IReadOnlyDictionary<string, string> overrides) => throw new NotSupportedException();
+            public string GetString(string key, string defaultValue = "") => defaultValue;
+            public int GetInt(string key, int defaultValue = 0) => defaultValue;
+            public float GetFloat(string key, float defaultValue = 0) => defaultValue;
+            public bool GetBool(string key, bool defaultValue = false) => defaultValue;
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LocalTables_AreIndependentOfRemoteFailureAndRetry(bool required)
+        {
+            var builder = new ContainerBuilder();
+            var assets = new ConfigAssets();
+            builder.RegisterInstance<IAssetService>(assets);
+            builder.RegisterInstance<IKeyValueStorage>(new MemoryKeyValueStorage());
+            builder.Register<EventBus>(Lifetime.Singleton).As<IEventBus>();
+            new LocalConfigInstaller().Install(builder);
+            var remote = new FailingRemote();
+            new RemoteConfigInstaller(remote, fetchOnBoot: required).Install(builder);
+            using var root = builder.Build();
+            var local = root.Resolve<IConfigService>();
+            local.Register("a", _ => new TableA { Value = 7 });
+            var steps = root.Resolve<IEnumerable<IBootStep>>().OrderBy(s => s.Order).ToArray();
+            Assert.AreEqual(required ? 2 : 1, steps.Length);
+            Assert.IsInstanceOf<LocalConfigBootStep>(steps[0]);
+            steps[0].ExecuteAsync(null, default).GetAwaiter().GetResult();
+            Assert.AreEqual(0, remote.Calls);
+            if (required)
+            {
+                Assert.IsInstanceOf<RemoteConfigBootStep>(steps[1]);
+                Assert.Throws<OperationCanceledException>(() => steps[1].ExecuteAsync(null, new CancellationToken(true)).GetAwaiter().GetResult());
+                Assert.AreEqual(0, remote.Calls);
+                for (int i = 0; i < 2; i++)
+                    Assert.Throws<InvalidOperationException>(() => steps[1].ExecuteAsync(null, default).GetAwaiter().GetResult());
+                Assert.AreEqual(2, remote.Calls);
+            }
+            Assert.AreEqual(7, local.Get<TableA>().Value);
+            Assert.AreEqual(1, assets.Loads);
+        }
+
+        [Test]
+        public void RemoteOnly_NoTableServicesOrAutomaticFetch()
+        {
+            var builder = new ContainerBuilder();
+            new RemoteConfigInstaller().Install(builder);
+            using var root = builder.Build();
+            Assert.IsFalse(root.TryResolve<IConfigService>(out _));
+            Assert.IsFalse(root.TryResolve<ILocalizationService>(out _));
+            Assert.IsEmpty(root.Resolve<IEnumerable<IBootStep>>());
+            var remote = root.Resolve<IRemoteConfigService>();
+            Assert.IsFalse(remote.IsFetched);
+            Assert.AreEqual(3, remote.GetInt("test", 3));
+            remote.ApplyOverrides(new Dictionary<string, string> { ["test"] = "8" });
+            Assert.AreEqual(8, remote.GetInt("test"));
+        }
+
         private sealed class TableA { public int Value; }
         private sealed class TableB { public int Value; }
         private sealed class ConfigAssets : IAssetService

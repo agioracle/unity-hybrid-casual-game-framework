@@ -37,6 +37,7 @@ class ModuleProjects(unittest.TestCase):
                     self.assertEqual('config' in ids, mode != 'none')
                     self.assertEqual('debug' in ids, 'debug' in selection)
                     self.assertTrue({'network', 'audio', 'utility-ai', 'rewind'} <= set(ids))
+                    self.assertEqual('remote' in ids, 'remote' in selection)
                     self.assertEqual('ads' in ids, 'ads' in selection)
                     self.assertEqual('cloud' in ids, 'cloud' in selection)
                     assemblies, _ = closure(graph, [a for m in items for a in m['assemblies']])
@@ -66,12 +67,11 @@ class ModuleProjects(unittest.TestCase):
     def test_dependency_labels_exclude_explicit_choices_and_merge_shared_reasons(self):
         for mode in ('json', 'excel'):
             profile = project_plan('game.test', config=mode)
-            self.assertEqual(['Remote config service\n    Required by Tables & localization'],
-                             dependency_labels(profile))
+            self.assertEqual([], dependency_labels(profile))
+            self.assertEqual([], profile['dependencies'])
         self.assertEqual([], dependency_labels(project_plan('game.test', config='none')))
         profile = project_plan('game.test', ['iap', 'ads', 'account', 'cloud'])
         self.assertCountEqual([
-            'Remote config service\n    Required by Advertising, Tables & localization',
             'Purchase entitlements\n    Required by Advertising, In-app purchases',
         ], dependency_labels(profile))
         self.assertEqual(['Account\n    Required by Cloud save, In-app purchases'],
@@ -162,10 +162,36 @@ class ModuleProjects(unittest.TestCase):
         self.assertFalse((folder / game.EDITOR / 'Config/ConfigManifestRefreshTool.cs').exists())
         self.assertNotIn('configManifest', (folder / game.GAME / 'Scenes/Boot.unity').read_text())
         code = (folder / game.GAME / 'Bootstrap/SelectionInstaller.cs').read_text()
-        self.assertIn('RemoteConfigService', code)
+        self.assertNotIn('RemoteConfig', code)
         self.assertIn('QuestInstaller', code)
         self.assertNotIn('CheckInInstaller', code)
         self.assertNotIn('AccountInstaller', code)
+
+    def test_independent_config_installers_with_and_without_ads(self):
+        for mode, remote, ads in itertools.product(('none', 'json', 'excel'), (False, True), (False, True)):
+            selection = (['remote'] if remote else []) + (['ads'] if ads else [])
+            profile = project_plan('game.test', selection, config=mode)
+            self.assertEqual('2.2', profile['generatorVersion'])
+            self.assertEqual(['Purchase entitlements\n    Required by Advertising'] if ads else [],
+                             dependency_labels(profile))
+            self.assertNotIn('account', profile['resolvedModules'])
+            script = game.module_scripts(profile)[game.GAME / 'Bootstrap/SelectionInstaller.cs']
+            self.assertEqual(int(remote), script.count('new HCGF.Config.RemoteConfigInstaller()'))
+            self.assertEqual(int(mode != 'none'), script.count('new HCGF.Config.LocalConfigInstaller()'))
+            self.assertNotIn('new HCGF.Config.ConfigInstaller()', script)
+            self.assertNotIn('FetchAsync', script)
+
+    def test_legacy_combined_configuration_is_preserved(self):
+        for version in ('2.0', '2.1'):
+            for mode in ('none', 'json', 'excel'):
+                p = project_plan('game.test', ['ads'], config=mode, version=version)
+                code = game.module_scripts(p)[game.GAME / 'Bootstrap/SelectionInstaller.cs']
+                self.assertIn('remote', p['resolvedModules'])
+                self.assertEqual(mode != 'none', 'new HCGF.Config.ConfigInstaller()' in code)
+                self.assertEqual(mode == 'none', 'Register<HCGF.Config.RemoteConfigService>' in code)
+                self.assertNotIn('RemoteConfigInstaller', code)
+            with self.assertRaisesRegex(ValueError, 'non-selectable'):
+                project_plan('game.test', ['remote'], version=version)
 
     def test_stale_preview_and_rollback(self):
         profile = project_plan('game.test')

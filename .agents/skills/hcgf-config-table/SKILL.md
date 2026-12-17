@@ -13,6 +13,8 @@ Use [the pipeline guide](../../../Docs/CONFIG_PIPELINE.md) and [exporter](../../
 2. Inspect `game-profile.json` when present and `Sources/ConfigSource` under the chosen root. For `none` stop table generation and determine whether the request includes adding a config pipeline. Do not create a second source tree to make a check pass.
 3. Run `python3 Sources/ConfigSource/export_configs.py --source-dir` and `python3 Sources/ConfigSource/export_configs.py --check --bindings` with the chosen target. Record pre-existing drift. Preserve unrelated changes.
 
+With generator 2.2, JSON and Excel use LocalConfigInstaller only. Remote Config is an independent opt-in (`remote`) even with `none`. Check actual registration before injecting IRemoteConfigService. The built-in provider stores overrides in memory without fetching on boot. Preserve combined ConfigInstaller behavior in 2.0 and 2.1. For changes to composition, run `python3 Tools/verification/verify_creation.py --case standard --case remote-only --case modules --case offline --case xlsx`.
+
 ## Edit the authoritative inputs
 
 - JSON uses `JSON/schema.json`, declared table files and `JSON/Localization`. For a new table add its record, table binding and a single member array. Keep key type, references, constant, address, manifest field and filename consistent. Test missing keys, duplicate IDs, invalid references and out-of-range business values.

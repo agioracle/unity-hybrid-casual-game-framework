@@ -4,16 +4,23 @@
 
 Use `IConfigService` for game tables, `IRemoteConfigService` for remote parameters and `ILocalizationService` for language selection.
 
+## Registration and fetch policy
+
+- Generator 2.2 selects `LocalConfigInstaller` and `RemoteConfigInstaller` independently. Install each once. Registration performs no fetch. The built-in `FetchAsync` only sets `IsFetched` to true. It cannot confirm network success.
+- For optional refresh, fetch and validate values through game-owned transport before calling `ApplyOverrides`. On failure keep prior overrides or use lookup defaults. The built-in service has no persistent cache.
+- For manual composition requiring a fetch at boot, use `new RemoteConfigInstaller(provider, fetchOnBoot: true).Install(builder)` in place of the default remote installer. The caller owns provider lifetime and timeouts. The provider must honor cancellation. The separate `RemoteConfigBootStep` runs after local loading, retries under boot policy and blocks game entry on final failure.
+- The legacy `ConfigInstaller` and `ConfigBootStep` still register both services and await both operations concurrently. The full preset keeps this behavior. Override `InstallConfiguration` as in Samples to select independent installers without duplicate registration.
+
 ## Register and load tables
 
 1. Register each type once. For an intentional override, call `ConfigService.Replace<T>` before loading starts. Loading freezes registration.
-2. `ConfigBootStep` loads registered `TextAsset` tables in sequence. `ConfigService` parses JSON or binary data with the supplied parsers and releases each `AssetLease<TextAsset>` immediately.
+2. `LocalConfigBootStep` loads registered `TextAsset` tables in sequence. `ConfigService` parses JSON or binary data with the supplied parsers and releases each `AssetLease<TextAsset>` immediately.
 3. Tables that implement `IConfigReferenceValidator` check references against the complete candidate set. Use the supplied lookup synchronously. Do not retain it or read the previous generation during validation.
 4. The service serializes loads and publishes the complete set in one operation. A failure preserves the last complete set. Return immutable tables or defensive copies, as the generated sample does. The framework does not clone arbitrary parser results through reflection.
 
 ## Read remote values and translations
 
-`ConfigBootStep` also fetches remote values. `RemoteConfigService` prepares all overrides together. Use `GetInt`, `GetFloat`, `GetBool` or `GetString` with a default. A nonfinite float returns the specified default.
+`RemoteConfigService` prepares all overrides together. Use `GetInt`, `GetFloat`, `GetBool` or `GetString` with a default. A nonfinite float returns the specified default.
 
 `LocalizationService` uses a dictionary for `Get(key)` and `Format(key, args)`. It falls back to `"en"`. `SetLanguage(code)` saves the selection and publishes `LanguageChangedEvent`.
 
@@ -27,4 +34,4 @@ float cd = _remoteConfig.GetFloat("ads.interstitial_cd", 45f);
 
 ## Remote parameters only
 
-Register `IRemoteConfigService` explicitly. Start the fetch in game code. This configuration omits local tables, localization and `ConfigBootStep`. Run `python3 Tools/verification/verify_combinations.py --case iaa` from the framework root. See [JSON and Excel](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/CONFIG_PIPELINE.md).
+Use only `RemoteConfigInstaller` to omit tables and localization. Run `python3 Tools/verification/verify_combinations.py --case iaa` from the framework root. See [JSON and Excel](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/CONFIG_PIPELINE.md).

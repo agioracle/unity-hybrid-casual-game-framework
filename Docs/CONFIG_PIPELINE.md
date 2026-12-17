@@ -6,6 +6,12 @@ Select the project before you edit a table. Use `Sources/ConfigSource/` for the 
 
 The uninitialized host disables configuration menus and rejects in-place export and conversion. Run `python3 -m unittest Tools.tests.test_host_skeleton -v` there to validate default configuration in a disposable game.
 
+## Separate local tables from remote parameters
+
+Generator 2.2 registers tables and localization with `LocalConfigInstaller`. After `GameConfigBootStep` binds the manifest, `LocalConfigBootStep` loads local tables. Table errors still go through boot failure handling. Export, translation lookup and local startup work without remote parameters.
+
+Choose **Online services → Remote Config** for experiment parameters, even with None. Overrides leave generated tables intact. The game defines defaults, allowed ranges and when to apply them. See [registration and fetch policy](../Packages/com.hcgf.framework/Runtime/Config/README.md).
+
 ## Inspect before writing
 
 Run the [exporter](../Sources/ConfigSource/export_configs.py) from the initialized game root with configuration enabled. For Samples, append `--sample` to each command. The first command uses `--source-dir` to print the relative path to `JSON` or `Luban/Excels`. The second uses `--check --bindings` to compare outputs and list expected Unity bindings without writing files.

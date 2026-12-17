@@ -45,7 +45,7 @@ namespace HCGF.Bootstrap
             // 3. Network, Assets (+MemoryPressure/Preload/Pool), Config (+RemoteConfig/Loc), Save, Audio, UI (+RedDot/PopupQueue)
             new NetworkInstaller(cfg.network).Install(builder);
             InstallAssets(builder, cfg.assets);
-            new ConfigInstaller().Install(builder);
+            InstallConfiguration(builder);
             new SaveInstaller(cfg.save).Install(builder);
             new AudioInstaller().Install(builder);
             new UIInstaller(cfg.ui).Install(builder);
@@ -64,6 +64,9 @@ namespace HCGF.Bootstrap
             });
 
         }
+
+        /// <summary>Keep the combined preset unless the game selects independent installers.</summary>
+        protected virtual void InstallConfiguration(IContainerBuilder builder) => new ConfigInstaller().Install(builder);
 
         protected static string SessionPlatformId(PlatformKind kind)
         {

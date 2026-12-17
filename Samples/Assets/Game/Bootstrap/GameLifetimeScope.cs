@@ -5,6 +5,7 @@ using Game.Features.Result;
 using Game.Gameplay;
 using HCGF.Assets;
 using HCGF.Bootstrap;
+using HCGF.Config;
 using HCGF.Core;
 using HCGF.Core.Lifecycle;
 using HCGF.Template.DebugTools;
@@ -71,6 +72,13 @@ namespace Game.Bootstrap
             base.InstallFrameworkModules(builder);
         }
 #endif
+
+        protected override void InstallConfiguration(IContainerBuilder builder)
+        {
+            new LocalConfigInstaller().Install(builder);
+            // The sample applies experiment overrides from the debug menu, without a startup fetch.
+            new RemoteConfigInstaller().Install(builder);
+        }
 
         protected override void ConfigureGame(IContainerBuilder builder)
         {

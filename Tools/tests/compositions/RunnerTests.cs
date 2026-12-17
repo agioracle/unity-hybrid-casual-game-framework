@@ -22,15 +22,18 @@ namespace HCGF.Tests
         }
 
         [Test]
-        public void MissingRemoteParametersFailCompositionBeforeAdResolution()
+        public void LocalAdsResolveWithoutRemoteParameters()
         {
             var builder = new ContainerBuilder();
             new CoreInstaller().Install(builder);
             new PlatformInstaller(new PlatformSettings()).Install(builder);
             CompositionSave.Install(builder);
             new MonetizationInstaller().Install(builder);
-            var error = Assert.Throws<System.InvalidOperationException>(() => builder.ValidateModules());
-            StringAssert.Contains("IRemoteConfigService", error.Message);
+            builder.ValidateModules();
+            using var root = builder.Build();
+            Assert.IsFalse(root.TryResolve<IRemoteConfigService>(out _));
+            Assert.IsNotNull(root.Resolve<IMonetizationService>());
+            root.Resolve<IShutdownCoordinator>().ShutdownAsync().GetAwaiter().GetResult();
         }
 
         [Test]

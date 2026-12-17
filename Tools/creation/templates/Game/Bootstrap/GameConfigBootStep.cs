@@ -9,7 +9,7 @@ using HCGF.Core.Lifecycle;
 namespace Game.Bootstrap
 {
     /// <summary>
-    /// Boot step executing just before <see cref="ConfigBootStep"/> to register strongly-typed game tables
+    /// Boot step executing just before local table loading to register strongly-typed game tables
     /// into <see cref="IConfigService"/> and load localization dictionaries into <see cref="ILocalizationService"/>.
     /// </summary>
     [UnityEngine.Scripting.Preserve]

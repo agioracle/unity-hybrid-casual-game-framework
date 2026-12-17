@@ -121,6 +121,22 @@ namespace HCGF.Config
     }
 
     [UnityEngine.Scripting.Preserve]
+    public sealed class LocalConfigBootStep : IBootStep
+    {
+        private readonly IConfigService _config;
+
+        [UnityEngine.Scripting.Preserve]
+        public LocalConfigBootStep(IConfigService config) => _config = config;
+
+        public int Order => BootOrder.Config;
+        public string Description => "Loading local tables";
+        public float Weight => 1f;
+        public bool Retryable => true;
+        public UniTask ExecuteAsync(IProgress<float> progress, CancellationToken cancellationToken)
+            => _config.LoadAllAsync(progress, cancellationToken);
+    }
+
+    [UnityEngine.Scripting.Preserve]
     public sealed class ConfigBootStep : IBootStep
     {
         private readonly IConfigService _config;

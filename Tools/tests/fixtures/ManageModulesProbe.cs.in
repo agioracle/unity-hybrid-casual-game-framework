@@ -23,7 +23,7 @@ public static class ManageModulesProbe
             throw new InvalidOperationException("Missing Manage Modules menu");
         window = EditorWindow.GetWindow<ManageModulesWindow>();
         before = File.ReadAllText("game-profile.json");
-        ((List<string>)Field("additions")).AddRange(new[] { "quests", "ads", "iap", "cloud", "economy", "feedback" });
+        ((List<string>)Field("additions")).AddRange(new[] { "quests", "ads", "iap", "cloud", "economy", "feedback", "remote" });
         deadline = EditorApplication.timeSinceStartup + 90;
         EditorApplication.LockReloadAssemblies();
         EditorApplication.update += Tick;
@@ -53,6 +53,9 @@ public static class ManageModulesProbe
             }
             if (!File.ReadAllText("game-profile.json").Contains("\"iap\"") || !Directory.Exists("Assets/Template/Modules/Economy"))
                 throw new InvalidOperationException("Apply failed");
+            string installer = File.ReadAllText("Assets/Game/Bootstrap/SelectionInstaller.cs");
+            if (!installer.Contains("RemoteConfigInstaller") || !installer.Contains("LocalConfigInstaller"))
+                throw new InvalidOperationException("Missing independent config installers");
             Debug.Log("HCGF module installation verified");
             EditorApplication.update -= Tick;
             EditorApplication.UnlockReloadAssemblies();

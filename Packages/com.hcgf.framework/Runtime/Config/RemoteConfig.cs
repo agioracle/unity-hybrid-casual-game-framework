@@ -3,9 +3,56 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
 using Cysharp.Threading.Tasks;
+using HCGF.Core.Lifecycle;
+using HCGF.Core.Modules;
+using VContainer;
+using VContainer.Unity;
 
 namespace HCGF.Config
 {
+    /// <summary>Registration alone never fetches. A supplied provider stays owned by its caller.</summary>
+    public sealed class RemoteConfigInstaller : IInstaller
+    {
+        private readonly IRemoteConfigService _provider;
+        private readonly bool _fetchOnBoot;
+
+        public RemoteConfigInstaller(IRemoteConfigService provider = null, bool fetchOnBoot = false)
+        {
+            _provider = provider;
+            _fetchOnBoot = fetchOnBoot;
+        }
+
+        public void Install(IContainerBuilder builder)
+        {
+            builder.RegisterModule("hcgf.remote-config", new[] { typeof(IRemoteConfigService) });
+            if (_provider == null)
+                builder.Register<RemoteConfigService>(Lifetime.Singleton).As<IRemoteConfigService>();
+            else
+                builder.RegisterInstance<IRemoteConfigService>(_provider);
+            if (_fetchOnBoot)
+                builder.Register<RemoteConfigBootStep>(Lifetime.Singleton).As<IBootStep>();
+        }
+    }
+
+    /// <summary>Opt-in required fetch. Failures go through the boot pipeline independently of local loading.</summary>
+    public sealed class RemoteConfigBootStep : IBootStep
+    {
+        private readonly IRemoteConfigService _remote;
+
+        [UnityEngine.Scripting.Preserve]
+        public RemoteConfigBootStep(IRemoteConfigService remote) => _remote = remote;
+
+        public int Order => BootOrder.Config + 1;
+        public string Description => "Fetching remote parameters";
+        public float Weight => 1f;
+        public bool Retryable => true;
+        public UniTask ExecuteAsync(IProgress<float> progress, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return _remote.FetchAsync(cancellationToken);
+        }
+    }
+
     // ============================================================================================
     // Remote Config / A/B Testing Contract
     // ============================================================================================

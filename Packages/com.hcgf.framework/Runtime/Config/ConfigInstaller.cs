@@ -7,14 +7,32 @@ using VContainer.Unity;
 
 namespace HCGF.Config
 {
+    /// <summary>Local tables and translations only. No remote provider or fetch.</summary>
+    public sealed class LocalConfigInstaller : IInstaller
+    {
+        public void Install(IContainerBuilder builder)
+        {
+            builder.RegisterModule("hcgf.config", new[] { typeof(IConfigService), typeof(ILocalizationService) },
+                new[] { typeof(HCGF.Assets.IAssetService), typeof(HCGF.Core.Events.IEventBus), typeof(HCGF.Core.Storage.IKeyValueStorage) });
+            RegisterServices(builder);
+            builder.Register<LocalConfigBootStep>(Lifetime.Singleton).As<IBootStep>();
+        }
+
+        internal static void RegisterServices(IContainerBuilder builder)
+        {
+            builder.Register<ConfigService>(Lifetime.Singleton).As<IConfigService>();
+            builder.Register<LocalizationService>(Lifetime.Singleton).As<ILocalizationService>();
+        }
+    }
+
+    /// <summary>Compatibility preset. Loads tables and fetches remote values together.</summary>
     public sealed class ConfigInstaller : IInstaller
     {
         public void Install(IContainerBuilder builder)
         {
             builder.RegisterModule("hcgf.config", new[] { typeof(IConfigService), typeof(IRemoteConfigService), typeof(ILocalizationService) }, new[] { typeof(HCGF.Assets.IAssetService), typeof(HCGF.Core.Events.IEventBus), typeof(HCGF.Core.Storage.IKeyValueStorage) });
-            builder.Register<ConfigService>(Lifetime.Singleton).As<IConfigService>();
+            LocalConfigInstaller.RegisterServices(builder);
             builder.Register<RemoteConfigService>(Lifetime.Singleton).As<IRemoteConfigService>();
-            builder.Register<LocalizationService>(Lifetime.Singleton).As<ILocalizationService>();
             builder.Register<ConfigBootStep>(Lifetime.Singleton).As<IBootStep>();
         }
     }

@@ -4,6 +4,8 @@
 
 用 Unity 2022.3.62f3 直接打开 `Samples/`，保留框架根工程的未初始化状态。请勿移动示例目录。[包清单](Packages/manifest.json)使用 UPM 相对路径，从上级仓库加载框架和模板套件。
 
+在示例中，`GameLifetimeScope.InstallConfiguration` 分别安装本地表和远程参数服务。启动时只加载本地表。在调试面板选择 **LiveOps → Toggle A/B RemoteCfg**，观察体力消耗和广告奖励倍数变化。覆盖值只保存在内存中，示例不访问远程后端。
+
 ## 一次完整体验
 
 1. 打开 `Assets/Game/Scenes/Boot.unity`，点击 Play。从首页开始对局，暂停后继续，直至本局结束。记录结算前后的余额，然后返回首页。

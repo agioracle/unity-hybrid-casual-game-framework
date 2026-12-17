@@ -40,14 +40,14 @@ node Tools/tests/test_minigame_storage_bridge.js
 ```sh
 python3 Tools/verification/verify_sample.py
 python3 Tools/verification/verify_creation.py --case host --case standard
-python3 Tools/verification/verify_creation.py --case config-menu --case modules
+python3 Tools/verification/verify_creation.py --case config-menu --case modules --case remote-only
 python3 Tools/verification/verify_creation.py --mac-player
 python3 Tools/verification/verify_combinations.py --list
 python3 Tools/verification/verify_combinations.py
 ```
 
 - 示例检查包括游戏运行、资产和契约。中英文[功能指南](FEATURE_COOKBOOK.zh-CN.md)前三段 C# 会作为消费方编译。场景接线仍需单独在 PlayMode 检查。
-- 创建验证默认覆盖 `host`、`standard`、`full`、`no-config`、`xlsx`、`daily`、`offline`、`store`。宿主验证相机场景、向导和资产。其余工程运行启动与重载测试，标准 JSON 和 Excel 工程另测清单绑定。`--case` 选择子集。`--mac-player` 增加游客存档、广告版升级、读档和重启。`config-menu`、`workflow`、`generated`、`ios` 需要显式选择。
+- 创建验证默认覆盖 `host`、`standard`、`full`、`no-config`、`xlsx`、`daily`、`offline`、`store`。宿主验证相机场景、向导和资产。其余工程运行启动与重载测试，标准 JSON 和 Excel 工程另测清单绑定。`--case` 选择子集。`--mac-player` 增加游客存档、广告版升级、读档和重启。`remote-only` 验证仅安装远程参数服务时没有本地表与多语言服务。`remote-only`、`modules`、`config-menu`、`workflow`、`generated`、`ios` 需要显式选择。
 - 测试不同模块组合，检查建项工具是否删除了未使用的依赖。快速对比时使用 `--case iaa --case hybrid`，完整验证时去掉筛选条件。即使测试失败，验证工具也会删除临时工程。调试时可用 `--keep-project` 保留副本。调试结束后，只清理本次保留的副本。
 
 ### Release 源码 ZIP 原地建项

@@ -13,7 +13,8 @@ import sys
 import tempfile
 import uuid
 
-from creation.game_plan import ROOT, CATALOG, TARGETS, destination as new_folder, require_current_profile, preflight, project_plan
+from creation.game_plan import (ROOT, CATALOG, TARGETS, COMBINED_CONFIG_VERSIONS, module_catalog,
+                                destination as new_folder, require_current_profile, preflight, project_plan)
 
 GAME = Path('Assets/Game')
 EDITOR = Path('Assets/Editor')
@@ -142,9 +143,9 @@ def template_names(p):
 
 def install(p, template):
     enabled = p['resolvedModules']
-    rows = {m['id']: m for m in json.loads(CATALOG.read_text())['modules']}
+    rows = {m['id']: m for m in module_catalog(p['generatorVersion'])}
     statements = []
-    if 'remote' in enabled and 'config' not in enabled:
+    if p['generatorVersion'] in COMBINED_CONFIG_VERSIONS and 'remote' in enabled and 'config' not in enabled:
         statements.append('builder.Register<HCGF.Config.RemoteConfigService>(Lifetime.Singleton).As<HCGF.Config.IRemoteConfigService>();')
     for key in enabled:
         installer = rows[key].get('installer')
@@ -218,7 +219,7 @@ def module_scripts(profile):
     test = GAME / 'Tests/PlayMode/StarterPlayTests.cs'
     scripts = {
         installer: install(profile, input_path(installer, profile)),
-        test: render(input_path(test, profile), CHECKS=service_checks(modules)),
+        test: render(input_path(test, profile), CHECKS=service_checks(profile)),
     }
     for name in template_names(profile):
         template = (TEMPLATES / (name + '.cs.in')).read_text()
@@ -300,7 +301,8 @@ def write_game(project, profile):
     validate_files(project)
 
 
-def service_checks(modules):
+def service_checks(profile):
+    modules = profile['resolvedModules']
     checks = []
     for key, interface in [('economy', 'Template.Economy.IEconomyService'), ('network', 'Network.IHttpService'),
                            ('audio', 'Audio.IAudioService'), ('feedback', 'Template.UI.IToastService'),
@@ -311,6 +313,12 @@ def service_checks(modules):
             checks.append(f'Assert.IsNotNull(scope.Container.Resolve<HCGF.{interface}>());')
     if 'config' in modules:
         checks.append('Assert.IsTrue(scope.Container.Resolve<HCGF.Config.IConfigService>().IsLoaded);')
+    if profile['generatorVersion'] not in COMBINED_CONFIG_VERSIONS:
+        if 'config' in modules and 'remote' not in modules:
+            checks.append('Assert.IsFalse(scope.Container.TryResolve<HCGF.Config.IRemoteConfigService>(out _));')
+        if 'remote' in modules and 'config' not in modules:
+            checks.append('Assert.IsFalse(scope.Container.TryResolve<HCGF.Config.IConfigService>(out _));')
+            checks.append('Assert.IsFalse(scope.Container.TryResolve<HCGF.Config.ILocalizationService>(out _));')
     if 'quests' in modules or 'checkin' in modules:
         for key, service in [('checkin', 'ICheckInService'), ('quests', 'IQuestService')]:
             checks.append(f'Assert.AreEqual({str(key in modules).lower()}, scope.Container.TryResolve<HCGF.Template.LiveOps.{service}>(out _));')

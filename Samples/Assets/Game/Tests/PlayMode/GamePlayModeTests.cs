@@ -334,6 +334,8 @@ namespace Game.Tests.PlayMode
             var wallet = root.Resolve<InventoryModel>();
             var before = wallet.Get(ItemIds.Energy);
             var play = Object.FindObjectOfType<HomeView>().PlayButton;
+            Assert.IsTrue(root.Resolve<IConfigService>().IsLoaded);
+            Assert.IsFalse(root.Resolve<IRemoteConfigService>().IsFetched);
             root.Resolve<IRemoteConfigService>().ApplyOverrides(new System.Collections.Generic.Dictionary<string,string> { [GameRemoteKeys.LevelEnergyCost] = "8" });
             await UniTask.NextFrame();
             var label = play.GetComponentInChildren<UnityEngine.UI.Text>().text;

@@ -50,7 +50,7 @@ class ManageModulesTests(unittest.TestCase):
         before = self.snapshot()
         report = json.loads(subprocess.check_output(cmd, cwd=self.game))
         self.assertEqual(before, self.snapshot())
-        self.assertEqual(['ads', 'entitlements', 'quests', 'remote'], report['added'])
+        self.assertEqual(['ads', 'entitlements', 'quests'], report['added'])
         subprocess.check_output(cmd + ['--apply', report['token']], cwd=self.game)
         cached = self.game / 'Tools/creation/offline' / KITS / 'Economy.meta'
         cached.write_text('modified')
@@ -60,7 +60,7 @@ class ManageModulesTests(unittest.TestCase):
         self.assertFalse((self.game / 'Assets/Game/Data').exists())
         installer = (self.game / 'Assets/Game/Bootstrap/SelectionInstaller.cs').read_text()
         self.assertIn('EnableAds = true', installer)
-        self.assertIn('RemoteConfigService', installer)
+        self.assertNotIn('RemoteConfig', installer)
         self.assertIn('QuestInstaller', installer)
         self.assertNotIn('CheckInInstaller', installer)
         self.assertTrue(sync_all(self.game, ['Android'])['succeeded'])
@@ -130,6 +130,31 @@ class ManageModulesTests(unittest.TestCase):
                          json.loads((self.game / PROFILE).read_bytes()))
         installer = self.game / 'Assets/Game/Bootstrap/DevelopmentAccountInstaller.cs'
         self.assertIn('new CloudSaveInstaller', installer.read_text())
+
+    def test_add_remote_to_offline_ads_without_creating_tables(self):
+        self.create('ads', config='none')
+        report = self.apply('remote')
+        self.assertEqual(['remote'], report['added'])
+        self.assertEqual([], report['dependencies'])
+        self.assertFalse((self.game / 'Assets/Game/Data').exists())
+        self.assertFalse((self.game / 'Sources/ConfigSource').exists())
+        for asm in ('Bootstrap/Game.Bootstrap', 'Features/Game.Features', 'Tests/PlayMode/Game.Tests.PlayMode'):
+            spec = json.loads((self.game / 'Assets/Game' / (asm + '.asmdef')).read_bytes())
+            self.assertEqual(1, spec['references'].count('HCGF.Config'))
+        code = (self.game / 'Assets/Game/Bootstrap/SelectionInstaller.cs').read_text()
+        self.assertEqual(1, code.count('RemoteConfigInstaller'))
+        self.assertNotIn('LocalConfigInstaller', code)
+        with self.assertRaisesRegex(ValueError, 'not installed'):
+            manage(self.game, ['remote'])
+
+    def test_legacy_21_add_ads_and_upgrade_without_changing_configuration(self):
+        generate(self.game, project_plan('game.test', [], 'Shared', version='2.1'))
+        report = self.apply('ads')
+        self.assertEqual(['ads', 'entitlements'], report['added'])
+        profile = upgrade(self.game)['profile']
+        self.assertEqual('2.1', profile['generatorVersion'])
+        self.assertIn('remote', profile['resolvedModules'])
+        self.assertNotIn('debug', profile['resolvedModules'])
 
     def test_preview_only_explains_new_implicit_modules(self):
         self.create('ads')

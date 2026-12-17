@@ -229,7 +229,7 @@ namespace HCGF.Template.Monetization
         public async UniTask<AdResult> TryShowInterstitialAsync(string placement = "post_level", CancellationToken ct = default)
         {
             if (_stopping || _model.HasNoAds.CurrentValue) return AdResult.Dismissed;
-            if (!string.IsNullOrEmpty(_settings.interstitialRemoteConfigKey) &&
+            if (_remoteConfig != null && !string.IsNullOrEmpty(_settings.interstitialRemoteConfigKey) &&
                 !_remoteConfig.GetBool(_settings.interstitialRemoteConfigKey, true))
             {
                 return AdResult.Dismissed;

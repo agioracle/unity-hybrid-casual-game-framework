@@ -16,7 +16,11 @@ namespace Game.Editor
             public string id = "", title = "", group = "", description = "";
         }
         [Serializable] private sealed class Catalog { public Module[] modules = Array.Empty<Module>(); }
-        [Serializable] private sealed class Profile { public string[] resolvedModules = Array.Empty<string>(); }
+        [Serializable] private sealed class Profile
+        {
+            public string generatorVersion = "";
+            public string[] resolvedModules = Array.Empty<string>();
+        }
         [Serializable] private sealed class Request { public string[] modules; public string token; }
         [Serializable] private sealed class Report
         {
@@ -77,7 +81,9 @@ namespace Game.Editor
                     if (showFramework)
                         EditorGUILayout.LabelField(string.Join(" · ", catalog.modules.Where(Included).Select(m => m.title)),
                             EditorStyles.wordWrappedLabel);
-                    foreach (var group in catalog.modules.Where(m => m.group != "Internal" && !Included(m))
+                    bool legacyConfig = profile.generatorVersion == "2.0" || profile.generatorVersion == "2.1";
+                    foreach (var group in catalog.modules.Where(m => m.group != "Internal" && !Included(m)
+                                                               && !(legacyConfig && m.id == "remote"))
                                  .GroupBy(m => m.group == "Included" ? "Available framework additions" : m.group))
                     {
                         EditorGUILayout.Space(5);

@@ -18,9 +18,10 @@
 
 - 新工程在 **Features → Included framework** 汇总展示启动、平台、本地会话、存档、资源与对象池、安全区 UI、Audio、HTTP、Utility AI 和 Rewind。这些能力随工程提供，无需勾选。
 - 可直接注入 `IAudioService` 和 `IHttpService`。播放前先向资源服务注册音频地址。HTTP 等到游戏发起请求才联网。`Game.Features` 可直接使用 Utility AI 和 Rewind，由游戏构造评分输入与时间线帧。
-- `json`（默认）和 `excel` 启用 `config → remote`。`none` 省去本地表与多语言。即使没有本地表，广告也能依赖远程参数服务。
+- `json`（默认）与 `excel` 仅启用本地表和多语言。`none` 省去这两项。
+- **Online services → Remote Config** 默认关闭，三种配置源都能单独选用。创建时用 `--module remote`，以后可在 **Manage Modules** 中勾选，或用 `--add remote` 预览增装。无需账号。内置实现只保存内存覆盖值，默认不发起请求。
 - `economy` 管理字符串 ID 的余额和恢复。`checkin` 与 `quests` 分别维护签到、任务领取状态。`feedback` 提供提示和飞行动效服务。展示资源和奖励方案由游戏提供。
-- `ads → remote + entitlements`，`iap → account + entitlements`，`cloud → account`。单选内购不会启用广告或普通进度同步。构建前核对 `simulations`。
+- `ads → entitlements`，`iap → account + entitlements`，`cloud → account`。单选内购不会启用广告或普通进度同步。构建前核对 `simulations`。
 - **Developer tools → Debug tools** 独立可选。需要在开发环境手动触发模拟购买、恢复订单或同步进度时，再勾选 `debug`。关闭调试工具仍会执行已启用的模拟登录和订单恢复。
 
 ## 读懂结果
@@ -29,7 +30,9 @@
 
 | 操作 | Automatic dependencies 中的内容 |
 |---|---|
-| 只选 JSON 或 Excel | Remote config service，由 Tables & localization 引入。选择配置源已经包含表格与本地化。 |
+| 只选 JSON 或 Excel | 无自动依赖。 |
+| 只选 None 和 Remote Config | 无自动依赖。不会生成本地表或多语言。 |
+| 选择 Advertising | 只列 Purchase entitlements。添加 Remote Config 后可额外控制插屏开关。 |
 | 选择 None，同时勾选 Cloud save 和 In-app purchases | Account 只列一次，Required by 同时列出两个功能。Purchase entitlements 由 In-app purchases 引入。 |
 | 已有 Advertising，在 Manage Modules 中增装 In-app purchases | 只列 Account。项目中已有 Purchase entitlements。 |
 
@@ -46,7 +49,9 @@
 
 ### 命令行与旧项目
 
-生成器 2.1 兼容旧创建命令中的 `--module audio`、`network`、`utility-ai`、`rewind`，这些内置项只计入解析结果。对 2.0 工程增装或升级时，工具沿用原依赖规则，保留原来的账户调试依赖。缺少的框架能力仍可按需增装。请保留原始 `generatorVersion`。
+新工程使用生成器 2.2。2.0 和 2.1 工程增装或升级时仍沿用原有配表与广告依赖，Remote Config 保持内部模块。请勿手动修改版本号。
+
+生成器从 2.1 起兼容旧创建命令中的 `--module audio`、`network`、`utility-ai`、`rewind`，这些内置项只计入解析结果。对 2.0 工程增装或升级时，工具沿用原依赖规则，保留原来的账户调试依赖。缺少的框架能力仍可按需增装。请保留原始 `generatorVersion`。
 
 关闭游戏主工程，在其根目录执行以下命令。第一条只预览。把第二条的 `TOKEN` 换成预览返回的 `token`，保持两次选择一致。
 

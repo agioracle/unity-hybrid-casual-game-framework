@@ -41,12 +41,12 @@ namespace HCGF.Template.Tests
         }
         private sealed class Ads : IAdsService
         {
-            public int Shows;
+            public int Shows, Interstitials;
             public UniTaskCompletionSource<AdResult> Delayed;
             public bool IsRewardedReady(string p = "default") => true;
             public UniTask<AdResult> ShowRewardedAsync(string p = "default", CancellationToken cancellationToken = default)
             { Shows++; return Delayed?.Task.AttachExternalCancellation(cancellationToken) ?? UniTask.FromResult(AdResult.Rewarded); }
-            public UniTask<AdResult> ShowInterstitialAsync(string p = "default", CancellationToken cancellationToken = default) => UniTask.FromResult(AdResult.Dismissed);
+            public UniTask<AdResult> ShowInterstitialAsync(string p = "default", CancellationToken cancellationToken = default) { Interstitials++; return UniTask.FromResult(AdResult.Dismissed); }
             public UniTask<AdResult> TryShowInterstitialAsync(string p = "default", CancellationToken cancellationToken = default) => ShowInterstitialAsync(p, cancellationToken);
             public void ShowBanner(string p = "default") { }
             public void HideBanner() { }
@@ -100,14 +100,14 @@ namespace HCGF.Template.Tests
             public readonly IEconomyService Economy;
             public readonly InventoryModel Inventory;
             public readonly IMonetizationService Service;
-            public Fixture(Store store = null, Channel channel = null)
+            public Fixture(Store store = null, Channel channel = null, bool remote = true)
             {
                 Storage = store ?? new Store(); var b = new ContainerBuilder(); new CoreInstaller().Install(b);
                 new PlatformInstaller(new PlatformSettings { mockAdDelaySeconds = 0 }).Install(b);
                 b.RegisterInstance<IPlayerSession>(Session); b.RegisterInstance<IKeyValueStorage>(Storage); b.RegisterInstance<ISaveSnapshotStore>(Storage);
                 b.RegisterInstance<IAdsService>(Ads); new SaveInstaller(new SaveSettings { autoSaveInterval = 0 }).Install(b);
                 new EconomyInstaller(new EconomySettings { initialItems = Array.Empty<ItemStack>(), regenRules = Array.Empty<RegenRule>() }).Install(b);
-                b.Register<RemoteConfigService>(Lifetime.Singleton).As<IRemoteConfigService>();
+                if (remote) new RemoteConfigInstaller().Install(b);
                 var planner = new Planner();
                 if (channel != null) { b.RegisterInstance<IPurchaseFulfillmentPlanner>(planner); new PurchaseInstaller(channel, channel, channel).Install(b); }
                 new MonetizationInstaller().Install(b);
@@ -118,6 +118,37 @@ namespace HCGF.Template.Tests
             public bool Reward(SaveBatch batch) { Economy.PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, 10) }); return true; }
             public void Dispose() => Container.Dispose();
         }
+        [TestCase(false)]
+        [TestCase(true)]
+        public void OptionalRemoteSwitchCanOnlyRestrictLocalInterstitialPolicy(bool remote)
+        {
+            using var f = new Fixture(remote: remote);
+            var settings = f.Container.Resolve<MonetizationSettings>();
+            settings.interstitialMinIntervalSeconds = 0;
+            Assert.AreEqual(remote, f.Container.TryResolve<IRemoteConfigService>(out var config));
+            void Show() => f.Service.TryShowInterstitialAsync().GetAwaiter().GetResult();
+            Show();
+            Assert.AreEqual(1, f.Ads.Interstitials);
+            if (remote)
+            {
+                config.ApplyOverrides(new Dictionary<string, string> { [settings.interstitialRemoteConfigKey] = "false" });
+                Show();
+                Assert.AreEqual(1, f.Ads.Interstitials);
+                config.ApplyOverrides(new Dictionary<string, string> { [settings.interstitialRemoteConfigKey] = "true" });
+            }
+            settings.interstitialGate = _ => false;
+            Show();
+            Assert.AreEqual(1, f.Ads.Interstitials);
+            settings.interstitialGate = null;
+            Show();
+            Assert.AreEqual(2, f.Ads.Interstitials);
+            var batch = f.Save.BeginBatch();
+            f.Model.PrepareEntitlement(batch, "remove_ads");
+            Assert.AreEqual(SaveCommitStatus.Committed, f.Save.Commit(batch).Status);
+            Show();
+            Assert.AreEqual(2, f.Ads.Interstitials);
+        }
+
         [Test]
         public void OrdinaryCloudReplayCannotRestoreRevokedEntitlement_AndSchemaFourUpgradesPolicy()
         {

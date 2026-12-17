@@ -77,16 +77,17 @@ namespace Game.Tests
                 CollectionAssert.AreEquivalent(new[]
                 {
                     "Account\n    Required by In-app purchases",
-                    "Purchase entitlements\n    Required by In-app purchases",
-                    "Remote config service\n    Required by Tables & localization"
+                    "Purchase entitlements\n    Required by In-app purchases"
                 }, Dependencies("resolved"));
+                StringAssert.DoesNotContain("\"remote\"", JsonUtility.ToJson(Field("resolved").GetValue(window)));
                 choices.Clear();
+                choices.Add("remote");
                 choices.Add("quests");
                 yield return Run(false, false);
                 Assert.AreEqual(2, Field("step").GetValue(window));
                 var preview = JsonUtility.ToJson(Field("preview").GetValue(window));
-                CollectionAssert.AreEqual(new[] { "Remote config service\n    Required by Tables & localization" },
-                    Dependencies("preview"));
+                CollectionAssert.IsEmpty(Dependencies("preview"));
+                StringAssert.Contains("\"remote\"", preview);
                 StringAssert.Contains("quests", preview);
                 StringAssert.DoesNotContain("account", preview);
                 Assert.IsFalse(File.Exists(Path.Combine(root, "game-profile.json")));
