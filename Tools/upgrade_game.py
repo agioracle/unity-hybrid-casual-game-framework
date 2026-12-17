@@ -25,7 +25,7 @@ def upgrade(source, destination=None, cloud=False):
 
     def rebuild(selection):
         return project_plan(profile['gameId'], selection, profile['platform'],
-                            profile['configSource'], profile['displayName'])
+                            profile['configSource'], profile['displayName'], profile['generatorVersion'])
 
     if 'ads' not in installed or 'account' in installed:
         raise ValueError('Choose a generated offline ad game without account or purchases.')

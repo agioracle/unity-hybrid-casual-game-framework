@@ -22,7 +22,7 @@ from verification.platforms.minigames import run_tests, run_exports
 
 PROJECTS = {
     'standard': ('json', []),
-    'full': ('json', ['ads', 'iap', 'cloud', 'economy', 'quests', 'checkin', 'audio', 'feedback', 'utility-ai', 'rewind']),
+    'full': ('json', ['ads', 'iap', 'cloud', 'economy', 'quests', 'checkin', 'feedback', 'debug']),
     'no-config': ('none', []),
     'xlsx': ('excel', ['quests', 'ads']),
     'daily': ('json', ['checkin']),

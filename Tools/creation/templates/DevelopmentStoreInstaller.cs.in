@@ -9,8 +9,8 @@ using HCGF.Core.Lifecycle;
 using HCGF.Core.Storage;
 using HCGF.Purchases;
 using HCGF.Save;
-using HCGF.Template.DebugTools;
-using HCGF.Template.Monetization;
+@DEBUG@using HCGF.Template.DebugTools;
+@ENDDEBUG@using HCGF.Template.Monetization;
 using UnityEngine;
 using VContainer;
 using VContainer.Unity;
@@ -33,12 +33,12 @@ namespace Game.Bootstrap
     internal sealed class StoreRecovery : IBootStep
     {
         private readonly PurchaseService _service;
-        private readonly IDebugCommandRegistry _debug;
-        private readonly MonetizationModel _model;
+@DEBUG@        private readonly IDebugCommandRegistry _debug;
+@ENDDEBUG@        private readonly MonetizationModel _model;
 
         [UnityEngine.Scripting.Preserve]
-        public StoreRecovery(PurchaseService service, IDebugCommandRegistry debug, MonetizationModel model)
-        { _service = service; _debug = debug; _model = model; }
+        public StoreRecovery(PurchaseService service, @DEBUG@IDebugCommandRegistry debug, @ENDDEBUG@MonetizationModel model)
+        { _service = service; @DEBUG@_debug = debug; @ENDDEBUG@_model = model; }
 
         public int Order => BootOrder.Services + 1;
         public float Weight => 1;
@@ -46,10 +46,10 @@ namespace Game.Bootstrap
         public bool Retryable => false;
         public async UniTask ExecuteAsync(IProgress<float> progress, CancellationToken ct)
         {
-            _debug.Register("Simulation", "Test Remove Ads", () => RunAsync(true, default).Forget());
+@DEBUG@            _debug.Register("Simulation", "Test Remove Ads", () => RunAsync(true, default).Forget());
             _debug.Register("Simulation", "Restore test orders", () => RunAsync(false, default).Forget());
             _debug.Register("Simulation", "Toggle test sales", () => _service.AcceptNewPurchases = !_service.AcceptNewPurchases);
-            await RunAsync(false, ct);
+@ENDDEBUG@            await RunAsync(false, ct);
             progress?.Report(1);
         }
 

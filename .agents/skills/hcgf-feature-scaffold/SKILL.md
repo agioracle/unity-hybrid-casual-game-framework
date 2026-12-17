@@ -11,6 +11,7 @@ Read [project rules](../../../AGENTS.md) and [the score walkthrough](../../../Do
 
 - Inspect `game-profile.json`, `.hcgf-profile.json`, asmdefs and GameLifetimeScope. Target copies receive shared edits through sync. For a demonstration use `Samples/Assets/Game`. Leave the uninitialized root unchanged unless the task explicitly changes the starter.
 - Name the user action, success state, rejection path and lifetime. Find a comparable feature in the same game. The generated game has Startup. The clean host keeps only the camera scene and metadata. Edit shared starter templates under `Tools/creation/templates/Game/`. The sample includes Home, Gameplay, Result, Shop, HeroUpgrade and LiveOps.
+- In generator 2.1, Features includes Audio and HTTP services and references Utility AI and Rewind. Debug is optional even with accounts, cloud saves or purchases. Preserve 2.0 selection rules for existing projects.
 - Check actual service installation and readiness. A selected assembly can contain inactive services. For missing optional modules use **HCGF → Manage Modules** in the main game. Review conflicts and dependencies, verify Boot, then sync closed targets. Never rerun Create Game to add a feature.
 
 ## Make one path work end to end

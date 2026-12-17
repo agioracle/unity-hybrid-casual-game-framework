@@ -25,7 +25,7 @@ class ModuleProjects(unittest.TestCase):
         self.rows = json.loads(CATALOG.read_text())['modules']
 
     def test_every_capability_combination(self):
-        options = [m['id'] for m in self.rows if m['group'] not in ('Internal', 'Required')]
+        options = [m['id'] for m in self.rows if m['group'] not in ('Internal', 'Required', 'Included')]
         graph, paths = assembly_graph()
         for size in range(len(options) + 1):
             for selection in itertools.combinations(options, size):
@@ -35,6 +35,8 @@ class ModuleProjects(unittest.TestCase):
                     self.assertEqual(len(ids), len(set(ids)))
                     self.assertEqual('account' in ids, bool({'account', 'iap', 'cloud'} & set(selection)))
                     self.assertEqual('config' in ids, mode != 'none')
+                    self.assertEqual('debug' in ids, 'debug' in selection)
+                    self.assertTrue({'network', 'audio', 'utility-ai', 'rewind'} <= set(ids))
                     self.assertEqual('ads' in ids, 'ads' in selection)
                     self.assertEqual('cloud' in ids, 'cloud' in selection)
                     assemblies, _ = closure(graph, [a for m in items for a in m['assemblies']])
@@ -54,19 +56,27 @@ class ModuleProjects(unittest.TestCase):
     def test_selection_order_shared_kits_and_reasons(self):
         first = project_plan('game.test', ['cloud', 'iap', 'quests', 'checkin', 'cloud'])
         self.assertEqual(first, project_plan('game.test', ['iap', 'cloud', 'checkin', 'quests']))
-        self.assertEqual(['Debug', 'LiveOps', 'Monetization/Entitlements'], first['kits'])
+        self.assertEqual(['LiveOps', 'Monetization/Entitlements'], first['kits'])
         self.assertIn('Account ← cloud, iap', first['dependencies'])
         explicit = project_plan('game.test', ['account'])
         self.assertIn('account', explicit['requestedModules'])
-        self.assertNotIn('network', explicit['resolvedModules'])
+        self.assertIn('network', explicit['resolvedModules'])
         self.assertIn('HCGF.Network', explicit['assemblies'])
 
-    def test_technical_references_do_not_enable_services(self):
+    def test_previous_cli_flags_are_idempotent(self):
+        flags = ['audio', 'network', 'utility-ai', 'rewind']
+        self.assertEqual(project_plan('game.test'), project_plan('game.test', flags))
+        profile = project_plan('game.test', ['account'], config='none')
+        self.assertEqual([], profile['kits'])
+        self.assertNotIn('remote', profile['resolvedModules'])
+        self.assertNotIn('cloud', profile['resolvedModules'])
+
+    def test_builtins_without_optional_kits(self):
         for platform in TARGETS:
             p = project_plan('game.test', platform=platform)
             output = game.generate(self.base / platform, p)
             self.assertIn('HCGF.Audio', p['assemblies'])
-            self.assertNotIn('audio', p['resolvedModules'])
+            self.assertTrue({'network', 'audio', 'utility-ai', 'rewind'} <= set(p['resolvedModules']))
             self.assertFalse((output / 'Assets/Template').exists())
             self.assertFalse((output / 'Assets/Game/Editor').exists())
             editor = json.loads((output / game.EDITOR / 'HCGF.Project.Editor.asmdef').read_text())

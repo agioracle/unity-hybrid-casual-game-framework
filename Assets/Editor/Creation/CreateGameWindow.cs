@@ -39,7 +39,7 @@ namespace Game.Editor
         private Preview preview, resolved;
         private Vector2 scroll;
         private int step;
-        private bool running, advanced, showFiles;
+        private bool running, showFramework, showFiles;
         private string error, created;
         private static string Root => Path.GetDirectoryName(Application.dataPath);
 
@@ -84,7 +84,7 @@ namespace Game.Editor
             }
 
             EditorGUILayout.Space(10);
-            EditorGUILayout.LabelField(new[] { "1 / 3    Project", "2 / 3    Modules", "3 / 3    Review" }[step], EditorStyles.boldLabel);
+            EditorGUILayout.LabelField(new[] { "1 / 3    Project", "2 / 3    Features", "3 / 3    Review" }[step], EditorStyles.boldLabel);
             using (new EditorGUI.DisabledScope(running || EditorApplication.isPlayingOrWillChangePlaymode))
             {
                 scroll = EditorGUILayout.BeginScrollView(scroll);
@@ -147,23 +147,22 @@ namespace Game.Editor
             if (config != previous) Run(false, true);
             if (config == Source.Excel)
                 EditorGUILayout.HelpBox("Excel / Luban requires openpyxl 3.1.5 and .NET 10. Set HCGF_DOTNET if needed.", MessageType.Info);
-            foreach (var group in catalog.modules.Where(m => m.group != "Internal").GroupBy(m => m.group))
+            showFramework = EditorGUILayout.Foldout(showFramework, "Included framework", true);
+            if (showFramework)
+                EditorGUILayout.LabelField(string.Join(" · ", catalog.modules
+                    .Where(m => m.group == "Required" || m.group == "Included").Select(m => m.title)), EditorStyles.wordWrappedLabel);
+            foreach (var group in catalog.modules.Where(m => m.group != "Internal" && m.group != "Required"
+                                                            && m.group != "Included").GroupBy(m => m.group))
             {
                 EditorGUILayout.Space(6);
-                if (group.Key == "Advanced")
-                {
-                    advanced = EditorGUILayout.Foldout(advanced, group.Key, true);
-                    if (!advanced) continue;
-                }
-                else EditorGUILayout.LabelField(group.Key, EditorStyles.boldLabel);
+                EditorGUILayout.LabelField(group.Key, EditorStyles.boldLabel);
                 foreach (var item in group)
                 {
-                    bool required = group.Key == "Required";
-                    bool automatic = !required && !selected.Contains(item.id) &&
+                    bool automatic = !selected.Contains(item.id) &&
                         resolved?.resolvedModules?.Contains(item.id) == true;
-                    using (new EditorGUI.DisabledScope(required || automatic))
+                    using (new EditorGUI.DisabledScope(automatic))
                     {
-                        bool before = required || automatic || selected.Contains(item.id);
+                        bool before = automatic || selected.Contains(item.id);
                         bool after = EditorGUILayout.ToggleLeft(new GUIContent(item.title + (automatic ? "  (dependency)" : ""), item.description), before);
                         if (after != before)
                         {
@@ -195,7 +194,7 @@ namespace Game.Editor
             DrawList("Automatic dependencies", preview.dependencies);
             DrawList("Shared template folders", preview.kits);
             foreach (var message in preview.simulations) EditorGUILayout.HelpBox(message, MessageType.Warning);
-            EditorGUILayout.HelpBox("Only selected services and dependencies are installed. Use HCGF → Sync to Target Platforms to update all copies later.", MessageType.Info);
+            EditorGUILayout.HelpBox("The framework is included. Optional features bring their own dependencies. Use HCGF → Sync to Target Platforms to update all copies later.", MessageType.Info);
             showFiles = EditorGUILayout.Foldout(showFiles, "Project folders", true);
             if (showFiles) DrawList("Generated and copied", preview.folders);
         }

@@ -16,11 +16,12 @@
 
 ## 解析器如何装配
 
-- 向导工程固定包含 `core`、`platform`、`session`、`save`、`assets`、`ui`，提供启动、本地身份、存档、资源访问、对象池与安全区 UI。必选和内部 ID 不能通过 `--module` 指定。
+- 新工程在 **Features → Included framework** 汇总展示启动、平台、本地会话、存档、资源与对象池、安全区 UI、Audio、HTTP、Utility AI 和 Rewind。这些能力随工程提供，无需勾选。
+- 可直接注入 `IAudioService` 和 `IHttpService`。播放前先向资源服务注册音频地址。HTTP 等到游戏发起请求才联网。`Game.Features` 可直接使用 Utility AI 和 Rewind，由游戏构造评分输入与时间线帧。
 - `json`（默认）和 `excel` 启用 `config → remote`。`none` 省去本地表与多语言。即使没有本地表，广告也能依赖远程参数服务。
 - `economy` 管理字符串 ID 的余额和恢复。`checkin` 与 `quests` 分别维护签到、任务领取状态。`feedback` 提供提示和飞行动效服务。展示资源和奖励方案由游戏提供。
-- `ads → remote + entitlements`，`iap → account + entitlements`，`account → debug`，`cloud → account + network`。单选内购不会启用广告或普通进度同步。构建前核对 `simulations`。
-- `network` 提供 HTTP，`audio` 需要资源地址，`debug` 添加开发工具。`utility-ai` 与 `rewind` 是代码库，由游戏构造评分输入与时间线帧。
+- `ads → remote + entitlements`，`iap → account + entitlements`，`cloud → account`。单选内购不会启用广告或普通进度同步。构建前核对 `simulations`。
+- **Developer tools → Debug tools** 独立可选。需要在开发环境手动触发模拟购买、恢复订单或同步进度时，再勾选 `debug`。关闭调试工具仍会执行已启用的模拟登录和订单恢复。
 
 ## 读懂结果
 
@@ -34,6 +35,8 @@
 4. 关闭平台副本，在主工程执行 **HCGF → Sync to Target Platforms**。加入内购或云存档时，验证旧档归属、迁移与订单恢复。模拟服务只供开发。若希望另建一个混合变现副本，参阅[广告版升级](QUICKSTART.zh-CN.md)。
 
 ### 命令行与旧项目
+
+生成器 2.1 兼容旧创建命令中的 `--module audio`、`network`、`utility-ai`、`rewind`，这些内置项只计入解析结果。对 2.0 工程增装或升级时，工具沿用原依赖规则，保留原来的账户调试依赖。缺少的框架能力仍可按需增装。请保留原始 `generatorVersion`。
 
 关闭游戏主工程，在其根目录执行以下命令。第一条只预览。把第二条的 `TOKEN` 换成预览返回的 `token`，保持两次选择一致。
 

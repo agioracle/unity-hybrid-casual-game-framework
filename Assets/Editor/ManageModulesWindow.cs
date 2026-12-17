@@ -31,6 +31,7 @@ namespace Game.Editor
         private Catalog catalog;
         private Profile profile;
         private Vector2 scroll;
+        private bool showFramework;
         private Report preview;
         private string error;
         [SerializeField] private string message;
@@ -70,7 +71,14 @@ namespace Game.Editor
                 scroll = EditorGUILayout.BeginScrollView(scroll);
                 if (preview == null)
                 {
-                    foreach (var group in catalog.modules.Where(m => m.group != "Internal").GroupBy(m => m.group))
+                    bool Included(Module item) => item.group == "Required" ||
+                        (item.group == "Included" && profile.resolvedModules.Contains(item.id));
+                    showFramework = EditorGUILayout.Foldout(showFramework, "Included framework", true);
+                    if (showFramework)
+                        EditorGUILayout.LabelField(string.Join(" · ", catalog.modules.Where(Included).Select(m => m.title)),
+                            EditorStyles.wordWrappedLabel);
+                    foreach (var group in catalog.modules.Where(m => m.group != "Internal" && !Included(m))
+                                 .GroupBy(m => m.group == "Included" ? "Available framework additions" : m.group))
                     {
                         EditorGUILayout.Space(5);
                         EditorGUILayout.LabelField(group.Key, EditorStyles.boldLabel);

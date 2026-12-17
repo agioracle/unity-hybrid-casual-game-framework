@@ -87,7 +87,7 @@ class ManageModulesTests(unittest.TestCase):
         self.assertEqual([], result['created'])
         self.assertEqual(sorted([PROFILE, 'Assets/Game/Bootstrap/SelectionInstaller.cs',
                                  'Assets/Game/Tests/PlayMode/StarterPlayTests.cs']), result['updated'])
-        self.apply('economy', 'rewind', 'utility-ai')
+        self.apply('economy')
         after = self.snapshot()
         for name, digest in before.items():
             if name not in result['updated'] and not name.endswith('.asmdef'):
@@ -131,12 +131,40 @@ class ManageModulesTests(unittest.TestCase):
         installer = self.game / 'Assets/Game/Bootstrap/DevelopmentAccountInstaller.cs'
         self.assertIn('new CloudSaveInstaller', installer.read_text())
 
+    def test_debug_is_optional_and_can_be_added_after_store_and_cloud(self):
+        self.create('iap', 'cloud', config='none')
+        scripts = self.game / 'Assets/Game/Bootstrap'
+        account = scripts / 'DevelopmentAccountInstaller.cs'
+        store = scripts / 'DevelopmentStoreInstaller.cs'
+        self.assertFalse((self.game / KITS / 'Debug').exists())
+        for path in (account, store):
+            self.assertNotIn('Debug', path.read_text())
+        self.assertIn('await RunAsync(false, ct)', store.read_text())
+        self.assertIn('await _accounts.LoginAsync(ct)', account.read_text())
+        self.apply('debug')
+        self.assertIn('Sync test progress', account.read_text())
+        self.assertIn('Restore test orders', store.read_text())
+        with self.assertRaisesRegex(ValueError, 'not installed'):
+            manage(self.game, ['audio'])
+
+    def test_legacy_account_preserves_debug_and_its_cloud_dependency(self):
+        old = project_plan('game.test', ['account'], 'Shared', version='2.0')
+        self.assertEqual(['Debug'], old['kits'])
+        generate(self.game, old)
+        self.assertEqual(['cloud', 'network'], self.apply('cloud')['added'])
+        self.assertEqual(project_plan('game.test', ['account', 'cloud'], 'Shared', version='2.0'),
+                         json.loads((self.game / PROFILE).read_bytes()))
+
     def test_external_cli_for_previous_game_and_missing_registration(self):
-        self.create()
+        generate(self.game, project_plan('game.test', [], 'Shared', version='2.0'))
         (self.game / 'Assets/Editor/ManageModulesWindow.cs').unlink()
         cmd = [sys.executable, str(ROOT / 'Tools/manage_modules.py'), '--project', str(self.game), '--add', 'audio']
         report = json.loads(subprocess.check_output(cmd))
         subprocess.check_output(cmd + ['--apply', report['token']])
+        legacy = json.loads((self.game / PROFILE).read_bytes())
+        self.assertEqual('2.0', legacy['generatorVersion'])
+        self.assertIn('audio', legacy['resolvedModules'])
+        self.assertFalse({'network', 'utility-ai', 'rewind'} & set(legacy['resolvedModules']))
         scope = self.game / 'Assets/Game/Bootstrap/GameLifetimeScope.cs'
         scope.write_text(scope.read_text().replace('InstallSelection(builder);', '// custom'))
         with self.assertRaisesRegex(ValueError, 'InstallSelection'):

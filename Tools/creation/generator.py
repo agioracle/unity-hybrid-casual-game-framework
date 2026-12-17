@@ -222,6 +222,9 @@ def module_scripts(profile):
     }
     for name in template_names(profile):
         template = (TEMPLATES / (name + '.cs.in')).read_text()
+        debug = 'debug' in modules and (name != 'DevelopmentAccountInstaller'
+                                        or 'cloud' in modules or profile['generatorVersion'] == '2.0')
+        template = re.sub(r'@DEBUG@(.*?)@ENDDEBUG@', r'\1' if debug else '', template, flags=re.S)
         cloud = '            new CloudSaveInstaller(backend).Install(builder);' if 'cloud' in modules else ''
         folder = EDITOR / 'Platforms' if name == 'ApplyTarget' else GAME / 'Bootstrap'
         scripts[folder / (name + '.cs')] = template.replace('@CLOUD@', cloud).replace(
@@ -335,7 +338,7 @@ def generate(destination, profile, token=None):
     require_current_profile(profile)
     target = new_folder(destination)
     current = project_plan(profile['gameId'], profile['requestedModules'], profile['platform'],
-                           profile['configSource'], profile['displayName'])
+                           profile['configSource'], profile['displayName'], profile['generatorVersion'])
     if current != profile:
         raise ValueError('Unknown template version or changed profile')
     expected = preview(profile, target)['token']

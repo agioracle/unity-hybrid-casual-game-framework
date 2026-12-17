@@ -8,8 +8,8 @@ using HCGF.Core.Identity;
 using HCGF.Core.Lifecycle;
 using HCGF.Core.Storage;
 using HCGF.Save;
-using HCGF.Template.DebugTools;
-using UnityEngine;
+@DEBUG@using HCGF.Template.DebugTools;
+@ENDDEBUG@using UnityEngine;
 using VContainer;
 using VContainer.Unity;
 
@@ -36,13 +36,13 @@ namespace Game.Bootstrap
         private readonly AccountSessionCoordinator _accounts;
         private readonly AccountMigrationCoordinator _migration;
         private readonly DevelopmentAccount _backend;
-        private readonly IDebugCommandRegistry _debug;
+@DEBUG@        private readonly IDebugCommandRegistry _debug;
         private readonly System.Collections.Generic.IEnumerable<ICloudSaveCoordinator> _cloud;
-
+@ENDDEBUG@
         [UnityEngine.Scripting.Preserve]
         public DevelopmentLogin(IPlayerSession session, ISaveService save, AccountSessionCoordinator accounts,
-            AccountMigrationCoordinator migration, DevelopmentAccount backend, ISaveSnapshotStore store,
-            IDebugCommandRegistry debug, System.Collections.Generic.IEnumerable<ICloudSaveCoordinator> cloud)
+            AccountMigrationCoordinator migration, DevelopmentAccount backend, ISaveSnapshotStore store@DEBUG@,
+            IDebugCommandRegistry debug, System.Collections.Generic.IEnumerable<ICloudSaveCoordinator> cloud@ENDDEBUG@)
         {
             _session = session;
             _save = save;
@@ -50,9 +50,9 @@ namespace Game.Bootstrap
             _migration = migration;
             _backend = backend;
             _backend.Store = store;
-            _debug = debug;
+@DEBUG@            _debug = debug;
             _cloud = cloud;
-        }
+@ENDDEBUG@        }
 
         public int Order => BootOrder.Services;
         public string Description => "Connecting local test account";
@@ -77,17 +77,17 @@ namespace Game.Bootstrap
             }
             var login = await _accounts.LoginAsync(ct);
             if (!login.Succeeded) throw new InvalidOperationException("Test login failed: " + login.Reason);
-            foreach (var cloud in _cloud)
+@DEBUG@            foreach (var cloud in _cloud)
                 _debug.Register("Simulation", "Sync test progress", () => SyncAsync(cloud).Forget());
-            progress?.Report(1);
+@ENDDEBUG@            progress?.Report(1);
         }
-
+@DEBUG@
         private async UniTask SyncAsync(ICloudSaveCoordinator cloud)
         {
             var result = await cloud.SyncAsync(_accounts.CaptureRequest());
             Log.Info("Simulation", "Cloud sync: " + result.Status);
         }
-    }
+@ENDDEBUG@    }
 
     internal sealed class DevelopmentAccount : IAccountAuthenticator, IAccountMigrationTransport, ICloudSaveTransport
     {

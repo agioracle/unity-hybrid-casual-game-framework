@@ -6,7 +6,7 @@ The composition root selects the services. Each feature receives the interfaces 
 
 ## Composition and lifetime
 
-`MinimalFrameworkLifetimeScope` in `HCGF.Bootstrap` is the explicit composition option. `FrameworkLifetimeScope` and `FrameworkSettings` require the `HCGF.Bootstrap.Preset` assembly. The starter registers base services in `InstallFrameworkModules`. Its `ConfigureGame` override calls `InstallSelection` to register the selected modules. Do not infer availability from preset defaults. When trimming physically, remove preset-dependent editor, test and sample consumers too.
+`MinimalFrameworkLifetimeScope` in `HCGF.Bootstrap` is the explicit composition option. `FrameworkLifetimeScope` and `FrameworkSettings` require the `HCGF.Bootstrap.Preset` assembly. The starter registers base services in `InstallFrameworkModules`. Its `ConfigureGame` override calls `InstallSelection` to register the resolved services. In generator 2.1 this includes Audio and HTTP even with an empty feature selection. Utility AI and Rewind require assembly references only. Do not infer availability from preset defaults. When trimming physically, remove preset-dependent editor, test and sample consumers too.
 
 Override `ConfigureGame`. Register one `IGameEntry` and install the dependencies before you use each service. Use VContainer for root services, models, boot steps, states and presenters. Keep the builder and resolver in the composition root. For deferred creation, use a typed factory or registry.
 

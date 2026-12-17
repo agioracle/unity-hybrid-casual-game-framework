@@ -70,6 +70,31 @@ namespace Game.Tests.PlayMode
 #endif
 
         [UnityTest]
+        public IEnumerator Audio_OnlyAllocatesVoicesOnPlaybackAndReleasesThem() => UniTask.ToCoroutine(async () =>
+        {
+            var root = (await BootStarterAsync()).Container;
+            var audio = new AudioService(root.Resolve<IAssetService>(), Storage, root.Resolve<IEventBus>());
+            var initial = Object.FindObjectsOfType<AudioSource>().Length;
+            try
+            {
+                audio.Initialize();
+                audio.SfxEnabled = true;
+                audio.StopMusic();
+                await audio.PreloadSfxAsync("Audio/Sfx/reward");
+                Assert.AreEqual(initial, Object.FindObjectsOfType<AudioSource>().Length);
+                audio.PlaySfx("Audio/Sfx/reward");
+                var playing = Object.FindObjectsOfType<AudioSource>().Length;
+                Assert.Greater(playing, initial);
+                audio.ReleaseSfxCache();
+                await audio.PreloadSfxAsync("Audio/Sfx/reward");
+                audio.PlaySfx("Audio/Sfx/reward");
+                Assert.AreEqual(playing, Object.FindObjectsOfType<AudioSource>().Length);
+            }
+            finally { await audio.DrainAsync(); }
+            Assert.AreEqual(initial, Object.FindObjectsOfType<AudioSource>().Length);
+        });
+
+        [UnityTest]
         public IEnumerator Home_RestartRestoresBalanceAndReleasesRuntimeAssets() => UniTask.ToCoroutine(async () =>
         {
             var first = await BootStarterAsync();

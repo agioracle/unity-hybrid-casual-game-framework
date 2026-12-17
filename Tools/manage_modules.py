@@ -38,7 +38,7 @@ def additions(old, requested):
         raise ValueError('Expected a Shared main project.')
 
     def resolve(keys):
-        return project_plan(old['gameId'], keys, 'Shared', old['configSource'], old['displayName'])
+        return project_plan(old['gameId'], keys, 'Shared', old['configSource'], old['displayName'], old['generatorVersion'])
 
     if resolve(old['requestedModules']) != old:
         raise ValueError('Profile differs from the generator. Check the framework version and game-profile.json.')

@@ -19,6 +19,7 @@ HCGF 使用 Unity **2022.3.62f3**，支持 Android、iOS、微信小游戏和抖
 ## 从这里开始
 
 - [首次运行](Docs/QUICKSTART.zh-CN.md)带你建项、修改首屏文字、创建平台副本并预览升级。[模块选择](Docs/INTRODUCTION.zh-CN.md)说明每个选项实际安装的能力。
+- Create Game 第二步 **Features** 只需选择可选功能。新工程已包含 Audio、HTTP、Utility AI 和 Rewind。账户、云存档、内购和调试工具按需安装。
 - 初始化后需要新增功能时，在游戏主工程打开 **HCGF → Manage Modules**，按[增量安装指南](Docs/INTRODUCTION.zh-CN.md)预览并应用变更。
 - 跟随[功能开发实战](Docs/FEATURE_COOKBOOK.zh-CN.md)制作计分界面，配合查阅[目录规范](Docs/PROJECT_STRUCTURE.zh-CN.md)、[配置管线](Docs/CONFIG_PIPELINE.zh-CN.md)与[资源管理](Docs/ASSET_AND_YOOASSET_GUIDE.zh-CN.md)。
 - [架构设计](Docs/ARCHITECTURE.zh-CN.md)说明启动、状态、存档和交易边界。开发时可对照 [API 速查](Docs/CHEATSHEET.zh-CN.md)。

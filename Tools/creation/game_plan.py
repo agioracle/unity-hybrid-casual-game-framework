@@ -44,7 +44,7 @@ def resolve_modules(rows, requested, config):
     modules = {m['id']: m for m in rows}
     if len(modules) != len(rows):
         raise ValueError('Duplicate module ID')
-    fixed = [k for k, m in modules.items() if m['group'] == 'Required']
+    fixed = [k for k, m in modules.items() if m['group'] in ('Required', 'Included')]
     for key in requested:
         if key not in modules or modules[key]['group'] in ('Required', 'Internal'):
             raise ValueError('Unknown or non-selectable module: ' + key)
@@ -107,16 +107,16 @@ def resolve_assemblies(rows):
 
 
 SCHEMA_VERSION = 2
-GENERATOR_VERSION = '2.0'
+GENERATOR_VERSION = '2.1'
 
 
 def require_current_profile(profile):
     if (not isinstance(profile, dict) or profile.get('schemaVersion') != SCHEMA_VERSION
-            or profile.get('generatorVersion') != GENERATOR_VERSION):
+            or profile.get('generatorVersion') not in ('2.0', GENERATOR_VERSION)):
         raise ValueError('Expected a current Create Game profile.')
 
 
-def project_plan(game_id, requested=(), platform='Android', config='json', name=None):
+def project_plan(game_id, requested=(), platform='Android', config='json', name=None, version=GENERATOR_VERSION):
     if not re.fullmatch(r'[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+', game_id) or len(game_id) > 96:
         raise ValueError('Use a permanent lowercase ID such as com.studio.game')
     if (platform != 'Shared' and platform not in TARGETS) or config not in ('none', 'json', 'excel'):
@@ -125,13 +125,27 @@ def project_plan(game_id, requested=(), platform='Android', config='json', name=
     if not name or len(name) > 80 or re.search(r'[\x00-\x1f/\\:*?"<>|]', name):
         raise ValueError('Enter a valid display name (1–80 characters)')
     rows = json.loads(CATALOG.read_text())['modules']
+    if version == '2.0':
+        # Rebuild the original graph for additive installs and byte-for-byte upgrade checks.
+        for row in rows:
+            if row['group'] == 'Included':
+                row['group'] = 'Advanced'
+            if row['id'] == 'account':
+                row['requires'] = ['debug']
+            if row['id'] == 'cloud':
+                row['requires'] = ['account', 'network']
+    elif version == GENERATOR_VERSION:
+        # Accept older CLI invocations without recording built-ins as user choices.
+        requested = set(requested) - {m['id'] for m in rows if m['group'] == 'Included'}
+    else:
+        raise ValueError('Unsupported generator version')
     requested = sorted(set(requested))
     items, reasons = resolve_modules(rows, requested, config)
     direct, assemblies, kits = resolve_assemblies(items)
     resolved = [m['id'] for m in items]
     automatic = [m['title'] + ' ← ' + ', '.join(reasons.get(m['id'], ['configuration']))
-                 for m in items if m['id'] not in requested and m['group'] != 'Required']
-    return dict(schemaVersion=SCHEMA_VERSION, generatorVersion=GENERATOR_VERSION, unity='2022.3.62f3', gameId=game_id,
+                 for m in items if m['id'] not in requested and m['group'] not in ('Required', 'Included')]
+    return dict(schemaVersion=SCHEMA_VERSION, generatorVersion=version, unity='2022.3.62f3', gameId=game_id,
                 displayName=name, platform=platform, platformNote=PLATFORM_NOTES.get(platform, ''),
                 configSource=config, requestedModules=requested,
                 resolvedModules=resolved, dependencies=automatic, kits=kits, directAssemblies=direct,

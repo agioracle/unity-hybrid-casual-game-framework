@@ -31,7 +31,7 @@ namespace HCGF.Audio
 
     /// <summary>
     /// AudioSource-based implementation: one music source + a fixed round-robin pool of SFX sources
-    /// (no AudioSource creation at runtime), per-clip rate limiting to avoid "coin spam" clipping/CPU spikes,
+    /// (allocated together on first playback), per-clip rate limiting to avoid "coin spam" clipping/CPU spikes,
     /// automatic muting on app pause and ad playback.
     /// <para>Mini games: WeChat/Douyin can provide an InnerAudioContext-based implementation of this interface
     /// for lower latency and memory; register it from the platform installer.</para>
@@ -97,8 +97,9 @@ namespace HCGF.Audio
             }
         }
 
-        public void Initialize()
+        private void EnsureSources()
         {
+            if (_root != null) return;
             _root = new GameObject("[HCGF.Audio]");
             if (Application.isPlaying) Object.DontDestroyOnLoad(_root);
 
@@ -113,9 +114,13 @@ namespace HCGF.Audio
                 _sfx[i].playOnAwake = false;
             }
 
+            _music.mute = !_musicEnabled;
+        }
+
+        public void Initialize()
+        {
             _musicEnabled = _storage.GetInt(MusicKey, 1) == 1;
             _sfxEnabled = _storage.GetInt(SfxKey, 1) == 1;
-            _music.mute = !_musicEnabled;
 
             _subscriptions.Add(_bus.Subscribe<AudioInterruptEvent>(e =>
             {
@@ -145,6 +150,7 @@ namespace HCGF.Audio
             {
                 lease = await _assets.LoadAsync<AudioClip>(location, ct);
                 ct.ThrowIfCancellationRequested();
+                EnsureSources();
                 if (_music.isPlaying) await FadeAsync(_music, _music.volume, 0f, fadeSeconds, ct);
                 ct.ThrowIfCancellationRequested();
                 _music.Stop();
@@ -195,7 +201,7 @@ namespace HCGF.Audio
 
         public void PlaySfx(string location, float volume = 1f, float pitch = 1f)
         {
-            if (_stopping || !_sfxEnabled || _sfx == null) return;
+            if (_stopping || !_sfxEnabled) return;
 
             var now = Time.unscaledTime;
             if (_lastPlayed.TryGetValue(location, out var last) && now - last < MinSameClipInterval) return;
@@ -279,6 +285,7 @@ namespace HCGF.Audio
 
         private void PlayOnVoice(AudioClip clip, float volume, float pitch)
         {
+            EnsureSources();
             // Prefer an idle AudioSource first so pitch changes on a new SFX never warp a playing one;
             // fall back to round-robin voice stealing only when all voices are busy.
             AudioSource selected = null;
