@@ -141,10 +141,6 @@ def sync(target, root=ROOT, recover=False):
             raise ValueError('Source changed during staging. Sync again.')
         platform_overlay(stage, target, None if first else project)
         managed = inventory(stage, SHARED)
-        # Older Douyin SDKs created the Editor folder before it was shared. Keep their folder GUID local.
-        if target == 'Douyin' and not first and 'Assets/Editor.meta' not in old and (
-                checked(project, STARK_SETTINGS).is_file() and checked(project, 'Assets/Editor.meta').is_file()):
-            managed.pop('Assets/Editor.meta', None)
         state = dict(version=1, target=target, managed=managed)
         (stage / MARKER).write_text(json.dumps(state, sort_keys=True, indent=2) + '\n')
         backup = None

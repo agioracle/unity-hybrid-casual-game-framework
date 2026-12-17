@@ -17,7 +17,7 @@ Record the game, target platform, build configuration and installed capabilities
 | WeChat | WebGL, `Assets/WX-WASM-SDK-V2`, `Wx.asmdef` | Check the WeChat profile and SDK detection, then export and open in WeChat tools. |
 | Douyin | WebGL, `Packages/com.bytedance.starksdk`, `TTSDK.asmdef` | Check the Douyin profile, local Stark settings and SDK detection. Inspect the export in Douyin tools. |
 
-The [profile code](../Packages/com.hcgf.framework/Editor/PlatformBuildMenu.cs) selects `HCGF_WECHAT_MINIGAME` or `HCGF_DOUYIN_MINIGAME`. The corresponding `HCGF_WECHAT_SDK_INSTALLED` or `HCGF_DOUYIN_SDK_INSTALLED` follows SDK detection. Investigate missing assemblies instead of forcing defines. Douyin copies use `Newtonsoft.Json` 3.2.1. The copier omits the separate UnityTools package for TTSDK 6.2.0 and later. Keep `StarkBuilderSetting.asset` and its .meta local.
+The [profile code](../Packages/com.hcgf.framework/Editor/PlatformBuildMenu.cs) selects `HCGF_WECHAT_MINIGAME` or `HCGF_DOUYIN_MINIGAME`. The corresponding `HCGF_WECHAT_SDK_INSTALLED` or `HCGF_DOUYIN_SDK_INSTALLED` follows SDK detection. Investigate missing assemblies instead of forcing defines. Douyin copies use `Newtonsoft.Json` 3.2.1. The copier omits the separate UnityTools package for TTSDK 6.2.0 and later. Keep `StarkBuilderSetting.asset` and its .meta local. The main project supplies `Assets/Editor.meta`. Sync stops on a conflict with an unmanaged local copy.
 
 Mini-games use High managed stripping, engine stripping and single-threaded WebGL. They use `ExplicitlyThrownExceptionsOnly` and 256 MB of initial memory. The build disables Unity compression and data caching. Keep Unity callbacks on the PlayerLoop.
 

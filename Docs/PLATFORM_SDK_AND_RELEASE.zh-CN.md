@@ -17,7 +17,7 @@
 | 微信 | WebGL、`Assets/WX-WASM-SDK-V2`、`Wx.asmdef` | 核对微信配置和 SDK 检测，导出后在微信开发者工具打开。 |
 | 抖音 | WebGL、`Packages/com.bytedance.starksdk`、`TTSDK.asmdef` | 核对抖音配置、本地 Stark 设置和 SDK 检测，在抖音开发者工具检查产物。 |
 
-[平台代码](../Packages/com.hcgf.framework/Editor/PlatformBuildMenu.cs) 选择 `HCGF_WECHAT_MINIGAME` 或 `HCGF_DOUYIN_MINIGAME`，对应 `HCGF_WECHAT_SDK_INSTALLED` 或 `HCGF_DOUYIN_SDK_INSTALLED` 来自 SDK 检测。缺程序集时查明原因，勿强行添加宏。抖音副本使用 `Newtonsoft.Json` 3.2.1。复制器对 TTSDK 6.2.0 及以后版本省去单独的 UnityTools 包。`StarkBuilderSetting.asset` 及 .meta 只在抖音工程保留。
+[平台代码](../Packages/com.hcgf.framework/Editor/PlatformBuildMenu.cs) 选择 `HCGF_WECHAT_MINIGAME` 或 `HCGF_DOUYIN_MINIGAME`，对应 `HCGF_WECHAT_SDK_INSTALLED` 或 `HCGF_DOUYIN_SDK_INSTALLED` 来自 SDK 检测。缺程序集时查明原因，勿强行添加宏。抖音副本使用 `Newtonsoft.Json` 3.2.1。复制器对 TTSDK 6.2.0 及以后版本省去单独的 UnityTools 包。`StarkBuilderSetting.asset` 及 .meta 只在抖音工程保留。父目录的 `Assets/Editor.meta` 由主工程同步。若与未托管的本地文件冲突，同步会停止。
 
 小游戏使用 High 级别的托管代码裁剪，启用引擎裁剪和单线程 WebGL。异常支持设为 `ExplicitlyThrownExceptionsOnly`，初始内存为 256 MB。构建时关闭 Unity 压缩和数据缓存。Unity 回调在 PlayerLoop 上执行。
 

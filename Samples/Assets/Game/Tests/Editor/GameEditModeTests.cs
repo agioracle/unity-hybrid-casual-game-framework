@@ -345,18 +345,25 @@ namespace Game.Tests
         }
 
         [Test]
-        public void ProgressionModel_MigratesVersion1SaveToVersion2BestWinStreak()
+        public void ProgressionModel_ExplicitImportMigratesBestWinStreakAndSurvivesRestart()
         {
             var storage = new InMemoryKeyValueStorage();
             var serializer = new JsonUtilitySerializer();
             storage.SetString("game.progression", "{\"version\":1,\"currentLevel\":4,\"highestUnlockedLevel\":4,\"winStreak\":3}");
 
-            var model = new ProgressionModel();
-            model.Load(storage, serializer);
-
-            Assert.AreEqual(4, model.CurrentLevel.CurrentValue);
-            Assert.AreEqual(3, model.WinStreak.CurrentValue);
-            Assert.AreEqual(3, model.BestWinStreak);
+            foreach (var firstLoad in new[] { true, false })
+            {
+                using var model = new ProgressionModel();
+                using var save = new SaveService(storage, serializer, new EventBus(),
+                    new SaveSettings { autoSaveInterval = 0, importUnscopedGuestSaves = firstLoad },
+                    storage, new TestPlayerSession());
+                save.Register(model);
+                save.LoadAll();
+                Assert.AreEqual(4, model.CurrentLevel.CurrentValue);
+                Assert.AreEqual(3, model.WinStreak.CurrentValue);
+                Assert.AreEqual(3, model.BestWinStreak);
+                if (firstLoad) storage.SetString(model.SaveKey, "unrelated");
+            }
         }
 
         [Test]

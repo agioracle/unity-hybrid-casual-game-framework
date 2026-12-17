@@ -16,7 +16,7 @@
 
 ## 解析器如何装配
 
-- 新工程在 **Features → Included framework** 汇总展示启动、平台、本地会话、存档、资源与对象池、安全区 UI、Audio、HTTP、Utility AI 和 Rewind。这些能力随工程提供，无需勾选。
+- 新工程在 **Features → Included framework** 汇总展示启动、平台、本地会话、存档、资源与对象池、安全区 UI、Audio、HTTP、Utility AI 和 Rewind。这些能力随工程提供。命令行只接受可选模块，传入内置模块会报错。
 - 可直接注入 `IAudioService` 和 `IHttpService`。播放前先向资源服务注册音频地址。HTTP 等到游戏发起请求才联网。`Game.Features` 可直接使用 Utility AI 和 Rewind，由游戏构造评分输入与时间线帧。
 - JSON 和 Excel 默认启用表格与翻译。**Local services** 可改选 **Tables Only**（`--module tables`）或 **Localization Only**（`--module localization`）。可在 Manage Modules 增装另一项。None 关闭两项，仍生成 Game.Core。
 - **Online services → Remote Config** 默认关闭，三种配置源都能单独选用。创建时用 `--module remote`，以后可在 **Manage Modules** 中勾选，或用 `--add remote` 预览增装。无需账号。内置实现只保存内存覆盖值，默认不发起请求。

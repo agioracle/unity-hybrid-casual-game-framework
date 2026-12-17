@@ -23,6 +23,9 @@ namespace HCGF.Save
 
         [UnityEngine.Tooltip("Project-specific HMAC salt. Override per game in FrameworkSettings.")]
         public string integritySalt = DefaultIntegritySalt;
+
+        /// <summary>Explicit one-time migration only. Unscoped keys have no verified player identity.</summary>
+        [NonSerialized] public bool importUnscopedGuestSaves;
     }
 
     /// <summary>Local snapshot confirmed after an ambiguous write. No remote settlement is implied.</summary>
@@ -178,8 +181,10 @@ namespace HCGF.Save
             _loading = true;
             try
             {
-                var legacyCodec = new IntegritySerializer(_serializer, _settings.integritySalt, true, true);
-                _journal = new FormatImport(_store, _owner.Scope, _legacy, legacyCodec, _serializer, _settings.integritySalt).Open(_models, !_owner.IsAuthenticated && !_owner.Scope.OwnerId.StartsWith("account:", StringComparison.Ordinal));
+                var importGuest = _settings.importUnscopedGuestSaves && !_owner.IsAuthenticated &&
+                    !_owner.Scope.OwnerId.StartsWith("account:", StringComparison.Ordinal);
+                var legacyCodec = importGuest ? new IntegritySerializer(_serializer, _settings.integritySalt, true, true) : null;
+                _journal = new FormatImport(_store, _owner.Scope, _legacy, legacyCodec, _serializer, _settings.integritySalt).Open(_models);
                 if (_journal.RecoveryRequired) throw new InvalidOperationException("A snapshot slot is damaged; reconcile before opening gameplay writes.");
                 var snapshot = _journal.Committed;
                 var prepared = new Dictionary<ISnapshotSaveable, object>();
@@ -375,8 +380,7 @@ namespace HCGF.Save
             EnsureAlive();
             if (_stagedJournal == null || _stagedScope != target)
             {
-                var codec = new IntegritySerializer(_serializer, _settings.integritySalt, true, true);
-                _stagedJournal = new FormatImport(_store, target, _legacy, codec, _serializer, _settings.integritySalt).Open(_models, false);
+                _stagedJournal = new FormatImport(_store, target, _legacy, null, _serializer, _settings.integritySalt).Open(_models);
                 _stagedScope = target;
             }
             var journal = _stagedJournal;

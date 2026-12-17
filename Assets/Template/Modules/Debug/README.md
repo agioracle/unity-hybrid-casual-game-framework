@@ -17,4 +17,4 @@ Under `UNITY_EDITOR || DEVELOPMENT_BUILD`, the installer selects `DebugCommandRe
 `GMDebugOverlay` displays FPS and memory in the upper left of the safe area. For example, `GM | 60 FPS | 42.0 MB` displays the current readings. Expand the display to see command groups.
 
 - `[System] Trigger LowMemory Trim` calls `IMemoryPressureService.TrimMemoryAsync(1)`.
-- Use a test save for `[System] Reset All Saves`. The command calls `ISaveService.DeleteAll()`. It resets eligible progress and preserves protected records.
+- Use `[System] Reset Progress` only on test saves. It calls `ResetProgress` with the current player scope and reset epoch. Protected records survive. Check recovery status if the commit is unconfirmed.

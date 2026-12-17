@@ -89,9 +89,12 @@ class ModuleProjects(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unsupported generator version'):
             project_plan('game.test', ['iap'], version='2.2')
 
-    def test_previous_cli_flags_are_idempotent(self):
-        flags = ['audio', 'network', 'utility-ai', 'rewind']
-        self.assertEqual(project_plan('game.test'), project_plan('game.test', flags))
+    def test_builtins_cannot_be_requested(self):
+        for key in ('audio', 'network', 'utility-ai', 'rewind'):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'non-selectable'):
+                project_plan('game.test', ['iap', key])
+
+    def test_account_does_not_enable_optional_kits(self):
         profile = project_plan('game.test', ['account'], config='none')
         self.assertEqual([], profile['kits'])
         self.assertNotIn('remote', profile['resolvedModules'])

@@ -10,9 +10,9 @@ namespace HCGF.Tests
 {
     public sealed partial class FrameworkEditModeTests
     {
-        private SaveService SnapshotService(MemoryKeyValueStorage storage)
+        private SaveService SnapshotService(MemoryKeyValueStorage storage, bool importGuest = false)
             => new SaveService(storage, new JsonUtilitySerializer(), new EventBus(),
-                new SaveSettings { autoSaveInterval = 0 }, storage, new TestPlayerSession());
+                new SaveSettings { autoSaveInterval = 0, importUnscopedGuestSaves = importGuest }, storage, new TestPlayerSession());
         [Serializable] private sealed class BenchData { public string text = ""; }
         private sealed class BenchModel : SaveableModel<BenchData>
         {
@@ -229,12 +229,31 @@ namespace HCGF.Tests
             Assert.AreEqual(54, restored.Score);
         }
         [Test]
+        public void SnapshotService_NewGuestIgnoresUnscopedKeysEvenWhenImportIsEnabledLater()
+        {
+            var storage = new MemoryKeyValueStorage();
+            storage.SetString("test.reactive_score", "unrelated");
+            storage.SetString("test.reactive_score.bak", "{\"score\":91}");
+            using (var model = new ReactiveScoreSaveModel())
+            using (var save = SnapshotService(storage))
+            {
+                save.Register(model); save.LoadAll();
+                Assert.AreEqual(0, model.Score.CurrentValue);
+            }
+            using var reset = new ReactiveScoreSaveModel();
+            using var restarted = SnapshotService(storage, importGuest: true);
+            restarted.Register(reset); restarted.LoadAll();
+            Assert.AreEqual(0, reset.Score.CurrentValue);
+            Assert.AreEqual("unrelated", storage.GetString(reset.SaveKey));
+        }
+
+        [Test]
         public void SnapshotService_ResetPreservesWatermarkAndLegacySourceCannotResurrect()
         {
             var storage = new MemoryKeyValueStorage(); storage.SetString("test.reactive_score", "{\"score\":91}");
             string importId;
             using (var model = new ReactiveScoreSaveModel())
-            using (var save = SnapshotService(storage))
+            using (var save = SnapshotService(storage, importGuest: true))
             {
                 save.Register(model); save.LoadAll(); Assert.AreEqual(91, model.Score.CurrentValue); importId = save.CommittedSnapshot.importId;
                 var session = new TestPlayerSession(); save.ResetProgress(session.Current.Scope, 0);

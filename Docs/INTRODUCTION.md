@@ -16,7 +16,7 @@ Preview the module selection before you write game code. The [catalog](../Tools/
 
 ## What the resolver installs
 
-- Open **Features → Included framework** to see startup, platform, local session, save, assets and pools, safe-area UI, Audio, HTTP, Utility AI and Rewind. Every new game includes them.
+- Open **Features → Included framework** to see startup, platform, local session, save, assets and pools, safe-area UI, Audio, HTTP, Utility AI and Rewind. Every new game includes them. The CLI accepts only selectable modules and rejects built-in IDs.
 - Inject `IAudioService` and `IHttpService` directly. Register audio addresses with the asset loader before playback. HTTP waits for the game to issue a request. Use Utility AI and Rewind from `Game.Features` with your own scoring inputs and timeline frames.
 - JSON and Excel default to both services. Use **Local services** to select **Tables Only** (`--module tables`) or **Localization Only** (`--module localization`). Add the other later in Manage Modules. None disables both and keeps Game.Core.
 - **Online services → Remote Config** is off by default for all three sources. Select it at creation with `--module remote` or add it later in **Manage Modules** (CLI preview with `--add remote`). No account is required. The built-in provider stores overrides in memory and makes no requests.

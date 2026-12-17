@@ -36,7 +36,7 @@ For local `PendingRecovery` with a commit ID, immediately call `await LocalSaveR
 
 ## Import and reset
 
-1. Initial import reads the primary and `.bak` keys without changing them. If the primary is missing, empty or corrupt, the importer can use a valid backup.
+1. New saves ignore unscoped keys by default. Only for a verified one-time migration, set `SaveSettings.importUnscopedGuestSaves = true` in code before the first guest load. The flag is not serialized and never enables account imports. Migration reads the primary and `.bak` keys without modifying them. If the primary is missing, empty or corrupt, the importer can use a valid backup.
 2. The importer saves a signed `Prepared` record with a fixed candidate. It writes the candidate before recording the permanent `Committed` marker. This marker prevents a second import after reset. Never restore a binary that writes the old format.
 3. Require recovery for ambiguous keys, changed sources, unreadable records or a completed import without a valid snapshot.
 

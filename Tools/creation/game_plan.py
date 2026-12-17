@@ -46,7 +46,7 @@ def resolve_modules(rows, requested, config):
         raise ValueError('Duplicate module ID')
     fixed = [k for k, m in modules.items() if m['group'] in ('Required', 'Included')]
     for key in requested:
-        if key not in modules or modules[key]['group'] in ('Required', 'Internal'):
+        if key not in modules or modules[key]['group'] in ('Required', 'Included', 'Internal'):
             raise ValueError('Unknown or non-selectable module: ' + key)
     if 'tables' in modules:
         data = set(LOCAL_DATA).intersection(requested)
@@ -165,7 +165,7 @@ def project_plan(game_id, requested=(), platform='Android', config='json', name=
     if not name or len(name) > 80 or re.search(r'[\x00-\x1f/\\:*?"<>|]', name):
         raise ValueError('Enter a valid display name (1–80 characters)')
     rows = module_catalog(version)
-    requested = sorted(set(requested) - {m['id'] for m in rows if m['group'] == 'Included'})
+    requested = sorted(set(requested))
     items, reasons = resolve_modules(rows, requested, config)
     direct, assemblies, kits = resolve_assemblies(items)
     resolved = [m['id'] for m in items]

@@ -9,7 +9,6 @@ using HCGF.Config;
 using HCGF.Core;
 using HCGF.Core.Events;
 using HCGF.Core.Lifecycle;
-using HCGF.Save;
 using HCGF.Template.DebugTools;
 using HCGF.Template.Economy;
 using HCGF.Template.Monetization;
@@ -30,7 +29,6 @@ namespace Game.Bootstrap
         private readonly IRemoteConfigService _remoteConfig;
         private readonly IEventBus _bus;
         private readonly ITimeService _time;
-        private readonly ISaveService _save;
         private readonly IToastService _toast;
         private readonly MonetizationModel _monetization;
         private readonly DynamicEnergyCapState _energyCapState;
@@ -49,7 +47,6 @@ namespace Game.Bootstrap
             IRemoteConfigService remoteConfig,
             IEventBus bus,
             ITimeService time,
-            ISaveService save,
             IToastService toast,
             MonetizationModel monetization,
             DynamicEnergyCapState energyCapState)
@@ -63,7 +60,6 @@ namespace Game.Bootstrap
             _remoteConfig = remoteConfig;
             _bus = bus;
             _time = time;
-            _save = save;
             _toast = toast;
             _monetization = monetization;
             _energyCapState = energyCapState;
@@ -98,11 +94,6 @@ namespace Game.Bootstrap
             {
                 _time.SyncServerTime(_time.UtcNowSeconds);
                 _toast.Show("Server time synced");
-            });
-            _debug.Register("System", "Reset Save", () =>
-            {
-                _save.DeleteAll();
-                _toast.Show("Save reset (restart to apply defaults)");
             });
 
             return _navigator.GoHomeAsync(cancellationToken);

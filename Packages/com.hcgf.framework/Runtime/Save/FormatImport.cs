@@ -39,7 +39,7 @@ namespace HCGF.Save
             _store = store; _scope = scope; _legacy = legacy; _legacyCodec = legacyCodec; _payloadCodec = payloadCodec;
             _integrityKey = integrityKey; _recordCodec = new IntegritySerializer(_json, integrityKey, false, false);
         }
-        internal SnapshotJournal Open(IReadOnlyList<ISnapshotSaveable> models, bool importLegacy = true)
+        internal SnapshotJournal Open(IReadOnlyList<ISnapshotSaveable> models)
         {
             var raw = _store.Read(Key);
             FormatImportRecord record = null;
@@ -61,7 +61,7 @@ namespace HCGF.Save
                 journal.Load();
                 if (journal.Committed != null || journal.RecoveryRequired)
                     throw new InvalidOperationException("Snapshot exists without its import watermark; preserve and reconcile it.");
-                record = Prepare(models, importLegacy);
+                record = Prepare(models, _legacyCodec != null);
                 Persist(record); // No candidate write or gameplay defaults are exposed until Prepared is durable.
                 journal = new SnapshotJournal(_store, _scope, _integrityKey);
             }

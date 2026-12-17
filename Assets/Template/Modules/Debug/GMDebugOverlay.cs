@@ -105,6 +105,7 @@ namespace HCGF.Template.DebugTools
     {
         private readonly DebugCommandRegistry _registry;
         private readonly HCGF.Save.ISaveService _save;
+        private readonly HCGF.Core.Identity.IPlayerSession _session;
         private readonly HCGF.Assets.IMemoryPressureService _memory;
         private readonly List<IDisposable> _builtInSubs = new List<IDisposable>(2);
         private UnityEngine.GameObject _go;
@@ -113,10 +114,12 @@ namespace HCGF.Template.DebugTools
         public GMDebugOverlay(
             DebugCommandRegistry registry,
             HCGF.Save.ISaveService save,
+            HCGF.Core.Identity.IPlayerSession session,
             HCGF.Assets.IMemoryPressureService memory)
         {
             _registry = registry;
             _save = save;
+            _session = session;
             _memory = memory;
         }
 
@@ -124,7 +127,17 @@ namespace HCGF.Template.DebugTools
         {
             _builtInSubs.Add(_registry.Register("System", "Trigger LowMemory Trim", () =>
                 Cysharp.Threading.Tasks.UniTaskExtensions.Forget(_memory.TrimMemoryAsync(1))));
-            _builtInSubs.Add(_registry.Register("System", "Reset All Saves", () => _save.DeleteAll()));
+            _builtInSubs.Add(_registry.Register("System", "Reset Progress", () =>
+            {
+                if (!_save.IsLoaded || _save.RecoveryRequired)
+                {
+                    HCGF.Core.Log.Warning("Debug", "Wait for save loading or recovery before resetting progress.");
+                    return;
+                }
+                var result = _save.ResetProgress(_session.Current.Scope, _save.CommittedSnapshot.epoch);
+                if (result.Status != HCGF.Core.Storage.SaveCommitStatus.Committed)
+                    HCGF.Core.Log.Warning("Debug", "Progress reset was not confirmed: " + result.Status);
+            }));
 
             _go = new UnityEngine.GameObject("[Template.GMDebug]");
             if (UnityEngine.Application.isPlaying) UnityEngine.Object.DontDestroyOnLoad(_go);

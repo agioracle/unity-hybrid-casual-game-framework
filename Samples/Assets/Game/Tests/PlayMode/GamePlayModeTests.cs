@@ -736,7 +736,10 @@ namespace Game.Tests.PlayMode
             Assert.IsTrue(ui.IsOpen<HomePresenter>());
 
             // Cleanup persisted test data
-            resolver.Resolve<ISaveService>().DeleteAll();
+            var progressSave = resolver.Resolve<ISaveService>();
+            var ownerScope = resolver.Resolve<HCGF.Core.Identity.IPlayerSession>().Current.Scope;
+            Assert.AreEqual(SaveCommitStatus.Committed,
+                progressSave.ResetProgress(ownerScope, progressSave.CommittedSnapshot.epoch).Status);
             var shutdown = scope.ShutdownAsync();
             var shutdownDeadline = Time.realtimeSinceStartup + 10f;
             while (!shutdown.Status.IsCompleted() && Time.realtimeSinceStartup < shutdownDeadline) yield return null;

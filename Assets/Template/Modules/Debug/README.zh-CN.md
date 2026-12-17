@@ -17,4 +17,4 @@
 `GMDebugOverlay` 在安全区左上角显示帧率和内存占用。例如，`GM | 60 FPS | 42.0 MB` 表示当前帧率为 60 FPS，内存占用为 42.0 MB。展开面板可查看命令分组。
 
 - `[System] Trigger LowMemory Trim` 调用 `IMemoryPressureService.TrimMemoryAsync(1)`。
-- 仅对测试存档执行 `[System] Reset All Saves`。该命令调用 `ISaveService.DeleteAll()`，重置允许清除的进度，保留受保护记录。
+- 仅对测试存档执行 `[System] Reset Progress`。命令使用当前玩家的存档范围和重置代次调用 `ResetProgress`，只重置允许清除的进度。提交未确认时请先检查恢复状态。

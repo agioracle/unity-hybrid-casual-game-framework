@@ -423,14 +423,15 @@ namespace HCGF.Template.Tests
                 save.SaveDirty();
                 Assert.IsNotNull(save.CommittedSnapshot);
 
-                save.DeleteAll();
+                var scope = resolver.Resolve<HCGF.Core.Identity.IPlayerSession>().Current.Scope;
+                Assert.AreEqual(SaveCommitStatus.Committed, save.ResetProgress(scope, save.CommittedSnapshot.epoch).Status);
                 Assert.AreEqual(600, inventory.Get(ItemIds.Coin));
                 Assert.AreEqual(3, inventory.Get("custom_relic"));
                 Assert.IsFalse(inventory.IsDirty);
                 Assert.IsFalse(storage.HasKey(inventory.SaveKey));
             }
 
-            Assert.IsFalse(storage.HasKey("tpl.inventory"), "Disposing SaveService after DeleteAll must not re-write deleted inventory.");
+            Assert.IsFalse(storage.HasKey("tpl.inventory"), "Progress reset must not write inventory to unscoped storage.");
         }
 
         private sealed class RecordingAnalyticsService : IAnalyticsService

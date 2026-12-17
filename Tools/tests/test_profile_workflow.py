@@ -167,7 +167,7 @@ class ProfileWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Close'):
             sync('WeChat', self.root)
 
-    def test_douyin_editor_settings_are_local_across_migration(self):
+    def test_douyin_editor_settings_stay_local_and_shared_guid_conflicts_stop_sync(self):
         from common.platform_sdk import copy_sdk_input
         from sync_profiles import STARK_SETTINGS
         self.initialize()
@@ -183,16 +183,21 @@ class ProfileWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'collides'):
             copy_sdk_input(donor, project, STARK_SETTINGS)
         (project / STARK_SETTINGS).write_text('local')
+        guid = project / 'Assets/Editor.meta'
+        for _ in range(2):
+            sync('Douyin', self.root)
+            self.assertEqual('local', (project / STARK_SETTINGS).read_text())
+            self.assertEqual('guid: original', (project / (STARK_SETTINGS + '.meta')).read_text())
+            self.assertEqual((self.root / 'Assets/Editor.meta').read_bytes(), guid.read_bytes())
         marker = project / '.hcgf-profile.json'
         state = json.loads(marker.read_text())
         del state['managed']['Assets/Editor.meta']
         marker.write_text(json.dumps(state))
-        (project / 'Assets/Editor.meta').write_text('guid: previous')
-        for _ in range(2):
+        guid.write_text('guid: local')
+        with self.assertRaisesRegex(ValueError, 'conflicts.*Editor.meta'):
             sync('Douyin', self.root)
-            self.assertEqual('local', (project / STARK_SETTINGS).read_text())
-            self.assertEqual('guid: previous', (project / 'Assets/Editor.meta').read_text())
-            self.assertTrue((project / 'Assets/Editor/Platforms/PlatformSyncWindow.cs').exists())
+        self.assertEqual('guid: local', guid.read_text())
+        self.assertEqual('local', (project / STARK_SETTINGS).read_text())
 
     def test_refuses_unknown_targets_collisions_and_mixed_sdks(self):
         (self.profiles / 'Android').mkdir(parents=True)
