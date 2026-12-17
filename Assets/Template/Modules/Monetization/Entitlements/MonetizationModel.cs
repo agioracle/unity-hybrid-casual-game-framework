@@ -7,6 +7,24 @@ using R3;
 
 namespace HCGF.Template.Monetization
 {
+    public interface IAdRewardHistory
+    {
+        ReadOnlyReactiveProperty<int> RewardedAdsWatched { get; }
+        bool HasRewardedOperation(string id);
+        void PrepareRewarded(SaveBatch batch, string id);
+    }
+
+    public interface IAdSuppressionPolicy
+    {
+        ReadOnlyReactiveProperty<bool> HasNoAds { get; }
+    }
+
+    public interface IEntitlementWriter
+    {
+        void PrepareEntitlement(SaveBatch batch, string id);
+        void PreparePurchaseCounter(SaveBatch batch);
+    }
+
     [Serializable]
     public sealed class EntitlementSettings { public string noAdsEntitlementId = "remove_ads"; }
 
@@ -56,7 +74,7 @@ namespace HCGF.Template.Monetization
     }
 
     [UnityEngine.Scripting.Preserve]
-    public sealed class MonetizationModel : SaveableModel<MonetizationSaveDto>, IDisposable, IPurchaseHistoryGuard
+    public sealed class MonetizationModel : SaveableModel<MonetizationSaveDto>, IDisposable, IPurchaseHistoryGuard, IAdRewardHistory, IAdSuppressionPolicy
     {
         private readonly EntitlementSettings _settings;
         private readonly Dictionary<string, ReactiveProperty<bool>> _entitlements = new Dictionary<string, ReactiveProperty<bool>>(StringComparer.Ordinal);

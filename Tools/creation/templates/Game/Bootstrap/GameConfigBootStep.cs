@@ -30,7 +30,10 @@ namespace Game.Bootstrap
         public static void Register(IContainerBuilder builder, ConfigManifest manifest)
         {
             builder.RegisterInstance(manifest);
-            builder.Register<GameConfigBootStep>(Lifetime.Singleton).As<IBootStep>();
+            builder.Register(r => new GameConfigBootStep(
+                r.TryResolve<IConfigService>(out var tables) ? tables : null,
+                r.TryResolve<ILocalizationService>(out var languages) ? languages : null,
+                manifest), Lifetime.Singleton).As<IBootStep>();
         }
 
         public int Order => BootOrder.Config - 1;

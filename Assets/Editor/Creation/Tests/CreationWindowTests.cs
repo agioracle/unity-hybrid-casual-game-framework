@@ -76,11 +76,12 @@ namespace Game.Tests
                 }
                 CollectionAssert.AreEquivalent(new[]
                 {
-                    "Account\n    Required by In-app purchases",
-                    "Purchase entitlements\n    Required by In-app purchases"
+                    "Account\n    Required by In-app purchases"
                 }, Dependencies("resolved"));
                 StringAssert.DoesNotContain("\"remote\"", JsonUtility.ToJson(Field("resolved").GetValue(window)));
                 choices.Clear();
+                var local = Field("localData");
+                local.SetValue(window, Enum.Parse(local.FieldType, "LocalizationOnly"));
                 choices.Add("remote");
                 choices.Add("quests");
                 yield return Run(false, false);
@@ -89,6 +90,8 @@ namespace Game.Tests
                 CollectionAssert.IsEmpty(Dependencies("preview"));
                 StringAssert.Contains("\"remote\"", preview);
                 StringAssert.Contains("quests", preview);
+                StringAssert.Contains("\"localization\"", preview);
+                StringAssert.DoesNotContain("\"tables\"", preview);
                 StringAssert.DoesNotContain("account", preview);
                 Assert.IsFalse(File.Exists(Path.Combine(root, "game-profile.json")));
             }

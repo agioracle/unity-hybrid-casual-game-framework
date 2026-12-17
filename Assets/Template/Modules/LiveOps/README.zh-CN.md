@@ -4,6 +4,8 @@
 
 每日签到和任务可独立安装，也可同时安装。奖励、进度规则与界面放在 `Assets/Game/`。活动套件不依赖经济或 UI 套件。
 
+2.3 只复制所选的 `CheckIn/` 或 `Quests/` 子目录。二者共用原程序集和换日算法。增装前检查同名文件和 GUID 冲突。
+
 ## 设置换日时间
 
 `DayKeyUtility.GetDayIndex(utcNowSeconds, utcOffsetHours, resetHourOfDay)` 根据时区与重置时间计算日期编号。例如，在 `UTC+8` 时区每天 `05:00` 重置。应用恢复时，`AppPauseEvent(false)` 触发换日检查。

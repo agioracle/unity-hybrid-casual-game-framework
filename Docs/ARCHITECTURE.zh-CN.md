@@ -4,6 +4,8 @@
 
 装配入口决定要安装哪些服务。各功能通过构造函数接收所需的接口。最小游戏的注册方式见[启动工程的作用域](../Tools/creation/templates/Game/Bootstrap/GameLifetimeScope.cs)。导航、模拟服务和套件的注册方式见[示例工程的作用域](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs)。
 
+[2.3 模块拆分方案](MODULES_23.zh-CN.md)说明各阶段、兼容边界与验证方式。
+
 ## 装配与生命周期
 
 `HCGF.Bootstrap` 的 `MinimalFrameworkLifetimeScope` 用于显式选装。`FrameworkLifetimeScope` 和 `FrameworkSettings` 依赖 `HCGF.Bootstrap.Preset` 程序集。启动工程在 `InstallFrameworkModules` 中注册基础服务，重写 `ConfigureGame` 并在其中调用 `InstallSelection` 注册解析后的服务。从生成器 2.1 起，即使没有勾选可选功能，也会在这里注册 Audio 和 HTTP。Utility AI 和 Rewind 只需程序集引用。判断可用性要看实际注册。物理裁剪时同时处理依赖预设的编辑器、测试和示例代码。

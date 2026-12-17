@@ -33,6 +33,8 @@ namespace HCGF.Tests
             using var root = builder.Build();
             Assert.IsFalse(root.TryResolve<IRemoteConfigService>(out _));
             Assert.IsNotNull(root.Resolve<IMonetizationService>());
+            Assert.IsFalse(root.TryResolve<IEntitlementWriter>(out _));
+            Assert.AreSame(root.Resolve<MonetizationModel>(), root.Resolve<IAdRewardHistory>());
             root.Resolve<IShutdownCoordinator>().ShutdownAsync().GetAwaiter().GetResult();
         }
 

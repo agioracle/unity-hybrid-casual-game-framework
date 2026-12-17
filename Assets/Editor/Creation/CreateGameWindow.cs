@@ -31,6 +31,8 @@ namespace Game.Editor
         }
 
         private enum Source { JSON, Excel, None }
+        private enum LocalData { TablesAndLocalization, TablesOnly, LocalizationOnly }
+        [SerializeField] private LocalData localData;
         [SerializeField] private Source config;
         [SerializeField] private string gameName, gameId = "com.studio.mygame";
         [SerializeField] private List<string> selected = new List<string>();
@@ -144,7 +146,10 @@ namespace Game.Editor
         {
             var previous = config;
             config = (Source)EditorGUILayout.EnumPopup("Configuration", config);
-            if (config != previous) Run(false, true);
+            var previousData = localData;
+            if (config != Source.None)
+                localData = (LocalData)EditorGUILayout.EnumPopup("Local services", localData);
+            if (config != previous || previousData != localData) Run(false, true);
             if (config == Source.Excel)
                 EditorGUILayout.HelpBox("Excel / Luban requires openpyxl 3.1.5 and .NET 10. Set HCGF_DOTNET if needed.", MessageType.Info);
             showFramework = EditorGUILayout.Foldout(showFramework, "Included framework", true);
@@ -152,7 +157,8 @@ namespace Game.Editor
                 EditorGUILayout.LabelField(string.Join(" · ", catalog.modules
                     .Where(m => m.group == "Required" || m.group == "Included").Select(m => m.title)), EditorStyles.wordWrappedLabel);
             foreach (var group in catalog.modules.Where(m => m.group != "Internal" && m.group != "Required"
-                                                            && m.group != "Included").GroupBy(m => m.group))
+                                                            && m.group != "Included"
+                                                            && m.group != "Local data").GroupBy(m => m.group))
             {
                 EditorGUILayout.Space(6);
                 EditorGUILayout.LabelField(group.Key, EditorStyles.boldLabel);
@@ -194,6 +200,8 @@ namespace Game.Editor
             EditorGUILayout.LabelField(gameName + "  ·  " + gameId + "  ·  " + config, EditorStyles.boldLabel);
             EditorGUILayout.LabelField(preview.output, EditorStyles.wordWrappedLabel);
             EditorGUILayout.HelpBox("This updates the current project. Unselected starter kits are removed from Assets. Original files are backed up under .hcgf. Unity will recompile.", MessageType.Warning);
+            if (config != Source.None)
+                EditorGUILayout.LabelField("Local services", ObjectNames.NicifyVariableName(localData.ToString()));
             DrawList("Platform copies", targets.Select(t => "IsolatedProjects/Profiles/" + t).ToArray());
             DrawList("Your selection", catalog.modules.Where(m => selected.Contains(m.id)).Select(m => m.title).ToArray());
             DrawDependencies(preview);
@@ -221,10 +229,13 @@ namespace Game.Editor
             error = null;
             try
             {
+                var modules = new List<string>(selected);
+                if (config != Source.None && localData != LocalData.TablesAndLocalization)
+                    modules.Add(localData == LocalData.TablesOnly ? "tables" : "localization");
                 var request = new Request
                 {
                     name = gameName.Trim(), id = gameId, config = config.ToString().ToLowerInvariant(),
-                    modules = selected.ToArray(), targets = targets.ToArray(), token = preview?.token
+                    modules = modules.ToArray(), targets = targets.ToArray(), token = preview?.token
                 };
                 var python = Environment.GetEnvironmentVariable("HCGF_PYTHON") ??
                     (File.Exists("/opt/homebrew/bin/python3") ? "/opt/homebrew/bin/python3" : "python3");

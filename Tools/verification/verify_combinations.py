@@ -14,6 +14,7 @@ from verification.common.workspace import workspace
 
 RUNTIME = ROOT / 'Packages/com.hcgf.framework/Runtime'
 PROFILES = {
+    'LocalConfig': ('Config', 'HCGF.Config.Remote', ('ConfigInstaller', 'ConfigService', 'RemoteConfigAndLocalization')),
     'RemoteConfig': ('Config', 'HCGF.Assets', ('RemoteConfig',)),
     'CustomAssets': ('Assets', 'YooAsset', (
         'AssetServicesInstaller', 'AssetSettings', 'GameObjectPool', 'IAssetService',
@@ -35,6 +36,8 @@ def create_trimmed(profile, destination):
     destination.mkdir(parents=True, exist_ok=False)
     for file in files:
         shutil.copy2(source / file, destination / file)
+    if profile == 'RemoteConfig':
+        copy_tree(source / 'Remote', destination / 'Remote')
     (destination / assembly).write_text(json.dumps(spec, indent=2) + '\n')
 
 CASES = {
@@ -43,6 +46,7 @@ CASES = {
     'simulation': (['Core', 'Bootstrap', 'UtilityAI', 'Rewind'], [], []),
     'core': (['Core', 'Bootstrap'], [], []),
     'iaa': (['Core', 'Bootstrap', 'Session', 'Save', 'Platform', 'RemoteConfig'], ['Monetization'], ['SaveFixture', 'IaaTests', 'RunnerTests']),
+    'local-config': (['Core', 'Bootstrap', 'CustomAssets', 'LocalConfig'], [], ['LocalConfigTests']),
     'custom-assets': (['Core', 'Bootstrap', 'CustomAssets'], [], ['CustomAssetsTests']),
     'merge': (['Core', 'Bootstrap', 'Session', 'Save'], [], ['SaveFixture', 'MergeTests']),
     'iap': (['Core', 'Bootstrap', 'Session', 'Save', 'Purchases'], ['Monetization/Entitlements'], ['SaveFixture', 'IapTests']),
@@ -86,8 +90,8 @@ def prepare(name, directory, modules, kits, fixtures):
     if needs_r3:
         for package in DLL_PACKAGES: copy_tree(ROOT / 'Assets/Packages' / package, project / 'Assets/Packages' / package)
     for module in modules:
-        if module in ('RemoteConfig', 'CustomAssets'):
-            create_trimmed(module, project / 'Assets/HCGF' / ('Config' if module == 'RemoteConfig' else 'Assets'))
+        if module in PROFILES:
+            create_trimmed(module, project / 'Assets/HCGF' / PROFILES[module][0])
             continue
         source = ROOT / 'Packages/com.hcgf.framework/Runtime' / module
         copy_tree(source, project / 'Assets/HCGF' / module, shutil.ignore_patterns('Preset', 'Preset.meta') if module == 'Bootstrap' else None)

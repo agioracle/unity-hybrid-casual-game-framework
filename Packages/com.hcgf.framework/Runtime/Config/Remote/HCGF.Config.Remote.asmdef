@@ -1,0 +1,6 @@
+{
+  "name": "HCGF.Config.Remote",
+  "rootNamespace": "HCGF.Config.Remote",
+  "autoReferenced": false,
+  "noEngineReferences": true
+}

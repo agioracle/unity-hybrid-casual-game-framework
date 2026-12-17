@@ -79,7 +79,8 @@ namespace HCGF.Template.Monetization
         private ObservedReward _observed;
         private readonly CancellationTokenSource _lifetime = new CancellationTokenSource();
         private readonly IDisposable _entitlementSubscription;
-        private readonly MonetizationModel _model;
+        private readonly IAdRewardHistory _history;
+        private readonly IAdSuppressionPolicy _suppression;
         private readonly MonetizationSettings _settings;
         private readonly IRemoteConfigService _remoteConfig;
         private readonly IEventBus _bus;
@@ -101,17 +102,33 @@ namespace HCGF.Template.Monetization
             IAnalyticsService analytics,
             ISaveService save,
             ITimeService time)
+            : this(ads, purchases, session, model, model, settings, remoteConfig, bus, analytics, save, time) { }
+
+        [UnityEngine.Scripting.Preserve]
+        public MonetizationService(
+            IAdsService ads,
+            IPurchaseService purchases,
+            IPlayerSession session,
+            IAdRewardHistory history,
+            IAdSuppressionPolicy suppression,
+            MonetizationSettings settings,
+            IRemoteConfigService remoteConfig,
+            IEventBus bus,
+            IAnalyticsService analytics,
+            ISaveService save,
+            ITimeService time)
         {
             _ads = ads;
             _purchases = purchases; _session = session;
-            _model = model;
+            _history = history ?? throw new ArgumentNullException(nameof(history));
+            _suppression = suppression;
             _settings = settings ?? new MonetizationSettings();
             _remoteConfig = remoteConfig;
             _bus = bus;
             _analytics = analytics;
             _save = save;
             _time = time;
-            _entitlementSubscription = _model.HasNoAds.Subscribe(owned => { if (owned) _ads.HideBanner(); });
+            _entitlementSubscription = _suppression?.HasNoAds.Subscribe(owned => { if (owned) _ads.HideBanner(); });
         }
 
         public bool IsRewardedReady(string placement = "default") => !_stopping && _ads.IsRewardedReady(placement);
@@ -122,7 +139,7 @@ namespace HCGF.Template.Monetization
                 return new OperationResult(OperationStatus.Rejected, "reward_plan_required");
             if (ct.IsCancellationRequested) return new OperationResult(OperationStatus.Cancelled);
             if (_stopping || _rewardBusy || !_save.IsLoaded || !_session.Current.IsReady) return new OperationResult(OperationStatus.Unavailable);
-            if (_model.HasRewardedOperation(operationId)) return new OperationResult(OperationStatus.Completed, receipt: operationId);
+            if (_history.HasRewardedOperation(operationId)) return new OperationResult(OperationStatus.Completed, receipt: operationId);
             if (_save.RecoveryRequired) return new OperationResult(OperationStatus.PendingRecovery, receipt: operationId);
             var owner = _session.Current;
             var epoch = _save.CommittedSnapshot.epoch;
@@ -133,7 +150,7 @@ namespace HCGF.Template.Monetization
                 if (_observed != null)
                 {
                     var previous = _observed;
-                    if (!Owns(previous) || _model.HasRewardedOperation(previous.Id)) _observed = null;
+                    if (!Owns(previous) || _history.HasRewardedOperation(previous.Id)) _observed = null;
                     else
                     {
                         var recovered = Settle(previous);
@@ -151,12 +168,12 @@ namespace HCGF.Template.Monetization
                 bool Prepare(SaveBatch batch)
                 {
                     if (!prepareReward(batch)) return false;
-                    _model.PrepareRewarded(batch, operationId);
+                    _history.PrepareRewarded(batch, operationId);
                     batch.NotifyAfterCommit(() =>
                     {
                         if (_settings.resetInterstitialCooldownOnRewarded) _lastInterstitialAnchorUtc = _time.UtcNowSeconds;
                         _bus.Publish(new RewardedAdCompletedEvent(placement));
-                        _analytics.Track("ad_reward_claimed", new Dictionary<string, object> { ["placement"] = placement ?? string.Empty, ["total_watched"] = _model.RewardedAdsWatched.CurrentValue });
+                        _analytics.Track("ad_reward_claimed", new Dictionary<string, object> { ["placement"] = placement ?? string.Empty, ["total_watched"] = _history.RewardedAdsWatched.CurrentValue });
                     });
                     return true;
                 }
@@ -206,7 +223,7 @@ namespace HCGF.Template.Monetization
             {
                 if (await UniTask.Delay(TimeSpan.FromSeconds(delay), ignoreTimeScale: true, cancellationToken: ct).SuppressCancellationThrow()) return;
                 if (_stopping || _observed != reward) return;
-                if (!Owns(reward) || _model.HasRewardedOperation(reward.Id)) { _observed = null; return; }
+                if (!Owns(reward) || _history.HasRewardedOperation(reward.Id)) { _observed = null; return; }
                 if (_rewardBusy || _save.RecoveryRequired) continue;
                 _rewardBusy = true;
                 _rewardIdle = new UniTaskCompletionSource();
@@ -228,7 +245,7 @@ namespace HCGF.Template.Monetization
 
         public async UniTask<AdResult> TryShowInterstitialAsync(string placement = "post_level", CancellationToken ct = default)
         {
-            if (_stopping || _model.HasNoAds.CurrentValue) return AdResult.Dismissed;
+            if (_stopping || _suppression?.HasNoAds.CurrentValue == true) return AdResult.Dismissed;
             if (_remoteConfig != null && !string.IsNullOrEmpty(_settings.interstitialRemoteConfigKey) &&
                 !_remoteConfig.GetBool(_settings.interstitialRemoteConfigKey, true))
             {
@@ -267,17 +284,17 @@ namespace HCGF.Template.Monetization
         {
             if (_rewardBusy) await _rewardIdle.Task;
             var reward = _observed;
-            if (reward == null || !Owns(reward) || _model.HasRewardedOperation(reward.Id)) { _observed = null; return; }
+            if (reward == null || !Owns(reward) || _history.HasRewardedOperation(reward.Id)) { _observed = null; return; }
             if (!Settle(reward).Succeeded)
                 throw new InvalidOperationException("An observed reward still requires local settlement.");
         }
-        public void Dispose() { StopAccepting(); _lifetime.Dispose(); _entitlementSubscription.Dispose(); }
+        public void Dispose() { StopAccepting(); _lifetime.Dispose(); _entitlementSubscription?.Dispose(); }
 
         public void ResetInterstitialCooldown() => _lastInterstitialAnchorUtc = _time.UtcNowSeconds;
 
         public void TryShowBanner(string placement = "default")
         {
-            if (_stopping || _model.HasNoAds.CurrentValue) return;
+            if (_stopping || _suppression?.HasNoAds.CurrentValue == true) return;
             _ads.ShowBanner(placement);
         }
     }

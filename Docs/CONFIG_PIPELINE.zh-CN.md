@@ -8,7 +8,7 @@
 
 ## 区分本地表与远程参数
 
-生成器 2.2 用 `LocalConfigInstaller` 注册表和多语言。`GameConfigBootStep` 注册清单后，`LocalConfigBootStep` 加载本地表。表加载失败仍交给启动流程处理。导表、读取译文和启动均不需要远程参数。
+生成器 2.3 用 `TableInstaller` 和 `LocalizationInstaller` 独立注册。JSON 和 Excel 共用相同的选择规则。导出器仍验证完整来源并生成完整清单，启动时只绑定所选服务。增装另一项无需重写工作簿或 JSON。仅翻译模式直接读取 `startup.ready`。仅表格模式不注入必需的翻译服务。None 不生成来源，不能通过模块增装切换来源。
 
 需要实验参数时，在 **Online services** 勾选 **Remote Config**。即使选择 None 也可以使用。该服务不会自动修改生成的表。由游戏决定参数的默认值、范围与应用时机。详见[安装与获取策略](../Packages/com.hcgf.framework/Runtime/Config/README.zh-CN.md)。
 

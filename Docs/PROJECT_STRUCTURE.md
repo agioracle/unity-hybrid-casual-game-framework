@@ -12,7 +12,7 @@ Use the files in the table to identify the project before you edit it. Resolve `
 | Target copy | `IsolatedProjects/Profiles/<target>/.hcgf-profile.json` | Only target-owned SDK inputs and local build artifacts. |
 | SDK verification project | `IsolatedProjects/WeChatMiniGame` or `DouyinMiniGame` | Provisioned SDKs, platform tests and exporters for framework QA. |
 
-The host keeps only a camera in Boot and Unity metadata under `Assets/Game`. Preserve script, font, folder and configuration GUIDs in the [game templates](../Tools/creation/templates/Game). Create Game replaces scene contents while keeping the host scene GUID. It renders installers, assembly references and startup tests from the selection. JSON and Excel use the exporter to populate Core and Data. With `none`, both folders and the config boot step are omitted. The graph below describes initialized games.
+The host keeps only a camera in Boot and Unity metadata under `Assets/Game`. Preserve script, font, folder and configuration GUIDs in the [game templates](../Tools/creation/templates/Game). Create Game replaces scene contents while keeping the host scene GUID. It renders installers, assembly references and startup tests from the selection. JSON and Excel use the exporter to populate Core and Data. With `none`, 2.3 retains Game.Core and omits Core/Configs, Data and configuration boot steps. The graph below describes initialized games.
 
 ## Follow one-way dependencies
 
@@ -28,7 +28,7 @@ Assets/Template/Modules     selected HCGF.Template.* kits
 Packages/com.hcgf.framework HCGF.* runtime assemblies
 ```
 
-These are dependency directions. Refer directly to the contracts a class consumes, and omit unused layers. `Game.Core` can be absent in no-table projects. If you need shared interfaces there, create the assembly and add explicit references. Keep independent features free of peer references even inside a shared asmdef.
+These are dependency directions. Refer directly to the contracts a class consumes, and omit unused layers. Use `Game.Core` for shared interfaces, including in games without tables. Keep independent features free of peer references even inside a shared asmdef.
 
 - **Framework** — Runtime code lives under `Packages/com.hcgf.framework/Runtime/<Module>`, shared validation in `Editor/`, framework tests in `Tests/`. Keep concrete currencies, screens, level rules and references to Assets outside the package.
 - **Kits** — Economy, Monetization, LiveOps, UI and Debug own reusable policies only where universal. Keep reward amounts, feature orchestration and pricing in Game. Preserve assembly boundaries, including the separate Entitlements assembly.

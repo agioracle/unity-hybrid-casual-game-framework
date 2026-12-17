@@ -4,6 +4,8 @@
 
 **体验示例游戏**时，直接打开 [Samples](../Samples/README.zh-CN.md)。
 
+2.3 的 **Local services** 默认同时启用表和多语言。只做广告时勾选 Advertising 即可。要测试去广告购买，请选 In-app purchases 和 Permanent entitlements。下文的广告版升级命令会自动选择这两项。
+
 **创建游戏**时，请使用单独的框架副本。初始化会替换副本中由框架管理的启动文件，并删除未选择的套件。
 
 初始化前，`Assets/Game` 只有带相机的 `Scenes/Boot.unity` 和 Unity 元数据。此时点击 Play 不会显示游戏界面。创建完成并等待编译后，重新打开 Boot 场景再运行。

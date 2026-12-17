@@ -28,7 +28,7 @@ class ReleaseZipTests(unittest.TestCase):
                     if item.is_file() and '__pycache__' not in item.parts and item.name != '.DS_Store':
                         out.write(item, 'HCGF-release/' + item.relative_to(ROOT).as_posix())
         for case, modules, kits in [('default', [], []), ('quests', ['quests'], ['LiveOps']),
-                                    ('store', ['iap'], ['Monetization/Entitlements'])]:
+                                    ('store', ['iap'], []), ('unlock', ['entitlements'], ['Monetization/Entitlements'])]:
             with self.subTest(case=case):
                 root = extract_project(self.archive, self.base / case)
                 command = [sys.executable, '-B', 'Tools/create_game.py', '--id', 'com.test.release']

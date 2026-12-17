@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using Game.Core.Configs;
 using HCGF.Config;
 
@@ -9,12 +11,16 @@ namespace Game.Bootstrap
         private readonly ILocalizationService _languages;
 
         [UnityEngine.Scripting.Preserve]
-        public StartupMessage(IConfigService configs, ILocalizationService languages)
+        public StartupMessage(IEnumerable<IConfigService> configs, IEnumerable<ILocalizationService> languages)
         {
-            _configs = configs;
-            _languages = languages;
+            _configs = configs.SingleOrDefault();
+            _languages = languages.SingleOrDefault();
         }
 
-        public string Read() => _languages.Get(_configs.Get<ProjectSettingsTable>().FindByKey("startup").textKey);
+        public string Read()
+        {
+            var key = _configs == null ? "startup.ready" : _configs.Get<ProjectSettingsTable>().FindByKey("startup").textKey;
+            return _languages == null ? "Framework ready" : _languages.Get(key);
+        }
     }
 }

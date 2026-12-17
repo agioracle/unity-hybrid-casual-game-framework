@@ -7,6 +7,26 @@ using VContainer.Unity;
 
 namespace HCGF.Config
 {
+    public sealed class TableInstaller : IInstaller
+    {
+        public void Install(IContainerBuilder builder)
+        {
+            builder.RegisterModule("hcgf.tables", new[] { typeof(IConfigService) }, new[] { typeof(HCGF.Assets.IAssetService) });
+            builder.Register<ConfigService>(Lifetime.Singleton).As<IConfigService>();
+            builder.Register<LocalConfigBootStep>(Lifetime.Singleton).As<IBootStep>();
+        }
+    }
+
+    public sealed class LocalizationInstaller : IInstaller
+    {
+        public void Install(IContainerBuilder builder)
+        {
+            builder.RegisterModule("hcgf.localization", new[] { typeof(ILocalizationService) },
+                new[] { typeof(HCGF.Core.Events.IEventBus), typeof(HCGF.Core.Storage.IKeyValueStorage) });
+            builder.Register<LocalizationService>(Lifetime.Singleton).As<ILocalizationService>();
+        }
+    }
+
     /// <summary>Local tables and translations only. No remote provider or fetch.</summary>
     public sealed class LocalConfigInstaller : IInstaller
     {
@@ -22,18 +42,6 @@ namespace HCGF.Config
         {
             builder.Register<ConfigService>(Lifetime.Singleton).As<IConfigService>();
             builder.Register<LocalizationService>(Lifetime.Singleton).As<ILocalizationService>();
-        }
-    }
-
-    /// <summary>Compatibility preset. Loads tables and fetches remote values together.</summary>
-    public sealed class ConfigInstaller : IInstaller
-    {
-        public void Install(IContainerBuilder builder)
-        {
-            builder.RegisterModule("hcgf.config", new[] { typeof(IConfigService), typeof(IRemoteConfigService), typeof(ILocalizationService) }, new[] { typeof(HCGF.Assets.IAssetService), typeof(HCGF.Core.Events.IEventBus), typeof(HCGF.Core.Storage.IKeyValueStorage) });
-            LocalConfigInstaller.RegisterServices(builder);
-            builder.Register<RemoteConfigService>(Lifetime.Singleton).As<IRemoteConfigService>();
-            builder.Register<ConfigBootStep>(Lifetime.Singleton).As<IBootStep>();
         }
     }
 

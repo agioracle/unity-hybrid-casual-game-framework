@@ -402,10 +402,10 @@ def build(root, binding_report=None):
     if (source / 'registration.enabled').is_file():
         manifest += '        public void Register(HCGF.Config.IConfigService configs, HCGF.Config.ILocalizationService languages)\n        {\n'
         for table in tables:
-            manifest += f'            configs.Register(@{table["constant"]}, @{table["name"]}.Parse);\n'
+            manifest += f'            if (configs != null) configs.Register(@{table["constant"]}, @{table["name"]}.Parse);\n'
         for binding in localization['bindings']:
             lang = json.dumps(binding['language'])
-            manifest += ('            {\n'
+            manifest += ('            if (languages != null)\n            {\n'
                          '                var entries = new System.Collections.Generic.Dictionary<string, string>();\n'
                          f'                var dto = JsonUtility.FromJson<@{loc["name"]}>(@{binding["field"]}.text);\n'
                          f'                foreach (var row in dto.@{loc["member"]}) entries.Add(row.key, row.value);\n'

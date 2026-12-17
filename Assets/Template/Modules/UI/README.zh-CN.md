@@ -4,6 +4,8 @@
 
 `TemplateUIInstaller` 注册 `TemplateUISettings`、`IToastService` 和 `IFlyingRewardService`。这些服务负责界面反馈，库存变更由游戏服务处理。
 
+分别使用 `ToastInstaller` 和 `FlyingRewardInstaller`。仅选择 Toast 时不创建飞行动效的逐帧服务。若要自定义设置，在这两个安装器之前注册同一个 `TemplateUISettings` 实例。
+
 ## 显示提示
 
 `ToastService` 在 `UILayer.Toast` 显示不阻塞操作的提示。提示逐渐淡出。没有预制体时，服务可直接创建提示条。

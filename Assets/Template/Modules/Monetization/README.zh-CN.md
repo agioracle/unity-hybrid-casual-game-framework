@@ -4,6 +4,8 @@
 
 可选的统一接口整合广告、已保存的权益和 Core 中的 `IPurchaseService`，不依赖其他套件。未安装购买处理器时，购买请求返回 `Unavailable`，不会模拟发货。
 
+广告通过 `IAdRewardHistory` 防止重复发奖，通过 `IAdSuppressionPolicy` 保留去广告限制。`MonetizationStateInstaller` 只安装共享状态和历史保护。选择永久权益才注册 `IEntitlementWriter`。三者沿用 `tpl.monetization` 第 6 版，禁止普通进度同步覆盖。
+
 ## 选择服务
 
 - `EntitlementInstaller` 单独安装 `HCGF.Template.Entitlements`，无需 Ads、Config 或 Purchases。保留原命名空间和存档键 `tpl.monetization`。

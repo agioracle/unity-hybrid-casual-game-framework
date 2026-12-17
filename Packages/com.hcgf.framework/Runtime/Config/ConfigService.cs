@@ -135,26 +135,4 @@ namespace HCGF.Config
         public UniTask ExecuteAsync(IProgress<float> progress, CancellationToken cancellationToken)
             => _config.LoadAllAsync(progress, cancellationToken);
     }
-
-    [UnityEngine.Scripting.Preserve]
-    public sealed class ConfigBootStep : IBootStep
-    {
-        private readonly IConfigService _config;
-        private readonly IRemoteConfigService _remoteConfig;
-
-        [UnityEngine.Scripting.Preserve]
-        public ConfigBootStep(IConfigService config, IRemoteConfigService remoteConfig)
-        {
-            _config = config;
-            _remoteConfig = remoteConfig;
-        }
-
-        public int Order => BootOrder.Config;
-        public string Description => "Loading configs";
-        public float Weight => 1f;
-        public bool Retryable => true;
-
-        public UniTask ExecuteAsync(IProgress<float> progress, CancellationToken cancellationToken)
-            => UniTask.WhenAll(_config.LoadAllAsync(progress, cancellationToken), _remoteConfig.FetchAsync(cancellationToken));
-    }
 }

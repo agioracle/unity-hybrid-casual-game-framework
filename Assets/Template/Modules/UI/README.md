@@ -4,6 +4,8 @@
 
 `TemplateUIInstaller` registers `TemplateUISettings`, `IToastService` and `IFlyingRewardService`. Use these services for visual feedback. Keep inventory changes in the game service.
 
+Use `ToastInstaller` or `FlyingRewardInstaller` separately. Toast alone installs no flight tick. Register one custom `TemplateUISettings` instance before these installers to share settings.
+
 ## Show a notification
 
 `ToastService` shows a nonblocking message on `UILayer.Toast`. The message fades before it disappears. The service can create the bar without a prefab.

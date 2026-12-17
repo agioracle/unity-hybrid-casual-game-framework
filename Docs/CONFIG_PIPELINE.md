@@ -8,7 +8,7 @@ The uninitialized host disables configuration menus and rejects in-place export 
 
 ## Separate local tables from remote parameters
 
-Generator 2.2 registers tables and localization with `LocalConfigInstaller`. After `GameConfigBootStep` binds the manifest, `LocalConfigBootStep` loads local tables. Table errors still go through boot failure handling. Export, translation lookup and local startup work without remote parameters.
+Generator 2.3 selects `TableInstaller` and `LocalizationInstaller` independently. Both JSON and Excel keep a complete validated source and generated manifest. Boot binds only selected services, so adding the other service leaves authoring data unchanged. Localization alone reads `startup.ready` directly. Tables alone need no translator. None creates no source. Manage Modules cannot change source formats.
 
 Choose **Online services → Remote Config** for experiment parameters, even with None. Overrides leave generated tables intact. The game defines defaults, allowed ranges and when to apply them. See [registration and fetch policy](../Packages/com.hcgf.framework/Runtime/Config/README.md).
 

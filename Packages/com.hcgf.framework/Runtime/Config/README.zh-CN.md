@@ -4,9 +4,11 @@
 
 通过 `IConfigService` 读取游戏表，通过 `IRemoteConfigService` 读取远程参数，通过 `ILocalizationService` 选择语言。
 
+2.3 用 `TableInstaller`、`LocalizationInstaller` 独立注册。原有组合安装器继续可用。`HCGF.Config.Remote` 独立实现参数存储、批量覆盖和类型转换，不引用 Unity 和本地资源。原有公开 API 仍属于 `HCGF.Config`。
+
 ## 安装与获取策略
 
-- 生成器 2.2 按选择分别安装 `LocalConfigInstaller` 和 `RemoteConfigInstaller`。每个安装器只注册一次。默认远程服务不会拉取数据。内置 `FetchAsync` 只将 `IsFetched` 设为 true，不代表联网成功。
+- 仅在选择远程配置时注册 `RemoteConfigInstaller`。每个安装器只注册一次。默认远程服务不会拉取数据。内置 `FetchAsync` 只将 `IsFetched` 设为 true，不代表联网成功。
 - 需要可选更新时，游戏通过自己的传输层获取并校验数据，成功后调用 `ApplyOverrides`。失败时保留上一次覆盖值或读取默认值。内置实现不提供跨启动缓存。
 - 手动装配且必须在启动时获取参数时，使用 `new RemoteConfigInstaller(provider, fetchOnBoot: true).Install(builder)` 替代默认远程安装器。由调用方管理提供方生命周期和超时，提供方需响应取消。独立的 `RemoteConfigBootStep` 在本地步骤之后运行，失败按启动策略重试，耗尽后阻止进入游戏。
 - 原有 `ConfigInstaller` 与 `ConfigBootStep` 仍组合注册并并行等待两项操作。完整预设默认沿用此行为。参考 Samples 重写 `InstallConfiguration` 使用独立安装器，避免重复注册。

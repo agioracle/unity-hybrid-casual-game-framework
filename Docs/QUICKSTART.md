@@ -4,6 +4,8 @@
 
 **To play the example**, open [Samples](../Samples/README.md) directly.
 
+In 2.3, **Local services** defaults to tables and localization. For ads alone choose Advertising. For a no-ads purchase add In-app purchases and Permanent entitlements. The upgrade command below selects both.
+
 **To create a game**, use a separate copy of the framework. Initialization replaces starter files and removes unselected kits in that copy.
 
 Before initialization, `Assets/Game` contains only the camera scene `Scenes/Boot.unity` and Unity metadata. Play shows no game UI yet. After creation and compilation, reopen Boot and press Play.

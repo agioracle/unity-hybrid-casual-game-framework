@@ -10,7 +10,7 @@ using HCGF.Core.Storage;
 using HCGF.Purchases;
 using HCGF.Save;
 @DEBUG@using HCGF.Template.DebugTools;
-@ENDDEBUG@using HCGF.Template.Monetization;
+@ENDDEBUG@@PERMANENT@using HCGF.Template.Monetization;@ENDPERMANENT@
 using UnityEngine;
 using VContainer;
 using VContainer.Unity;
@@ -22,23 +22,38 @@ namespace Game.Bootstrap
         public void Install(IContainerBuilder builder)
         {
             var testStore = new DevelopmentStore();
-            new EntitlementInstaller().Install(builder);
+            builder.RegisterSaveable<TestCreditModel>();
             builder.RegisterInstance<IPurchaseFulfillmentPlanner>(testStore);
             new PurchaseInstaller(testStore, testStore, testStore).Install(builder);
-            builder.RegisterBuildCallback(r => testStore.Bind(r.Resolve<ISaveSnapshotStore>(), r.Resolve<MonetizationModel>()));
+            builder.RegisterBuildCallback(r => testStore.Bind(r.Resolve<ISaveSnapshotStore>(), r.Resolve<TestCreditModel>()@PERMANENT@,
+                r.Resolve<IEntitlementWriter>(), r.Resolve<IAdSuppressionPolicy>()@ENDPERMANENT@));
             builder.Register<StoreRecovery>(Lifetime.Singleton).As<IBootStep>();
         }
+    }
+
+    [Serializable]
+    internal sealed class TestCreditData { public int credits; }
+
+    [UnityEngine.Scripting.Preserve]
+    internal sealed class TestCreditModel : SaveableModel<TestCreditData>
+    {
+        public override string SaveKey => "simulation.test_credit";
+        public override bool SyncEligible => false;
+        public int Balance => Data.credits;
+        public void PrepareCredit(SaveBatch batch) { checked { batch.Edit(this).credits++; } }
     }
 
     internal sealed class StoreRecovery : IBootStep
     {
         private readonly PurchaseService _service;
 @DEBUG@        private readonly IDebugCommandRegistry _debug;
-@ENDDEBUG@        private readonly MonetizationModel _model;
-
+@ENDDEBUG@
         [UnityEngine.Scripting.Preserve]
-        public StoreRecovery(PurchaseService service, @DEBUG@IDebugCommandRegistry debug, @ENDDEBUG@MonetizationModel model)
-        { _service = service; @DEBUG@_debug = debug; @ENDDEBUG@_model = model; }
+        public StoreRecovery(PurchaseService service@DEBUG@, IDebugCommandRegistry debug@ENDDEBUG@)
+        {
+            _service = service;
+@DEBUG@            _debug = debug;
+@ENDDEBUG@        }
 
         public int Order => BootOrder.Services + 1;
         public float Weight => 1;
@@ -46,33 +61,49 @@ namespace Game.Bootstrap
         public bool Retryable => false;
         public async UniTask ExecuteAsync(IProgress<float> progress, CancellationToken ct)
         {
-@DEBUG@            _debug.Register("Simulation", "Test Remove Ads", () => RunAsync(true, default).Forget());
-            _debug.Register("Simulation", "Restore test orders", () => RunAsync(false, default).Forget());
+@DEBUG@            _debug.Register("Simulation", "Test Credit", () => RunAsync("test_credit", default).Forget());
+@PERMANENT@            _debug.Register("Simulation", "Test Remove Ads", () => RunAsync("remove_ads", default).Forget());
+@ENDPERMANENT@            _debug.Register("Simulation", "Restore test orders", () => RunAsync(null, default).Forget());
             _debug.Register("Simulation", "Toggle test sales", () => _service.AcceptNewPurchases = !_service.AcceptNewPurchases);
-@ENDDEBUG@            await RunAsync(false, ct);
+@ENDDEBUG@            await RunAsync(null, ct);
             progress?.Report(1);
         }
 
-        private async UniTask RunAsync(bool buy, CancellationToken ct)
+        private async UniTask RunAsync(string product, CancellationToken ct)
         {
-            if (buy && _model.HasNoAds.CurrentValue) return;
-            var result = buy ? await _service.PurchaseAsync("remove_ads", ct) : await _service.RecoverAsync(ct);
-            Log.Info("Simulation", $"Test order {result.Status} {result.Reason}. Remove Ads: {_model.HasNoAds.CurrentValue}");
+            var result = product == null ? await _service.RecoverAsync(ct) : await _service.PurchaseAsync(product, ct);
+            Log.Info("Simulation", $"Test order {result.Status} {result.Reason}");
         }
     }
 
-    // Local-only channel. The persisted test intent is the source of ownership on redelivery.
     internal sealed class DevelopmentStore : IPurchaseChannel, IPurchaseVerifier, IPurchaseCatalog, IPurchaseFulfillmentPlanner
     {
         private ISaveSnapshotStore _store;
-        private MonetizationModel _model;
-        public void Bind(ISaveSnapshotStore store, MonetizationModel model) { _store = store; _model = model; }
+        private TestCreditModel _credits;
+@PERMANENT@        private IEntitlementWriter _ownership;
+        private IAdSuppressionPolicy _noAds;
+@ENDPERMANENT@        public void Bind(ISaveSnapshotStore store, TestCreditModel credits@PERMANENT@, IEntitlementWriter ownership, IAdSuppressionPolicy noAds@ENDPERMANENT@)
+        {
+            _store = store;
+            _credits = credits;
+@PERMANENT@            _ownership = ownership;
+            _noAds = noAds;
+@ENDPERMANENT@        }
         public string StoreId => "simulation";
         public string Environment => "development";
         public bool IsReady => _store != null;
         public bool HasRecoverableOwnerBinding => true;
-        public PurchaseProduct FindCurrent(string id) => id == "remove_ads" ? new PurchaseProduct(id, "test.noads", 1) : null;
-        public PurchaseProduct FindHistorical(string id, int version) => version == 1 ? FindCurrent(id) : null;
+        public PurchaseProduct FindCurrent(string id)
+        {
+@PERMANENT@            if (id == "remove_ads" && !_noAds.HasNoAds.CurrentValue) return FindHistorical(id, 1);
+@ENDPERMANENT@            return id == "test_credit" ? FindHistorical(id, 1) : null;
+        }
+        public PurchaseProduct FindHistorical(string id, int version)
+        {
+            if (version != 1) return null;
+@PERMANENT@            if (id == "remove_ads") return new PurchaseProduct(id, "test.noads", 1);
+@ENDPERMANENT@            return id == "test_credit" ? new PurchaseProduct(id, "test.credit", 1) : null;
+        }
         private static string Key(string tx) => "test-order-" + tx;
         private static PurchaseObservation Observation(PurchaseIntent intent) =>
             new PurchaseObservation { attemptId = intent.attemptId, transactionId = intent.attemptId, receipt = "simulation" };
@@ -98,13 +129,14 @@ namespace Game.Bootstrap
             return UniTask.FromResult(intent?.ownerScope != expectedOwner.StorageId || intent.attemptId != observation.attemptId
                 ? null : new VerifiedPurchase { intent = intent, transactionId = intent.attemptId, verificationId = "simulation" });
         }
-        public bool CanFulfill(PurchaseProduct product) => product.ProductId == "remove_ads";
+        public bool CanFulfill(PurchaseProduct product) => product.ProductId == "test_credit"@PERMANENT@ || product.ProductId == "remove_ads"@ENDPERMANENT@;
         public bool PrepareLocal(SaveBatch batch, PurchaseProduct product, VerifiedPurchase verified)
         {
             if (!CanFulfill(product)) return false;
-            _model.PrepareEntitlement(batch, product.ProductId);
-            _model.PreparePurchaseCounter(batch);
-            return true;
+            if (product.ProductId == "test_credit") _credits.PrepareCredit(batch);
+@PERMANENT@            else _ownership.PrepareEntitlement(batch, product.ProductId);
+            _ownership.PreparePurchaseCounter(batch);
+@ENDPERMANENT@            return true;
         }
         public bool PrepareAuthoritativeMirror(SaveBatch batch, PurchaseAuthorityReceipt receipt) => false;
     }

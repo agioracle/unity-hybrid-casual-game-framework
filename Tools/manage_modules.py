@@ -13,7 +13,8 @@ import uuid
 
 sys.dont_write_bytecode = True
 from common.project_files import checked, commit, restore
-from creation.game_plan import ROOT, dependency_labels, module_source, project_plan, require_current_profile
+from creation.game_plan import (ROOT, dependency_labels, selected_kit_file,
+                                module_source, project_plan, require_current_profile)
 from creation.generator import GAME, EDITOR, VALIDATION_META, module_scripts
 
 PROFILE = 'game-profile.json'
@@ -48,6 +49,7 @@ def additions(old, requested):
 
 
 def kit_inputs(root, old, new):
+    source = module_source()
     seed = json.loads((ROOT / 'Tools/creation/host-seed.json').read_text())
 
     def selected(profile):
@@ -55,17 +57,17 @@ def kit_inputs(root, old, new):
         for kit in profile['kits']:
             folder = Path(KITS) / kit
             prefix = folder.as_posix() + '/'
-            names.update(name for name in seed if name.startswith(prefix))
+            names.update(name for name in seed if name.startswith(prefix) and selected_kit_file(profile, name))
             names.update(path.as_posix() + '.meta' for path in [folder, *folder.parents] if len(path.parts) > 1)
         return names
 
-    # IAP alone owns a nested Entitlements kit. Ads later adds its parent.
+    # Permanent entitlements can precede the parent ads kit.
     installed = selected(old)
     for name in sorted(installed):
         if not checked(root, name).is_file():
             raise ValueError('Missing installed kit file: ' + name)
     for name in sorted(selected(new) - installed):
-        data = checked(module_source(), name).read_bytes()
+        data = checked(source, name).read_bytes()
         if hashlib.sha256(data).hexdigest() != seed[name]:
             raise ValueError('Modified kit source: ' + name)
         yield name, data

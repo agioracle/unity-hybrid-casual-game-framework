@@ -4,9 +4,11 @@
 
 Use `IConfigService` for game tables, `IRemoteConfigService` for remote parameters and `ILocalizationService` for language selection.
 
+2.3 registers `TableInstaller` and `LocalizationInstaller` independently. Combined installers remain available. `HCGF.Config.Remote` implements storage, bulk overrides and typed conversion without Unity or local assets. Existing public contracts stay in `HCGF.Config`.
+
 ## Registration and fetch policy
 
-- Generator 2.2 selects `LocalConfigInstaller` and `RemoteConfigInstaller` independently. Install each once. Registration performs no fetch. The built-in `FetchAsync` only sets `IsFetched` to true. It cannot confirm network success.
+- Register `RemoteConfigInstaller` once when remote configuration is selected. Registration performs no fetch. The built-in `FetchAsync` only sets `IsFetched` to true. It cannot confirm network success.
 - For optional refresh, fetch and validate values through game-owned transport before calling `ApplyOverrides`. On failure keep prior overrides or use lookup defaults. The built-in service has no persistent cache.
 - For manual composition requiring a fetch at boot, use `new RemoteConfigInstaller(provider, fetchOnBoot: true).Install(builder)` in place of the default remote installer. The caller owns provider lifetime and timeouts. The provider must honor cancellation. The separate `RemoteConfigBootStep` runs after local loading, retries under boot policy and blocks game entry on final failure.
 - The legacy `ConfigInstaller` and `ConfigBootStep` still register both services and await both operations concurrently. The full preset keeps this behavior. Override `InstallConfiguration` as in Samples to select independent installers without duplicate registration.

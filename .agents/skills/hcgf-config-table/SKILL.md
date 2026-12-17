@@ -13,7 +13,7 @@ Use [the pipeline guide](../../../Docs/CONFIG_PIPELINE.md) and [exporter](../../
 2. Inspect `game-profile.json` when present and `Sources/ConfigSource` under the chosen root. For `none` stop table generation and determine whether the request includes adding a config pipeline. Do not create a second source tree to make a check pass.
 3. Run `python3 Sources/ConfigSource/export_configs.py --source-dir` and `python3 Sources/ConfigSource/export_configs.py --check --bindings` with the chosen target. Record pre-existing drift. Preserve unrelated changes.
 
-With generator 2.2, JSON and Excel use LocalConfigInstaller only. Remote Config is an independent opt-in (`remote`) even with `none`. Check actual registration before injecting IRemoteConfigService. The built-in provider stores overrides in memory without fetching on boot. Preserve combined ConfigInstaller behavior in 2.0 and 2.1. For changes to composition, run `python3 Tools/verification/verify_creation.py --case standard --case remote-only --case modules --case offline --case xlsx`.
+Generator 2.3 keeps Game.Core with every source. For JSON or Excel, check tables and localization independently in resolvedModules. Both use one authoring source. Manage Modules can activate the missing service without exporting again. Remote Config is an independent opt-in (`remote`) even with `none`. Check actual registration before injecting IRemoteConfigService. The built-in provider stores overrides in memory without fetching on boot. For changes to composition, run `python3 Tools/verification/verify_creation.py --case standard --case remote-only --case modules --case offline --case xlsx`.
 
 ## Edit the authoritative inputs
 

@@ -11,7 +11,7 @@
 | 找不到 Create Game | 工程标记、编译错误和 `Assets/Editor/Creation` | 新游戏使用全新根副本，保留已有清单。 |
 | 预览失败 | Python 路径、Excel 依赖、输入或 ID | 修复报错项后重新预览，用匹配版本对比受管文件。 |
 | 创建中断 | 存在 `.hcgf/initializing` | 关闭 Unity，备份未完成事务，从该副本运行 `python3 Tools/create_game.py --recover`，检查恢复结果。 |
-| 添加模块中断 | 存在 `.hcgf/adding-modules` | 关闭 Unity，备份该目录，运行 `python3 Tools/manage_modules.py --recover`。旧项目沿用相同的 `--project`。检查清单和文件再预览。已提交的变更不会撤销。 |
+| 添加模块中断 | 存在 `.hcgf/adding-modules` | 关闭 Unity，备份该目录，运行 `python3 Tools/manage_modules.py --recover`。若使用了 `--project`，请指定同一路径。检查清单和文件再预览。已提交的变更不会撤销。 |
 | 单个平台失败 | `.hcgf/last-sync.json`、占用、同名本地文件、SDK | 关闭目标并处理冲突。仅在同步事务中断时运行 `python3 Tools/sync_profiles.py --recover WeChat`，替换为实际目标，再执行 Sync All。 |
 | Ready 后无首屏 | 入口完成事件、后端、地址、View 类型与 Canvas | 找到首个失败的异步调用，核对参数类型及预制体绑定。 |
 | 文本未更新或表缺失 | `--source-dir`、`--check --bindings`、语言键、Boot 清单 | 修复源数据、导出、等待导入后重启。示例才加 `--sample`。 |

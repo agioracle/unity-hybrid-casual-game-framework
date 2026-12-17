@@ -1,7 +1,7 @@
 {
   "name": "HCGF.Config",
   "rootNamespace": "HCGF.Config",
-  "references": ["HCGF.Core", "HCGF.Assets", "UniTask", "VContainer"],
+  "references": ["HCGF.Config.Remote", "HCGF.Core", "HCGF.Assets", "UniTask", "VContainer"],
   "includePlatforms": [],
   "excludePlatforms": [],
   "allowUnsafeCode": false,

@@ -1,0 +1,23 @@
+                var store = scope.Container.Resolve<HCGF.Purchases.PurchaseService>();
+                var modelType = typeof(GameLifetimeScope).Assembly.GetType("Game.Bootstrap.TestCreditModel", true);
+                var model = scope.Container.Resolve(modelType);
+                int Balance() => (int)modelType.GetProperty("Balance").GetValue(model);
+                Assert.AreEqual(pass == 0 ? 0 : 2, Balance());
+                if (pass == 0)
+                {
+                    var rejected = store.PurchaseAsync("remove_ads");
+                    while (!rejected.Status.IsCompleted()) yield return null;
+                    Assert.AreEqual(HCGF.Core.OperationStatus.Rejected, rejected.GetAwaiter().GetResult().Status);
+                    for (var order = 1; order <= 2; order++)
+                    {
+                        var purchase = store.PurchaseAsync("test_credit");
+                        while (!purchase.Status.IsCompleted()) yield return null;
+                        Assert.IsTrue(purchase.GetAwaiter().GetResult().Succeeded);
+                        Assert.AreEqual(order, Balance());
+                    }
+                }
+                store.AcceptNewPurchases = false;
+                var recovery = store.RecoverAsync();
+                while (!recovery.Status.IsCompleted()) yield return null;
+                Assert.IsTrue(recovery.GetAwaiter().GetResult().Succeeded);
+                Assert.AreEqual(2, Balance());

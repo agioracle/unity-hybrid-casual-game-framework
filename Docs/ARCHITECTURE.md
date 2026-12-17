@@ -4,6 +4,8 @@
 
 The composition root selects the services. Each feature receives the interfaces it needs through its constructor. See the [starter scope](../Tools/creation/templates/Game/Bootstrap/GameLifetimeScope.cs) for a minimal game. See the [sample scope](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) for navigation, simulations and kit registration.
 
+The [2.3 module plan](MODULES_23.md) describes stages, compatibility and verification.
+
 ## Composition and lifetime
 
 `MinimalFrameworkLifetimeScope` in `HCGF.Bootstrap` is the explicit composition option. `FrameworkLifetimeScope` and `FrameworkSettings` require the `HCGF.Bootstrap.Preset` assembly. The starter registers base services in `InstallFrameworkModules`. Its `ConfigureGame` override calls `InstallSelection` to register the resolved services. Since generator 2.1, this includes Audio and HTTP even with an empty feature selection. Utility AI and Rewind require assembly references only. Do not infer availability from preset defaults. When trimming physically, remove preset-dependent editor, test and sample consumers too.

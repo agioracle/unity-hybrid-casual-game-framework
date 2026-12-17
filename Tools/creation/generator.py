@@ -13,7 +13,7 @@ import sys
 import tempfile
 import uuid
 
-from creation.game_plan import (ROOT, CATALOG, TARGETS, COMBINED_CONFIG_VERSIONS, module_catalog,
+from creation.game_plan import (ROOT, CATALOG, TARGETS, module_catalog, selected_kit_file,
                                 destination as new_folder, require_current_profile, preflight, project_plan)
 
 GAME = Path('Assets/Game')
@@ -50,6 +50,9 @@ def inputs(p):
                  'Tests/PlayMode/Game.Tests.PlayMode.asmdef',
                  'Tests/PlayMode/StarterPlayTests.cs', 'Tests/PlayMode/IsolatedGameTest.cs']:
         yield GAME / item
+    yield GAME / 'Core/AssemblyInfo.cs'
+    if p['configSource'] == 'none':
+        yield GAME / 'Core/Game.Core.asmdef'
     for kit in p['kits']:
         yield Path('Assets/Template/Modules') / kit
     if p['configSource'] != 'none':
@@ -74,7 +77,9 @@ def files(profile):
             if child.is_symlink():
                 raise ValueError('Linked input: ' + str(child))
             if child.is_file() and child.name not in ('.gitkeep', '.DS_Store') and '__pycache__' not in child.parts:
-                yield rel / child.relative_to(path)
+                target = rel / child.relative_to(path)
+                if selected_kit_file(profile, target.as_posix()):
+                    yield target
         if not rel.is_relative_to('Assets'):
             continue
         for entry in [rel, *rel.parents]:
@@ -145,8 +150,8 @@ def install(p, template):
     enabled = p['resolvedModules']
     rows = {m['id']: m for m in module_catalog(p['generatorVersion'])}
     statements = []
-    if p['generatorVersion'] in COMBINED_CONFIG_VERSIONS and 'remote' in enabled and 'config' not in enabled:
-        statements.append('builder.Register<HCGF.Config.RemoteConfigService>(Lifetime.Singleton).As<HCGF.Config.IRemoteConfigService>();')
+    if 'config' in enabled:
+        statements.append('GameConfigBootStep.Register(builder, configManifest);')
     for key in enabled:
         installer = rows[key].get('installer')
         if not installer:
@@ -156,8 +161,6 @@ def install(p, template):
         if key in ('account', 'iap'):
             statement = '#if UNITY_EDITOR || DEVELOPMENT_BUILD\n            ' + statement + '\n            #endif'
         statements.append(statement)
-        if key == 'config':
-            statements.append('GameConfigBootStep.Register(builder, configManifest);')
     config = 'config' in enabled
     return render(template,
                   ADS=str('ads' in enabled).lower(),
@@ -224,8 +227,10 @@ def module_scripts(profile):
     for name in template_names(profile):
         template = (TEMPLATES / (name + '.cs.in')).read_text()
         debug = 'debug' in modules and (name != 'DevelopmentAccountInstaller'
-                                        or 'cloud' in modules or profile['generatorVersion'] == '2.0')
-        template = re.sub(r'@DEBUG@(.*?)@ENDDEBUG@', r'\1' if debug else '', template, flags=re.S)
+                                        or 'cloud' in modules)
+        for tag, enabled in [('DEBUG', debug), ('SYNC', 'cloud' in modules),
+                             ('PERMANENT', 'entitlements' in modules)]:
+            template = re.sub(fr'@{tag}@(.*?)@END{tag}@', r'\1' if enabled else '', template, flags=re.S)
         cloud = '            new CloudSaveInstaller(backend).Install(builder);' if 'cloud' in modules else ''
         folder = EDITOR / 'Platforms' if name == 'ApplyTarget' else GAME / 'Bootstrap'
         scripts[folder / (name + '.cs')] = template.replace('@CLOUD@', cloud).replace(
@@ -274,15 +279,13 @@ def write_game(project, profile):
         spec = json.loads(path.read_text())
         refs = set(spec['references'])
         if config == 'none':
-            refs.difference_update(['HCGF.Config', 'Game.Core'])
+            refs.discard('HCGF.Config')
         if spec['name'] in ('Game.Bootstrap', 'Game.Tests.PlayMode'):
             refs.update(profile['directAssemblies'])
-            if config != 'none':
-                refs.add('Game.Core')
+            refs.add('Game.Core')
         if spec['name'] == 'Game.Features':
             refs.update(a for a in profile['directAssemblies'] if not a.startswith('HCGF.Bootstrap'))
-            if config != 'none':
-                refs.add('Game.Core')
+            refs.add('Game.Core')
         spec['references'] = sorted(refs)
         path.write_text(json.dumps(spec, indent=2) + '\n')
     for rel, content in module_scripts(profile).items():
@@ -305,23 +308,29 @@ def service_checks(profile):
     modules = profile['resolvedModules']
     checks = []
     for key, interface in [('economy', 'Template.Economy.IEconomyService'), ('network', 'Network.IHttpService'),
-                           ('audio', 'Audio.IAudioService'), ('feedback', 'Template.UI.IToastService'),
+                           ('audio', 'Audio.IAudioService'),
                            ('debug', 'Template.DebugTools.IDebugCommandRegistry'), ('ads', 'Template.Monetization.IMonetizationService'),
                            ('iap', 'Purchases.PurchaseService'), ('account', 'Cloud.AccountSessionCoordinator'),
                            ('cloud', 'Cloud.ICloudSaveCoordinator'), ('remote', 'Config.IRemoteConfigService')]:
         if key in modules:
             checks.append(f'Assert.IsNotNull(scope.Container.Resolve<HCGF.{interface}>());')
-    if 'config' in modules:
+    for group, names in [
+            (('tables', 'localization'), ('Config.IConfigService', 'Config.ILocalizationService')),
+            (('toast', 'flying'), ('Template.UI.IToastService', 'Template.UI.IFlyingRewardService'))]:
+        if set(group).intersection(modules):
+            for key, name in zip(group, names):
+                checks.append(f'Assert.AreEqual({str(key in modules).lower()}, scope.Container.TryResolve<HCGF.{name}>(out _));')
+    if 'tables' in modules:
         checks.append('Assert.IsTrue(scope.Container.Resolve<HCGF.Config.IConfigService>().IsLoaded);')
-    if profile['generatorVersion'] not in COMBINED_CONFIG_VERSIONS:
-        if 'config' in modules and 'remote' not in modules:
-            checks.append('Assert.IsFalse(scope.Container.TryResolve<HCGF.Config.IRemoteConfigService>(out _));')
-        if 'remote' in modules and 'config' not in modules:
-            checks.append('Assert.IsFalse(scope.Container.TryResolve<HCGF.Config.IConfigService>(out _));')
-            checks.append('Assert.IsFalse(scope.Container.TryResolve<HCGF.Config.ILocalizationService>(out _));')
+    if 'config' in modules and 'remote' not in modules:
+        checks.append('Assert.IsFalse(scope.Container.TryResolve<HCGF.Config.IRemoteConfigService>(out _));')
+    if 'remote' in modules and 'config' not in modules:
+        checks.append('Assert.IsFalse(scope.Container.TryResolve<HCGF.Config.IConfigService>(out _));')
+        checks.append('Assert.IsFalse(scope.Container.TryResolve<HCGF.Config.ILocalizationService>(out _));')
     if 'quests' in modules or 'checkin' in modules:
         for key, service in [('checkin', 'ICheckInService'), ('quests', 'IQuestService')]:
-            checks.append(f'Assert.AreEqual({str(key in modules).lower()}, scope.Container.TryResolve<HCGF.Template.LiveOps.{service}>(out _));')
+            if key in modules:
+                checks.append(f'Assert.AreEqual({str(key in modules).lower()}, scope.Container.TryResolve<HCGF.Template.LiveOps.{service}>(out _));')
     return ''.join('                ' + line + '\n' for line in checks)
 
 

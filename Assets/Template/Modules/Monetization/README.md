@@ -4,6 +4,8 @@
 
 The optional facade combines ads, saved entitlements and `IPurchaseService` from Core. It requires no other kit. If the purchase processor is absent, purchase requests return `Unavailable`. The facade grants no simulated purchase.
 
+Ads use `IAdRewardHistory` for deduplication and `IAdSuppressionPolicy` for existing no-ads restrictions. `MonetizationStateInstaller` provides shared state and history protection. Permanent entitlements adds `IEntitlementWriter`. All use schema 6 of `tpl.monetization`, excluded from ordinary progress sync.
+
 ## Select the services
 
 - `EntitlementInstaller` installs `HCGF.Template.Entitlements` without Ads, Config or Purchases. Keep the namespace and the `tpl.monetization` save key.

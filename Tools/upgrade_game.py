@@ -32,7 +32,8 @@ def upgrade(source, destination=None, cloud=False):
     original = rebuild(options)
     if original != profile:
         raise ValueError('Unrecognized project profile.')
-    updated = rebuild(options + ['iap'] + (['cloud'] if cloud else []))
+    # This specific migration demonstrates a permanent remove-ads product.
+    updated = rebuild(options + ['iap', 'entitlements'] + (['cloud'] if cloud else []))
     roots = ['Assets', 'Packages', 'ProjectSettings', 'Sources', 'README.md', 'README.zh-CN.md', 'LICENSE', '.gitignore']
     if profile['platform'] == 'Shared':
         roots.extend(['Tools', 'game-platforms.json'])

@@ -4,6 +4,8 @@
 
 Install daily check-in and quests independently or together. The game owns rewards, progression and screens in `Assets/Game/`. The kit depends on neither Economy nor UI.
 
+2.3 copies only selected `CheckIn/` and `Quests/` directories. The assembly and day calculation remain shared. Preview file and GUID conflicts before adding the other feature.
+
 ## Set the day boundary
 
 `DayKeyUtility.GetDayIndex(utcNowSeconds, utcOffsetHours, resetHourOfDay)` applies the time zone and reset hour. For example, use `UTC+8` with a reset at `05:00`. On resume, `AppPauseEvent(false)` triggers a check for a new day.

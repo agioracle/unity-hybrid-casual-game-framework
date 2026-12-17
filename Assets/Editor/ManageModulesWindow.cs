@@ -18,7 +18,7 @@ namespace Game.Editor
         [Serializable] private sealed class Catalog { public Module[] modules = Array.Empty<Module>(); }
         [Serializable] private sealed class Profile
         {
-            public string generatorVersion = "";
+            public string configSource = "";
             public string[] resolvedModules = Array.Empty<string>();
         }
         [Serializable] private sealed class Request { public string[] modules; public string token; }
@@ -75,16 +75,14 @@ namespace Game.Editor
                 scroll = EditorGUILayout.BeginScrollView(scroll);
                 if (preview == null)
                 {
-                    bool Included(Module item) => item.group == "Required" ||
-                        (item.group == "Included" && profile.resolvedModules.Contains(item.id));
+                    bool Included(Module item) => item.group == "Required" || item.group == "Included";
                     showFramework = EditorGUILayout.Foldout(showFramework, "Included framework", true);
                     if (showFramework)
                         EditorGUILayout.LabelField(string.Join(" · ", catalog.modules.Where(Included).Select(m => m.title)),
                             EditorStyles.wordWrappedLabel);
-                    bool legacyConfig = profile.generatorVersion == "2.0" || profile.generatorVersion == "2.1";
-                    foreach (var group in catalog.modules.Where(m => m.group != "Internal" && !Included(m)
-                                                               && !(legacyConfig && m.id == "remote"))
-                                 .GroupBy(m => m.group == "Included" ? "Available framework additions" : m.group))
+                    bool Visible(Module m) => m.group != "Internal" && !Included(m)
+                        && (m.group != "Local data" || profile.configSource != "none");
+                    foreach (var group in catalog.modules.Where(Visible).GroupBy(m => m.group))
                     {
                         EditorGUILayout.Space(5);
                         EditorGUILayout.LabelField(group.Key, EditorStyles.boldLabel);

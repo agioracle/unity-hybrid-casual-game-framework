@@ -89,7 +89,7 @@ namespace Game.Bootstrap
         }
 @ENDDEBUG@    }
 
-    internal sealed class DevelopmentAccount : IAccountAuthenticator, IAccountMigrationTransport, ICloudSaveTransport
+    internal sealed class DevelopmentAccount : IAccountAuthenticator, IAccountMigrationTransport@SYNC@, ICloudSaveTransport@ENDSYNC@
     {
         public ISaveSnapshotStore Store;
         public SaveScope Scope;
@@ -137,7 +137,7 @@ namespace Game.Bootstrap
                 status = record.migrationId == request.migrationId ? "Applied" : "Conflict"
             });
         }
-
+@SYNC@
         public UniTask<RemoteCloudDocument> ReadAsync(CloudRequestContext context, CancellationToken ct = default)
         {
             if (context.Scope != Scope) throw new InvalidOperationException();
@@ -165,6 +165,6 @@ namespace Game.Bootstrap
                 contentId = doc.contentId
             });
         }
-    }
+@ENDSYNC@    }
 }
 #endif

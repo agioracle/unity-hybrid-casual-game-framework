@@ -21,13 +21,13 @@ namespace HCGF.Template.Monetization
         public void Install(IContainerBuilder builder)
         {
             builder.RegisterModule("hcgf.template.monetization", new[] { typeof(IMonetizationService) },
-                new[] { typeof(ISaveService), typeof(IAdsService), typeof(IPlayerSession), typeof(MonetizationModel),
+                new[] { typeof(ISaveService), typeof(IAdsService), typeof(IPlayerSession), typeof(IAdRewardHistory), typeof(IAdSuppressionPolicy),
                     typeof(IEventBus), typeof(IAnalyticsService), typeof(ITimeService) });
             builder.RegisterInstance(_settings);
-            new EntitlementInstaller(new EntitlementSettings { noAdsEntitlementId = _settings.noAdsEntitlementId }).Install(builder);
+            new MonetizationStateInstaller(new EntitlementSettings { noAdsEntitlementId = _settings.noAdsEntitlementId }).Install(builder);
             builder.Register(r => new MonetizationService(r.Resolve<IAdsService>(),
                 r.TryResolve<IPurchaseService>(out var purchases) ? purchases : null, r.Resolve<IPlayerSession>(),
-                r.Resolve<MonetizationModel>(), _settings,
+                r.Resolve<IAdRewardHistory>(), r.Resolve<IAdSuppressionPolicy>(), _settings,
                 r.TryResolve<IRemoteConfigService>(out var remote) ? remote : null, r.Resolve<IEventBus>(),
                 r.Resolve<IAnalyticsService>(), r.Resolve<ISaveService>(), r.Resolve<ITimeService>()), Lifetime.Singleton)
                 .As<IMonetizationService>().AsSelf();

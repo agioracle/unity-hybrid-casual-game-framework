@@ -70,7 +70,9 @@ def check_initialized(project, config, modules):
     for asmdef in folder.rglob('*.asmdef'):
         if not any(asmdef.is_relative_to(folder / kit) for kit in kits):
             raise ValueError('Unselected kit retained: ' + str(asmdef))
-    for path in ('Assets/Game/Data', 'Assets/Game/Core', 'Assets/Editor/Config'):
+    if not (project / 'Assets/Game/Core/Game.Core.asmdef').is_file():
+        raise ValueError('Missing shared game assembly')
+    for path in ('Assets/Game/Data', 'Assets/Game/Core/Configs', 'Assets/Editor/Config'):
         if (project / path).exists() != (config != 'none'):
             raise ValueError('Wrong config layout: ' + path)
     if config != 'none':

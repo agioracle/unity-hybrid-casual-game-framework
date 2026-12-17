@@ -50,7 +50,7 @@ class ManageModulesTests(unittest.TestCase):
         before = self.snapshot()
         report = json.loads(subprocess.check_output(cmd, cwd=self.game))
         self.assertEqual(before, self.snapshot())
-        self.assertEqual(['ads', 'entitlements', 'quests'], report['added'])
+        self.assertEqual(['ads', 'quests'], report['added'])
         subprocess.check_output(cmd + ['--apply', report['token']], cwd=self.game)
         cached = self.game / 'Tools/creation/offline' / KITS / 'Economy.meta'
         cached.write_text('modified')
@@ -84,7 +84,7 @@ class ManageModulesTests(unittest.TestCase):
         asm.write_text(json.dumps(spec))
         before = self.snapshot()
         result = self.apply('quests')
-        self.assertEqual([], result['created'])
+        self.assertIn(KITS + '/LiveOps/Quests/Quests.cs', result['created'])
         self.assertEqual(sorted([PROFILE, 'Assets/Game/Bootstrap/SelectionInstaller.cs',
                                  'Assets/Game/Tests/PlayMode/StarterPlayTests.cs']), result['updated'])
         self.apply('economy')
@@ -105,7 +105,7 @@ class ManageModulesTests(unittest.TestCase):
         upgrade(self.game, target, cloud=True)
         self.assertEqual(before, self.snapshot())
         profile = json.loads((target / PROFILE).read_bytes())
-        self.assertEqual(project_plan('game.test', ['ads', 'iap', 'cloud'], 'Shared'), profile)
+        self.assertEqual(project_plan('game.test', ['ads', 'iap', 'cloud', 'entitlements'], 'Shared'), profile)
 
     def test_custom_guard_does_not_silently_admit_new_simulations(self):
         self.create('ads')
@@ -119,14 +119,14 @@ class ManageModulesTests(unittest.TestCase):
         self.assertEqual('// custom production provider', guard.read_text())
 
     def test_nested_kit_and_development_installers(self):
-        self.create('iap')
+        self.create('iap', 'entitlements')
         nested = self.game / KITS / 'Monetization/Entitlements/MonetizationModel.cs'
         nested.write_text(nested.read_text() + '// game-specific\n')
         original = nested.read_bytes()
         self.apply('ads')
         self.assertEqual(original, nested.read_bytes())
         self.apply('cloud')
-        self.assertEqual(project_plan('game.test', ['iap', 'ads', 'cloud'], 'Shared'),
+        self.assertEqual(project_plan('game.test', ['iap', 'entitlements', 'ads', 'cloud'], 'Shared'),
                          json.loads((self.game / PROFILE).read_bytes()))
         installer = self.game / 'Assets/Game/Bootstrap/DevelopmentAccountInstaller.cs'
         self.assertIn('new CloudSaveInstaller', installer.read_text())
@@ -147,14 +147,15 @@ class ManageModulesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'not installed'):
             manage(self.game, ['remote'])
 
-    def test_legacy_21_add_ads_and_upgrade_without_changing_configuration(self):
-        generate(self.game, project_plan('game.test', [], 'Shared', version='2.1'))
-        report = self.apply('ads')
-        self.assertEqual(['ads', 'entitlements'], report['added'])
-        profile = upgrade(self.game)['profile']
-        self.assertEqual('2.1', profile['generatorVersion'])
-        self.assertIn('remote', profile['resolvedModules'])
-        self.assertNotIn('debug', profile['resolvedModules'])
+    def test_version_mismatch_stops_before_writing(self):
+        self.create('iap')
+        profile = json.loads((self.game / PROFILE).read_bytes())
+        profile['generatorVersion'] = '2.2'
+        (self.game / PROFILE).write_text(json.dumps(profile))
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, 'current Create Game profile'):
+            manage(self.game, ['ads'])
+        self.assertEqual(before, self.snapshot())
 
     def test_preview_only_explains_new_implicit_modules(self):
         self.create('ads')
@@ -172,7 +173,7 @@ class ManageModulesTests(unittest.TestCase):
         self.assertFalse((self.game / KITS / 'Debug').exists())
         for path in (account, store):
             self.assertNotIn('Debug', path.read_text())
-        self.assertIn('await RunAsync(false, ct)', store.read_text())
+        self.assertIn('await RunAsync(null, ct)', store.read_text())
         self.assertIn('await _accounts.LoginAsync(ct)', account.read_text())
         self.apply('debug')
         self.assertIn('Sync test progress', account.read_text())
@@ -180,26 +181,14 @@ class ManageModulesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'not installed'):
             manage(self.game, ['audio'])
 
-    def test_legacy_account_preserves_debug_and_its_cloud_dependency(self):
-        old = project_plan('game.test', ['account'], 'Shared', version='2.0')
-        self.assertEqual(['Debug'], old['kits'])
-        generate(self.game, old)
-        report = self.apply('cloud')
-        self.assertEqual(['cloud', 'network'], report['added'])
-        self.assertEqual(['HTTP networking\n    Required by Cloud save'], report['dependencies'])
-        self.assertEqual(project_plan('game.test', ['account', 'cloud'], 'Shared', version='2.0'),
-                         json.loads((self.game / PROFILE).read_bytes()))
-
-    def test_external_cli_for_previous_game_and_missing_registration(self):
-        generate(self.game, project_plan('game.test', [], 'Shared', version='2.0'))
-        (self.game / 'Assets/Editor/ManageModulesWindow.cs').unlink()
-        cmd = [sys.executable, str(ROOT / 'Tools/manage_modules.py'), '--project', str(self.game), '--add', 'audio']
+    def test_external_cli_and_missing_registration(self):
+        self.create()
+        cmd = [sys.executable, str(ROOT / 'Tools/manage_modules.py'), '--project', str(self.game), '--add', 'toast']
         report = json.loads(subprocess.check_output(cmd))
         subprocess.check_output(cmd + ['--apply', report['token']])
-        legacy = json.loads((self.game / PROFILE).read_bytes())
-        self.assertEqual('2.0', legacy['generatorVersion'])
-        self.assertIn('audio', legacy['resolvedModules'])
-        self.assertFalse({'network', 'utility-ai', 'rewind'} & set(legacy['resolvedModules']))
+        profile = json.loads((self.game / PROFILE).read_bytes())
+        self.assertIn('toast', profile['resolvedModules'])
+        self.assertNotIn('flying', profile['resolvedModules'])
         scope = self.game / 'Assets/Game/Bootstrap/GameLifetimeScope.cs'
         scope.write_text(scope.read_text().replace('InstallSelection(builder);', '// custom'))
         with self.assertRaisesRegex(ValueError, 'InstallSelection'):
@@ -217,6 +206,30 @@ class ManageModulesTests(unittest.TestCase):
         (self.game / PROFILE).write_text(json.dumps(profile))
         with self.assertRaisesRegex(ValueError, 'Profile differs'):
             manage(self.game, ['quests'])
+
+    def test_incremental_independent_services_preserve_sources(self):
+        self.create('localization', 'toast', 'quests', 'iap')
+        root = self.game / 'Assets/Game/Bootstrap'
+        account = root / 'DevelopmentAccountInstaller.cs'
+        store = root / 'DevelopmentStoreInstaller.cs'
+        self.assertNotIn('ICloudSaveTransport', account.read_text())
+        self.assertNotIn('PushAsync', account.read_text())
+        self.assertNotIn('remove_ads', store.read_text())
+        self.assertIn('test_credit', store.read_text())
+        self.assertFalse((self.game / KITS / 'Monetization').exists())
+        self.assertFalse((self.game / KITS / 'LiveOps/CheckIn').exists())
+        self.assertNotIn('TableInstaller', (root / 'SelectionInstaller.cs').read_text())
+        sources = ['Sources', 'Assets/Game/Core', 'Assets/Game/Data']
+        before = project_files.inventory(self.game, sources)
+        added = self.apply('tables', 'flying', 'checkin', 'entitlements', 'cloud')
+        self.assertEqual([], added['dependencies'])
+        self.assertEqual(before, project_files.inventory(self.game, sources))
+        self.assertTrue((self.game / KITS / 'LiveOps/CheckIn/CheckIn.cs').exists())
+        self.assertIn('ICloudSaveTransport', account.read_text())
+        self.assertIn('remove_ads', store.read_text())
+        self.assertIn('test_credit', store.read_text())
+        for installer in ['TableInstaller', 'LocalizationInstaller', 'ToastInstaller', 'FlyingRewardInstaller']:
+            self.assertEqual(1, (root / 'SelectionInstaller.cs').read_text().count(installer))
 
     def test_stale_preview_and_custom_script(self):
         self.create()

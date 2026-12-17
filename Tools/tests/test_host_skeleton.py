@@ -51,7 +51,12 @@ class HostSkeletonTests(unittest.TestCase):
                     guid = (game / (rel + '.meta')).read_text().split('guid: ')[1].splitlines()[0]
                     self.assertIn(guid, scene)
                 self.assertEqual(kind == 'json', 'configManifest:' in scene)
-                for rel in ('Core', 'Data', 'Bootstrap/GameConfigBootStep.cs'):
+                self.assertTrue((game / 'Core/AssemblyInfo.cs').exists())
+                core = json.loads((game / 'Core/Game.Core.asmdef').read_text())
+                self.assertEqual(kind == 'json', 'HCGF.Config' in core['references'])
+                for asm in ('Features/Game.Features', 'Bootstrap/Game.Bootstrap', 'Tests/PlayMode/Game.Tests.PlayMode'):
+                    self.assertIn('Game.Core', json.loads((game / (asm + '.asmdef')).read_text())['references'])
+                for rel in ('Core/Configs', 'Data', 'Bootstrap/GameConfigBootStep.cs'):
                     self.assertEqual(kind == 'json', (game / rel).exists())
                 for script in game.rglob('*.cs'):
                     self.assertNotRegex(script.read_text(), r'@[A-Z_]+@')

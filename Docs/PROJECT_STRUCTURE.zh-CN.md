@@ -12,7 +12,7 @@
 | 游戏平台副本 | `IsolatedProjects/Profiles/<target>/.hcgf-profile.json` | 仅平台专属 SDK 输入与本地构建产物。 |
 | SDK 验证工程 | `IsolatedProjects/WeChatMiniGame` 或 `DouyinMiniGame` | 框架验证所需的 SDK、平台测试与导出器。 |
 
-宿主的 `Assets/Game` 只保留相机版 Boot 和元数据。修改[游戏模板](../Tools/creation/templates/Game)时，保留脚本、字体、文件夹和配置绑定的 GUID。创建器用模板替换场景内容，保留宿主场景的 GUID，按模块渲染安装代码、程序集引用与启动测试。JSON 和 Excel 模式通过导出器生成 Core 和 Data。选择 `none` 时省略这两个目录和配置启动步骤。以下依赖图适用于建项后的游戏。
+宿主的 `Assets/Game` 只保留相机版 Boot 和元数据。修改[游戏模板](../Tools/creation/templates/Game)时，保留脚本、字体、文件夹和配置绑定的 GUID。创建器用模板替换场景内容，保留宿主场景的 GUID，按模块渲染安装代码、程序集引用与启动测试。JSON 和 Excel 模式通过导出器生成 Core 和 Data。2.3 的 `none` 保留 Game.Core，仅省略 Core/Configs、Data 和配置启动步骤。以下依赖图适用于建项后的游戏。
 
 ## 沿单向依赖组织代码
 
@@ -28,7 +28,7 @@ Assets/Template/Modules     selected HCGF.Template.* kits
 Packages/com.hcgf.framework HCGF.* runtime assemblies
 ```
 
-图示表示允许的依赖方向。直接引用所用契约，省略不需要的层。无表工程可能没有 `Game.Core`，需要共享接口时创建程序集并显式补引用。即使功能共用一个 asmdef，也避免同级功能直接相互引用。
+图示表示允许的依赖方向。直接引用所用契约，省略不需要的层。无论是否使用配表，共享接口都放在 `Game.Core` 中。即使功能共用一个 asmdef，也避免同级功能直接相互引用。
 
 - **框架**。运行代码放在 `Packages/com.hcgf.framework/Runtime/<Module>`，公共校验放在包内 `Editor/`，框架测试放在包内 `Tests/`。具体货币、界面、关卡规则和对 Assets 的引用留在包外。
 - **套件**。Economy、Monetization、LiveOps、UI、Debug 只提供通用机制。奖励数量、功能联动和定价放在 Game。保留程序集边界，包括独立的 Entitlements 程序集。

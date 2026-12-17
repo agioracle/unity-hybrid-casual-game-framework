@@ -30,11 +30,20 @@ class ModuleProjects(unittest.TestCase):
         for size in range(len(options) + 1):
             for selection in itertools.combinations(options, size):
                 for mode in ('none', 'json', 'excel'):
+                    local = set(selection) & {'tables', 'localization'}
+                    if mode == 'none' and local:
+                        with self.assertRaises(ValueError):
+                            resolve_modules(self.rows, selection, mode)
+                        continue
                     items, _ = resolve_modules(self.rows, selection, mode)
                     ids = [x['id'] for x in items]
                     self.assertEqual(len(ids), len(set(ids)))
                     self.assertEqual('account' in ids, bool({'account', 'iap', 'cloud'} & set(selection)))
                     self.assertEqual('config' in ids, mode != 'none')
+                    self.assertEqual(local or ({'tables', 'localization'} if mode != 'none' else set()),
+                                     set(ids) & {'tables', 'localization'})
+                    for key in ('entitlements', 'toast', 'flying'):
+                        self.assertEqual(key in ids, key in selection)
                     self.assertEqual('debug' in ids, 'debug' in selection)
                     self.assertTrue({'network', 'audio', 'utility-ai', 'rewind'} <= set(ids))
                     self.assertEqual('remote' in ids, 'remote' in selection)
@@ -50,14 +59,14 @@ class ModuleProjects(unittest.TestCase):
         for extra in [{'conflicts': ['quests']}, {'installer': 'HCGF.Template.LiveOps.QuestInstaller'}]:
             with self.assertRaises(ValueError):
                 resolve_modules(self.rows + [dict(id='bad', group='advanced', **extra)], ['quests', 'bad'], 'none')
-        for key in ['merging', 'core', 'config', 'entitlements']:
+        for key in ['merging', 'core', 'config']:
             with self.assertRaises(ValueError):
                 project_plan('game.test', [key])
 
     def test_selection_order_shared_kits_and_reasons(self):
         first = project_plan('game.test', ['cloud', 'iap', 'quests', 'checkin', 'cloud'])
         self.assertEqual(first, project_plan('game.test', ['iap', 'cloud', 'checkin', 'quests']))
-        self.assertEqual(['LiveOps', 'Monetization/Entitlements'], first['kits'])
+        self.assertEqual(['LiveOps'], first['kits'])
         self.assertIn('Account ← cloud, iap', first['dependencies'])
         explicit = project_plan('game.test', ['account'])
         self.assertIn('account', explicit['requestedModules'])
@@ -71,12 +80,14 @@ class ModuleProjects(unittest.TestCase):
             self.assertEqual([], profile['dependencies'])
         self.assertEqual([], dependency_labels(project_plan('game.test', config='none')))
         profile = project_plan('game.test', ['iap', 'ads', 'account', 'cloud'])
-        self.assertCountEqual([
-            'Purchase entitlements\n    Required by Advertising, In-app purchases',
-        ], dependency_labels(profile))
+        self.assertEqual([], dependency_labels(profile))
         self.assertEqual(['Account\n    Required by Cloud save, In-app purchases'],
                          dependency_labels(project_plan('game.test', ['cloud', 'iap'], config='none'),
                                            installed=['entitlements']))
+
+    def test_rejects_unsupported_generator(self):
+        with self.assertRaisesRegex(ValueError, 'Unsupported generator version'):
+            project_plan('game.test', ['iap'], version='2.2')
 
     def test_previous_cli_flags_are_idempotent(self):
         flags = ['audio', 'network', 'utility-ai', 'rewind']
@@ -171,27 +182,15 @@ class ModuleProjects(unittest.TestCase):
         for mode, remote, ads in itertools.product(('none', 'json', 'excel'), (False, True), (False, True)):
             selection = (['remote'] if remote else []) + (['ads'] if ads else [])
             profile = project_plan('game.test', selection, config=mode)
-            self.assertEqual('2.2', profile['generatorVersion'])
-            self.assertEqual(['Purchase entitlements\n    Required by Advertising'] if ads else [],
+            self.assertEqual('2.3', profile['generatorVersion'])
+            self.assertEqual([],
                              dependency_labels(profile))
             self.assertNotIn('account', profile['resolvedModules'])
             script = game.module_scripts(profile)[game.GAME / 'Bootstrap/SelectionInstaller.cs']
             self.assertEqual(int(remote), script.count('new HCGF.Config.RemoteConfigInstaller()'))
-            self.assertEqual(int(mode != 'none'), script.count('new HCGF.Config.LocalConfigInstaller()'))
+            self.assertEqual(int(mode != 'none'), script.count('new HCGF.Config.TableInstaller()'))
             self.assertNotIn('new HCGF.Config.ConfigInstaller()', script)
             self.assertNotIn('FetchAsync', script)
-
-    def test_legacy_combined_configuration_is_preserved(self):
-        for version in ('2.0', '2.1'):
-            for mode in ('none', 'json', 'excel'):
-                p = project_plan('game.test', ['ads'], config=mode, version=version)
-                code = game.module_scripts(p)[game.GAME / 'Bootstrap/SelectionInstaller.cs']
-                self.assertIn('remote', p['resolvedModules'])
-                self.assertEqual(mode != 'none', 'new HCGF.Config.ConfigInstaller()' in code)
-                self.assertEqual(mode == 'none', 'Register<HCGF.Config.RemoteConfigService>' in code)
-                self.assertNotIn('RemoteConfigInstaller', code)
-            with self.assertRaisesRegex(ValueError, 'non-selectable'):
-                project_plan('game.test', ['remote'], version=version)
 
     def test_stale_preview_and_rollback(self):
         profile = project_plan('game.test')

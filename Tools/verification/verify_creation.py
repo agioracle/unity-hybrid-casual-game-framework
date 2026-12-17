@@ -22,12 +22,12 @@ from verification.platforms.minigames import run_tests, run_exports
 
 PROJECTS = {
     'standard': ('json', []),
-    'full': ('json', ['ads', 'iap', 'cloud', 'economy', 'quests', 'checkin', 'feedback', 'debug', 'remote']),
+    'full': ('json', ['ads', 'iap', 'cloud', 'economy', 'quests', 'checkin', 'toast', 'flying', 'entitlements', 'debug', 'remote']),
     'no-config': ('none', []),
     'xlsx': ('excel', ['quests', 'ads']),
-    'daily': ('json', ['checkin']),
-    'offline': ('none', ['ads']),
-    'store': ('json', ['iap']),
+    'daily': ('json', ['checkin', 'toast', 'tables']),
+    'offline': ('none', ['ads', 'flying']),
+    'store': ('json', ['iap', 'localization']),
     'host': ('json', []),
 }
 
@@ -356,7 +356,7 @@ def run(args, directory):
                 copy_cache(project)
                 if case == 'modules':
                     subprocess.run([sys.executable, 'Tools/create_game.py', '--id', 'com.test.modules',
-                                    '--module', 'checkin'], cwd=project, check=True)
+                                    '--module', 'checkin', '--module', 'tables'], cwd=project, check=True)
                     probe = project / 'Assets/Editor/ManageModulesProbe.cs'
                     shutil.copy2(TEMPLATES / 'ManageModulesProbe.cs.in', probe)
                     step = 'modules-apply'
@@ -367,6 +367,14 @@ def run(args, directory):
                     probe.with_suffix('.cs.meta').unlink(missing_ok=True)
             else:
                 project = create(case, project_plan('com.hcgf.' + config + stamp, modules, config=config))
+            if not archive and case == 'store':
+                # Only the disposable simulated store is allowed to create test orders.
+                test = project / 'Assets/Game/Tests/PlayMode/StarterPlayTests.cs'
+                probe = (TEMPLATES / 'CreditProbe.cs.in').read_text()
+                anchor = '                var shutdown = scope.ShutdownAsync();'
+                if test.read_text().count(anchor) != 1:
+                    raise RuntimeError('Missing purchase test insertion point')
+                test.write_text(test.read_text().replace(anchor, probe + anchor))
             if not archive and case == 'standard':
                 # Change a table value and translations in the generated project, then prove Boot reads them.
                 folder = project / 'Sources/ConfigSource/JSON'
