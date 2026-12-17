@@ -41,6 +41,7 @@ def inputs(p):
                           'Assets/Settings/FrameworkSettings_App.asset', 'Assets/Settings/FrameworkSettings_MiniGame.asset'])
     yield EDITOR / 'HCGF.Project.Editor.asmdef'
     yield EDITOR / 'Platforms.meta'
+    yield EDITOR / 'Platforms/SettingsProfile.cs'
     if p['platform'] == 'Shared':
         yield EDITOR / 'Platforms/PlatformSyncWindow.cs'
         yield EDITOR / 'ManageModulesWindow.cs'
@@ -191,7 +192,69 @@ def export(project, config):
     run('export_configs.py', '--check')
 
 
+def bind_platform_settings(project, target):
+    """Bind just the stock Boot scope in a staged copy. Never edit the source preset."""
+    settings = project / 'Assets/Settings'
+    scene = project / GAME / 'Scenes/Boot.unity'
+    override = settings / 'Platforms' / (target + '.asset')
+    if target not in TARGETS:
+        return
+    if not override.exists() and override.with_suffix('.asset.meta').exists():
+        raise ValueError('Missing platform override asset: ' + str(override))
+    if target not in ('WeChat', 'Douyin') and not override.exists():
+        return
+
+    def guid(path):
+        meta = Path(str(path) + '.meta')
+        match = meta.is_file() and re.search(r'^guid: ([a-f0-9]{32})$', meta.read_text(), re.M)
+        if not match:
+            raise ValueError('Missing or invalid Unity metadata: ' + str(meta))
+        return match[1]
+
+    text = scene.read_text()
+    if not override.exists() and '  settings: {fileID: 11400000,' not in text:
+        return  # Camera-only host or custom Boot with no preset.
+    # Unity keeps the script GUID when a game moves its scope. Resolve candidates by
+    # their serialized identity and leave scenes with a custom scope untouched.
+    scope_file = project / GAME / 'Bootstrap/GameLifetimeScope.cs'
+    candidates = [scope_file] if scope_file.is_file() else (project / 'Assets').rglob('GameLifetimeScope.cs')
+    scripts = {f'm_Script: {{fileID: 11500000, guid: {guid(path)},' for path in candidates}
+    blocks = re.split(r'(?=^--- !u!)', text, flags=re.M)
+    scopes = [i for i, block in enumerate(blocks) if any(script in block for script in scripts)]
+    if len(scopes) != 1:
+        if override.exists():
+            raise ValueError('Cannot bind platform override without one GameLifetimeScope: ' + str(override))
+        return
+    index = scopes[0]
+    block = blocks[index]
+    app = guid(settings / 'FrameworkSettings_App.asset')
+    mini = guid(settings / 'FrameworkSettings_MiniGame.asset')
+    field = re.search(r'^  settings: \{fileID: 11400000, guid: ([a-f0-9]{32}), type: 2\}$', block, re.M)
+    if not field or field[1] not in (app, mini):
+        if override.exists():
+            raise ValueError('Custom Boot settings require an explicit platform binding: ' + str(override))
+        return
+    line = field[0]
+    if target in ('WeChat', 'Douyin'):
+        line = line.replace(app, mini)
+    if override.exists():
+        script = project / 'Packages/com.hcgf.framework/Runtime/Bootstrap/Preset/PlatformSettingsOverride.cs'
+        if f'm_Script: {{fileID: 11500000, guid: {guid(script)},' not in override.read_text():
+            raise ValueError('Invalid PlatformSettingsOverride: ' + str(override))
+        binding = '  platformOverride: {fileID: 11400000, guid: ' + guid(override) + ', type: 2}'
+        if re.search(r'^  platformOverride:', block, re.M):
+            if '  platformOverride: {fileID: 0}' not in block:
+                raise ValueError('Existing Boot platform override conflicts with ' + str(override))
+            block = block.replace('  platformOverride: {fileID: 0}', binding)
+        else:
+            line += '\n' + binding
+    blocks[index] = block.replace(field[0], line, 1)
+    if ''.join(blocks) != text:
+        scene.write_text(''.join(blocks))
+
+
 def prepare_platform(project, platform):
+    bind_platform_settings(project, platform)
     if platform == 'iOS':
         # Xcode 27.1 rejects Unity 2022's default deployment target of 12.0.
         settings = project / 'ProjectSettings/ProjectSettings.asset'

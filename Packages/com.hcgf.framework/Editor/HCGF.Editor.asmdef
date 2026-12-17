@@ -8,6 +8,7 @@
     "HCGF.Bootstrap.Preset",
     "HCGF.Platform",
     "HCGF.Save",
+    "HCGF.Session",
     "HCGF.UI",
     "VContainer"
   ],

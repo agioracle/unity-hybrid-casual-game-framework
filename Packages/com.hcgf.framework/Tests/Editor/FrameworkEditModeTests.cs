@@ -29,6 +29,132 @@ namespace HCGF.Tests
     /// <summary>Domain-agnostic unit tests covering HCGF Framework v0.2 core infrastructure.</summary>
     public sealed partial class FrameworkEditModeTests
     {
+        [Test]
+        public void CreatePresetSettings_RemainsCallableByExportersWithoutMenuItem()
+        {
+            Action createPresets = PlatformBuildMenu.CreatePresetSettings;
+            Assert.IsFalse(createPresets.Method.IsDefined(typeof(UnityEditor.MenuItem), false));
+        }
+
+        [Test]
+        public void PlatformOverride_InheritsOrReplacesWholeAdGroupsWithoutMutatingSources()
+        {
+            var source = ScriptableObject.CreateInstance<FrameworkSettings>();
+            var overlay = ScriptableObject.CreateInstance<PlatformSettingsOverride>();
+            FrameworkSettings result = null;
+            try
+            {
+                source.gameId = "example.test";
+                source.save.integritySalt = "test-only";
+                source.platform.rewardedAdUnitId = "base";
+                source.platform.interstitialAdUnitId = "keep";
+                overlay.overrideRewarded = true;
+                overlay.rewardedPlacements = new[] { new AdPlacementEntry { placement = "revive", adUnitId = "local" } };
+                overlay.overrideCdn = true;
+                overlay.hostServer = "https://assets.example.org";
+                overlay.overrideApi = true;
+                overlay.baseUrl = "https://api.example.org";
+                overlay.targetFrameRate = 45;
+                result = overlay.CreateEffective(source);
+                Assert.AreEqual("example.test", result.gameId);
+                Assert.AreEqual("test-only", result.save.integritySalt);
+                Assert.AreEqual(45, result.platform.targetFrameRate);
+                Assert.AreEqual("keep", result.platform.interstitialAdUnitId);
+                Assert.AreEqual("local", result.platform.ResolveRewardedUnitId("revive"));
+                Assert.IsEmpty(result.platform.ResolveRewardedUnitId("other"));
+                Assert.AreEqual(overlay.hostServer, result.assets.hostServer);
+                Assert.AreEqual(overlay.baseUrl, result.network.baseUrl);
+                result.platform.rewardedPlacements[0].adUnitId = "changed";
+                Assert.AreEqual("local", overlay.rewardedPlacements[0].adUnitId);
+                Assert.AreEqual("base", source.platform.rewardedAdUnitId);
+                Assert.AreEqual(60, source.platform.targetFrameRate);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(result);
+                UnityEngine.Object.DestroyImmediate(overlay);
+                UnityEngine.Object.DestroyImmediate(source);
+            }
+        }
+
+        [Test]
+        public void ReleaseSettings_BannerAndDuplicateAdPlacementsCannotPass()
+        {
+            var platform = new PlatformSettings { bannerAdUnitId = "banner" };
+            var issues = new List<string>();
+            SettingsChecks.Ads(platform, issues);
+            Assert.AreEqual(1, issues.Count);
+            var placement = new AdPlacementEntry { placement = "revive", adUnitId = "unit" };
+            platform.rewardedPlacements = new[] { placement, placement };
+            issues.Clear();
+            SettingsChecks.Ads(platform, issues);
+            Assert.AreEqual(1, issues.Count);
+            platform.rewardedPlacements = new[] { placement };
+            issues.Clear();
+            SettingsChecks.Ads(platform, issues);
+            Assert.IsEmpty(issues);
+            platform.requiredRewardedPlacements = new[] { "revive", "double" };
+            SettingsChecks.Ads(platform, issues);
+            Assert.AreEqual(1, issues.Count);
+            StringAssert.Contains("double", issues[0]);
+            platform.rewardedAdUnitId = "fallback";
+            issues.Clear();
+            SettingsChecks.Ads(platform, issues);
+            Assert.IsEmpty(issues);
+        }
+
+        [Test]
+        public void ReleaseSettings_CheckOnlySelectedRemoteYooAssetMode()
+        {
+            var b = new ContainerBuilder();
+            var assets = new AssetSettings { hostServer = "", fallbackHostServer = "" };
+            new AssetsInstaller(assets).Install(b);
+            var registrations = new List<Registration>();
+            for (int i = 0; i < b.Count; ++i) registrations.Add(b[i].Build());
+            var selected = CompositionAudit.SelectedProviders(registrations);
+            var issues = new List<string>();
+            var instances = CompositionAudit.SelectedSettings(registrations, issues);
+            SettingsChecks.Resources(selected, instances, UnityEditor.BuildTarget.Android, issues);
+            Assert.IsEmpty(issues);
+            SettingsChecks.Resources(selected, instances, UnityEditor.BuildTarget.WebGL, issues);
+            Assert.AreEqual(1, issues.Count);
+            issues.Clear();
+            assets.hostServer = "https://cdn.example.org/game";
+            SettingsChecks.Resources(selected, instances, UnityEditor.BuildTarget.WebGL, issues);
+            Assert.IsEmpty(issues);
+            assets.fallbackHostServer = "https://127.0.0.1";
+            SettingsChecks.Resources(selected, instances, UnityEditor.BuildTarget.WebGL, issues);
+            Assert.AreEqual(1, issues.Count);
+            issues.Clear();
+            selected[typeof(IAssetService)] = typeof(IAssetService);
+            SettingsChecks.Resources(selected, instances, UnityEditor.BuildTarget.WebGL, issues);
+            Assert.IsEmpty(issues);
+        }
+
+        [Test]
+        public void ReleaseSettings_CheckGameIdentityAndIgnoreLegacyIntegritySwitch()
+        {
+            var previous = SettingsChecks.ProjectGameId;
+            var source = ScriptableObject.CreateInstance<FrameworkSettings>();
+            try
+            {
+                SettingsChecks.ProjectGameId = () => "example.test";
+                var errors = new List<string>();
+                SettingsChecks.Identity("example.test", errors);
+                Assert.IsEmpty(errors);
+                SettingsChecks.Identity("example.other", errors);
+                SettingsChecks.Identity(" ", errors);
+                Assert.AreEqual(2, errors.Count);
+                source.save.enableIntegrityInRelease = false;
+                Assert.IsFalse(MiniGameAssetValidator.AuditFrameworkSettings(source, true, out _));
+            }
+            finally
+            {
+                SettingsChecks.ProjectGameId = previous;
+                UnityEngine.Object.DestroyImmediate(source);
+            }
+        }
+
         private readonly struct PingEvent
         {
             public readonly int Value;

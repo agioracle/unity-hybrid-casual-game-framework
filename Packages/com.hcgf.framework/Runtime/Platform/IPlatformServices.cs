@@ -249,11 +249,16 @@ namespace HCGF.Platform
         [Header("Default Ad Unit IDs")]
         public string rewardedAdUnitId = "";
         public string interstitialAdUnitId = "";
-        public string bannerAdUnitId = "";
+        [HideInInspector] public string bannerAdUnitId = "";
 
         [Header("Per-Placement Ad Unit Overrides")]
         public AdPlacementEntry[] rewardedPlacements = Array.Empty<AdPlacementEntry>();
         public AdPlacementEntry[] interstitialPlacements = Array.Empty<AdPlacementEntry>();
+
+        [Tooltip("Business placements that must resolve to a rewarded ID in production, including via the default ID.")]
+        public string[] requiredRewardedPlacements = Array.Empty<string>();
+        [Tooltip("Business placements that must resolve to an interstitial ID in production.")]
+        public string[] requiredInterstitialPlacements = Array.Empty<string>();
 
         public string ResolveRewardedUnitId(string placement) => ResolveUnitId(placement, rewardedPlacements, rewardedAdUnitId);
         public string ResolveInterstitialUnitId(string placement) => ResolveUnitId(placement, interstitialPlacements, interstitialAdUnitId);

@@ -37,6 +37,58 @@ class ProfileWorkflowTests(unittest.TestCase):
         self.assertEqual(ok, result.returncode == 0, result.stderr)
         return result
 
+    def test_moved_scope_preserves_custom_references_and_redirects_only_stock_preset(self):
+        self.initialize('--config', 'none')
+        game = self.root / 'Assets/Game'
+        for suffix in ('cs', 'cs.meta'):
+            name = 'GameLifetimeScope.' + suffix
+            (game / 'Bootstrap' / name).rename(game / name)
+        scene = game / 'Scenes/Boot.unity'
+        original = scene.read_text()
+        def preset(name):
+            return (self.root / f'Assets/Settings/FrameworkSettings_{name}.asset.meta').read_text().splitlines()[1]
+        app, mini = preset('App'), preset('MiniGame')
+        target = Path(sync('WeChat', self.root)['output']) / 'Assets/Game/Scenes/Boot.unity'
+        self.assertEqual(original.replace(app, mini), target.read_text())
+        custom = original.replace(app, 'guid: ' + 'a' * 32)
+        scene.write_text(custom)
+        sync('WeChat', self.root)
+        self.assertEqual(custom, target.read_text())
+
+    def test_platform_override_per_target_reversible_and_transactional(self):
+        self.initialize('--config', 'none')
+        scene = Path('Assets/Game/Scenes/Boot.unity')
+        stock = (self.root / scene).read_text()
+        # Unity writes the empty serialized reference when saving an existing scene.
+        (self.root / scene).write_text(stock.replace('  settings: {', '  platformOverride: {fileID: 0}\n  settings: {'))
+        folder = self.root / 'Assets/Settings/Platforms'
+        folder.mkdir()
+        script = self.root / 'Packages/com.hcgf.framework/Runtime/Bootstrap/Preset/PlatformSettingsOverride.cs.meta'
+        script_guid = script.read_text().splitlines()[1]
+        targets = ('Android', 'iOS', 'WeChat', 'Douyin')
+        for index, target in enumerate(targets, 1):
+            (folder / (target + '.asset')).write_text('  m_Script: {fileID: 11500000, ' + script_guid + ', type: 3}\n')
+            (folder / (target + '.asset.meta')).write_text('guid: ' + str(index) * 32 + '\n')
+        for index, target in enumerate(targets, 1):
+            copy = Path(sync(target, self.root)['output'])
+            text = (copy / scene).read_text()
+            self.assertEqual(1, text.count('  platformOverride:'))
+            self.assertIn('platformOverride: {fileID: 11400000, guid: ' + str(index) * 32, text)
+            suffix = 'App' if index <= 2 else 'MiniGame'
+            preset = Path(f'Assets/Settings/FrameworkSettings_{suffix}.asset')
+            self.assertIn((self.root / (str(preset) + '.meta')).read_text().splitlines()[1], text)
+            self.assertEqual((copy / preset).read_bytes(), (self.root / preset).read_bytes())
+            self.assertEqual(0, sync(target, self.root)['updated'])
+        self.assertIn('platformOverride: {fileID: 0}', (self.root / scene).read_text())
+        (folder / 'Douyin.asset').write_text('not an override')
+        with self.assertRaisesRegex(ValueError, 'Invalid PlatformSettingsOverride'):
+            sync('Douyin', self.root)
+        self.assertEqual(text, (copy / scene).read_text())
+        for name in ('Douyin.asset', 'Douyin.asset.meta'):
+            (folder / name).unlink()
+        sync('Douyin', self.root)
+        self.assertIn('platformOverride: {fileID: 0}', (copy / scene).read_text())
+
     def test_editor_roundtrip(self):
         payload = dict(name='项目 A', id='game.test', targets=[], config='json', modules=['quests'])
 

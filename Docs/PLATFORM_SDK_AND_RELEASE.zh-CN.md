@@ -23,6 +23,15 @@
 
 使用转换后的包测试。检查前后台切换、胶囊安全区、存储配额和用户拒绝授权时的行为。测试弱网、低内存和进程终止的情况。
 
+### 在主工程配置平台差异
+
+1. 在已初始化的主工程中，Android 和 iOS 选择 `Assets/Settings/FrameworkSettings_App.asset`，微信和抖音选择 `FrameworkSettings_MiniGame.asset`。编辑模式下 Inspector 自动检查 Boot，点击 **Refresh Boot status** 可重新检查。在平台副本中，选中 Boot 引用的预设可查看实际生效的只读配置。模块选择与服务注册的区别见 [Inspector 指南](../Packages/com.hcgf.framework/Editor/README.zh-CN.md)。**Show all modules** 可查看未启用模块的配置，勾选后不会安装模块。
+2. 点击 **Create WeChat overrides** 或对应平台按钮，在主工程保存 `Assets/Settings/Platforms/<目标平台>.asset` 及 Unity 元数据。帧率为 0 时沿用预设值。未勾选的分组继承预设，勾选后整组替换，留空即可清除继承值。API 地址、CDN 地址、激励视频、插屏分别控制。
+3. 例如，在 MiniGame 预设的 **Required Rewarded Placements** 中加入 `revive`。分别在微信和抖音覆盖资产中勾选 **Override Rewarded**，将 `revive` 映射到各自的广告单元 ID。默认 ID 也可满足必需广告位。已安装广告服务并声明必需广告位或启用 `RequireProductionAdapter` 时，发布检查要求 ID 有效、映射完整、同类广告位不重复。只填 Banner ID 无法通过。仍需分别在真机验证广告就绪状态。
+4. 保存并执行 **Sync All**。同步工具将对应覆盖资产绑定到目标场景的标准启动作用域。Boot 在私有副本上合并配置，主场景、基础预设、游戏 ID 和存档盐保持不变。在 Unity 中删除覆盖资产后再次同步即可恢复继承。如果 Boot 已引用自定义预设，同步工具会保留引用，遇到覆盖绑定冲突时需先处理冲突。
+
+已有项目升级时，一起更新框架包、配套创建与同步工具，以及 `Assets/Editor/Platforms/SettingsProfile.cs` 和对应元数据。合并本地改动，保留原来的两份预设、GUID、游戏档案和存档盐。没有覆盖资产时继续使用原配置。不要重新执行 Create Game。标准会话的游戏 ID 必须与 `game-profile.json` 一致。变更身份前需安排存档迁移。SDK 专属文件仍由平台副本维护。
+
 ## B. 验证框架的 SDK 接入
 
 使用未初始化的框架和 macOS Unity Hub 编辑器。专用 SDK 工程分别为 `IsolatedProjects/WeChatMiniGame`、`IsolatedProjects/DouyinMiniGame`。先关闭工程，各自准备对应 SDK、`Assets/MiniGameVerification/Editor` 专项测试和导出器。[导出器源码](../Tools/verification/platforms/exporters) 位于运行代码之外。禁止在同一 Unity 工程装入双 SDK。

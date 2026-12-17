@@ -1,4 +1,5 @@
 using System;
+using Inspector = HCGF.Editor.FrameworkSettingsInspector;
 using HCGF.Core.Modules;
 using NUnit.Framework;
 using VContainer;
@@ -7,6 +8,86 @@ namespace HCGF.Tests
 {
     public sealed class ModuleCompositionTests
     {
+        [Test]
+        public void SettingsInspector_DetectsHostAndGivesTargetMarkerPriority()
+        {
+            var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            void Touch(string name)
+            {
+                var file = System.IO.Path.Combine(root, name);
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file));
+                System.IO.File.WriteAllText(file, "{}");
+            }
+            try
+            {
+                Touch("Tools/creation/host-seed.json");
+                Touch("Assets/Editor/Creation/CreateGameWindow.cs");
+                Assert.AreEqual(Inspector.Workspace.Host, Inspector.Detect(root));
+                Touch("game-profile.json");
+                Assert.AreEqual(Inspector.Workspace.Main, Inspector.Detect(root));
+                Touch(".hcgf-profile.json");
+                Assert.AreEqual(Inspector.Workspace.Target, Inspector.Detect(root));
+            }
+            finally { System.IO.Directory.Delete(root, true); }
+        }
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator SettingsInspector_AutoChecksRefreshesAndRecoversWithoutChangingScenes()
+        {
+            var active = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            int count = UnityEngine.SceneManagement.SceneManager.sceneCount;
+            var original = HCGF.Editor.SettingsChecks.ProjectGameId;
+            var asset = UnityEditor.AssetDatabase.LoadAssetAtPath<HCGF.Bootstrap.FrameworkSettings>(
+                "Assets/Settings/FrameworkSettings_App.asset");
+            var editor = (Inspector)UnityEditor.Editor.CreateEditor(asset);
+            try
+            {
+                if (editor.Project == Inspector.Workspace.Host)
+                {
+                    Assert.IsFalse(editor.CanRefresh);
+                    Assert.IsNull(editor.Ads);
+                    Assert.IsNull(editor.Purchases);
+                    yield break;
+                }
+                for (int tick = 0; tick < 120 && !editor.HasRegistrations && editor.Error == null; tick++)
+                    yield return null;
+                Assert.IsNull(editor.Error);
+                Assert.IsTrue(editor.HasRegistrations, $"Project {editor.Project}, updating {UnityEditor.EditorApplication.isUpdating}, playing {UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode}");
+                Assert.IsTrue(editor.Ads.HasValue);
+                Assert.IsTrue(editor.Purchases.HasValue);
+                if (editor.Project == Inspector.Workspace.Sample)
+                {
+                    Assert.AreEqual("SampleAssetService", editor.Backend);
+                    Assert.AreEqual(true, editor.Ads);
+                    Assert.AreEqual(false, editor.Purchases);
+                }
+                var backend = editor.Backend;
+                var ads = editor.Ads;
+                HCGF.Editor.SettingsChecks.ProjectGameId = () => "test.intentional.mismatch";
+                editor.RequestRefresh();
+                editor.RequestRefresh();
+                for (int tick = 0; tick < 120 && !editor.HasRegistrations && editor.Error == null; tick++)
+                    yield return null;
+                StringAssert.Contains("game ID", editor.Error);
+                Assert.IsFalse(editor.HasRegistrations);
+                if (editor.Project == Inspector.Workspace.Sample) Assert.IsNull(editor.Ads);
+                HCGF.Editor.SettingsChecks.ProjectGameId = original;
+                editor.RequestRefresh();
+                for (int tick = 0; tick < 120 && !editor.HasRegistrations && editor.Error == null; tick++)
+                    yield return null;
+                Assert.IsNull(editor.Error);
+                Assert.AreEqual(backend, editor.Backend);
+                Assert.AreEqual(ads, editor.Ads);
+            }
+            finally
+            {
+                HCGF.Editor.SettingsChecks.ProjectGameId = original;
+                UnityEngine.Object.DestroyImmediate(editor);
+            }
+            Assert.AreEqual(count, UnityEngine.SceneManagement.SceneManager.sceneCount);
+            Assert.AreEqual(active, UnityEngine.SceneManagement.SceneManager.GetActiveScene());
+        }
+
         [Test]
         public void SettingsAuditUsesLastInstance_AndRejectsOpaqueFactoryWithoutCallingIt()
         {

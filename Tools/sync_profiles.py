@@ -3,7 +3,6 @@
 import argparse
 import json
 from pathlib import Path
-import re
 import shutil
 import sys
 import tempfile
@@ -54,15 +53,6 @@ def platform_overlay(stage, target, existing):
     prepare_platform(stage, target)
     if target not in DONORS:
         return
-    # Redirect only the stock App reference. Custom scene references belong to the game.
-    def guid(suffix):
-        path = stage / f'Assets/Settings/FrameworkSettings_{suffix}.asset.meta'
-        return re.search(r'^guid: ([a-f0-9]{32})$', path.read_text(), re.M)[1]
-
-    boot = stage / 'Assets/Game/Scenes/Boot.unity'
-    app = '  settings: {fileID: 11400000, guid: ' + guid('App')
-    mini = '  settings: {fileID: 11400000, guid: ' + guid('MiniGame')
-    boot.write_text(boot.read_text().replace(app, mini))
     if existing is None:
         return
     # A manually installed SDK may be a UPM dependency rather than an embedded folder.

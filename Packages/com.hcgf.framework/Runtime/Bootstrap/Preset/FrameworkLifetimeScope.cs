@@ -23,10 +23,41 @@ namespace HCGF.Bootstrap
     {
         [SerializeField] private FrameworkSettings settings;
 
-        protected FrameworkSettings Settings => settings != null ? settings : (settings = ScriptableObject.CreateInstance<FrameworkSettings>());
+        [SerializeField, HideInInspector] private PlatformSettingsOverride platformOverride;
+        private FrameworkSettings effectiveSettings;
+
+        protected FrameworkSettings Settings
+        {
+            get
+            {
+                if (settings == null) settings = ScriptableObject.CreateInstance<FrameworkSettings>();
+                if (platformOverride == null) return settings;
+                if (effectiveSettings == null) effectiveSettings = platformOverride.CreateEffective(settings);
+                return effectiveSettings;
+            }
+        }
+
+        protected override void OnDestroy()
+        {
+            base.OnDestroy();
+            if (effectiveSettings == null) return;
+            if (Application.isPlaying) Destroy(effectiveSettings);
+            else DestroyImmediate(effectiveSettings);
+        }
 
         /// <summary>Stable storage namespace for this scope. Override only to isolate independent environments.</summary>
         protected virtual string SessionGameId => Settings.gameId;
+
+#if UNITY_EDITOR
+        internal string InspectedGameId => SessionGameId;
+
+        internal void ReleaseInspectionSettings()
+        {
+            if (Application.isPlaying || effectiveSettings == null) return;
+            DestroyImmediate(effectiveSettings);
+            effectiveSettings = null;
+        }
+#endif
 
         protected override BootSettings BootConfiguration => new BootSettings(Settings.maxStepRetries, Settings.retryDelaySeconds);
 

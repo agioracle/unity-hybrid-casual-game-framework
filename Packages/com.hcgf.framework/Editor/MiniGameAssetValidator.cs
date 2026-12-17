@@ -68,7 +68,7 @@ namespace HCGF.Editor
                 Debug.Log("[HCGF Validator] Camera-only host. Run Create Game to validate the game composition.");
                 AuditSharedAssets(true, errors, warnings);
             }
-            else RunUnifiedAudit(isReleaseBuild: false, includeMediaScan: true, errors, warnings);
+            else RunUnifiedAudit(isReleaseBuild: false, includeMediaScan: true, errors, warnings, EditorUserBuildSettings.activeBuildTarget);
 
             if (errors.Count == 0 && warnings.Count == 0)
             {
@@ -92,10 +92,10 @@ namespace HCGF.Editor
         /// <see cref="HcgfBuildPreprocessor"/>. In Release builds, default save salt and <c>RequireProductionAdapter</c>
         /// violations escalate to blocking errors.
         /// </summary>
-        internal static void RunUnifiedAudit(bool isReleaseBuild, bool includeMediaScan, List<string> errors, List<string> warnings)
+        internal static void RunUnifiedAudit(bool isReleaseBuild, bool includeMediaScan, List<string> errors, List<string> warnings, BuildTarget target)
         {
             AuditSharedAssets(includeMediaScan, errors, warnings);
-            AuditAllProjectFrameworkSettings(isReleaseBuild, errors, warnings);
+            AuditAllProjectFrameworkSettings(isReleaseBuild, errors, warnings, target);
         }
 
         private static void AuditSharedAssets(bool includeMediaScan, List<string> errors, List<string> warnings)
@@ -252,7 +252,7 @@ namespace HCGF.Editor
                 warning = "[Session GameId] Set FrameworkSettings.gameId to a stable, nonblank game namespace (1..256 characters).";
                 return false;
             }
-            if (!isReleaseBuild || settings == null || settings.save == null || !settings.save.enableIntegrityInRelease)
+            if (!isReleaseBuild || settings == null || settings.save == null)
                 return true;
 
             var salt = settings.save.integritySalt;
@@ -268,7 +268,7 @@ namespace HCGF.Editor
             return true;
         }
 
-        internal static void AuditAllProjectFrameworkSettings(bool isReleaseBuild, List<string> errors, List<string> warnings)
+        internal static void AuditAllProjectFrameworkSettings(bool isReleaseBuild, List<string> errors, List<string> warnings, BuildTarget target)
         {
             var selected = CompositionAudit.InspectBoot(errors, out var installedSettings);
             if (selected.ContainsKey(typeof(ISaveService)) && !installedSettings.Exists(x => x is SaveSettings))
@@ -277,6 +277,8 @@ namespace HCGF.Editor
                 !installedSettings.Exists(x => x is PlatformSettings))
                 errors.Add("[Composition] Installed monetization requires inspectable PlatformSettings for release policy.");
             if (isReleaseBuild) AuditOnlineAdapters(selected, errors);
+            SettingsChecks.Resources(selected, installedSettings, target,
+                isReleaseBuild ? errors : warnings);
             var hasRealAdProvider = CompositionAudit.Production(selected, typeof(IAdProvider));
             // Only the explicitly selected recoverable channel counts; legacy IIapService cannot satisfy this gate.
             var purchaseChannel = Type.GetType("HCGF.Purchases.IPurchaseChannel, HCGF.Purchases");
@@ -304,16 +306,20 @@ namespace HCGF.Editor
                         if (isReleaseBuild && !hasRealIapService && platform.releaseIapPolicy != ReleaseMockPolicy.AllowMockInRelease)
                             errors.Add("[Purchases] Selected channel/verifier/authority must declare ProductionAdapter for this target. Internal test mocks require an explicit AllowMockInRelease policy.");
                     }
-                    if (isReleaseBuild && selected.ContainsKey(typeof(IAdsService)) && platform.releaseAdsPolicy == ReleaseMockPolicy.RequireProductionAdapter &&
-                        !HasAdConfiguration(platform))
-                        errors.Add("[Ads] Production ad placement configuration is empty.");
+                    if (selected.ContainsKey(typeof(IAdsService)))
+                    {
+                        bool required = platform.releaseAdsPolicy == ReleaseMockPolicy.RequireProductionAdapter ||
+                            platform.requiredRewardedPlacements?.Length > 0 || platform.requiredInterstitialPlacements?.Length > 0;
+                        if (required || hasRealAdProvider)
+                            SettingsChecks.Ads(platform, required && isReleaseBuild ? errors : warnings);
+                    }
                 }
             }
         }
 
         internal static bool HasAdConfiguration(PlatformSettings platform)
         {
-            if (!string.IsNullOrWhiteSpace(platform.rewardedAdUnitId) || !string.IsNullOrWhiteSpace(platform.interstitialAdUnitId) || !string.IsNullOrWhiteSpace(platform.bannerAdUnitId)) return true;
+            if (!string.IsNullOrWhiteSpace(platform.rewardedAdUnitId) || !string.IsNullOrWhiteSpace(platform.interstitialAdUnitId)) return true;
             foreach (var mappings in new[] { platform.rewardedPlacements, platform.interstitialPlacements })
                 if (mappings != null) foreach (var entry in mappings)
                     if (!string.IsNullOrWhiteSpace(entry.placement) && !string.IsNullOrWhiteSpace(entry.adUnitId)) return true;
@@ -721,7 +727,7 @@ namespace HCGF.Editor
             var warnings = new List<string>();
             var errors = new List<string>();
 
-            MiniGameAssetValidator.RunUnifiedAudit(isReleaseBuild: isRelease, includeMediaScan: true, errors, warnings);
+            MiniGameAssetValidator.RunUnifiedAudit(isReleaseBuild: isRelease, includeMediaScan: true, errors, warnings, report.summary.platform);
 
             for (var i = 0; i < warnings.Count; i++)
                 Debug.LogWarning($"[HCGF Build Guardrail] {warnings[i]}");

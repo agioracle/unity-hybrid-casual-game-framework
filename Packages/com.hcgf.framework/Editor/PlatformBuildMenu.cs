@@ -10,7 +10,7 @@ using UnityEngine;
 namespace HCGF.Editor
 {
     /// <summary>
-    /// One-click multi-platform target switcher, SDK define synchronizer, and preset generator under <c>HCGF/</c>.
+    /// Switches build targets and synchronizes SDK defines for platform tooling.
     /// Automatically detects WeChat (<c>Wx.asmdef</c>) and Douyin (<c>TTSDK.asmdef</c>) installations across both
     /// UPM and <c>.unitypackage</c> workflows so <c>HCGF.Bootstrap</c> and platform adapters stay in sync.
     /// </summary>
@@ -65,7 +65,7 @@ namespace HCGF.Editor
             Debug.Log($"[HCGF] Switched profile -> Douyin Mini Game (SDK detected={hasDouyinSdk}).");
         }
 
-        [MenuItem("HCGF/Create Preset FrameworkSettings Assets", priority = 50)]
+        /// <summary>Creates missing presets for the WeChat and Douyin verification exporters.</summary>
         public static void CreatePresetSettings()
         {
             const string dir = "Assets/Settings";
@@ -74,18 +74,14 @@ namespace HCGF.Editor
             CreateIfMissing($"{dir}/FrameworkSettings_App.asset", s =>
             {
                 s.platform.targetFrameRate = 60;
-                s.assets.appPlayMode = AssetPlayMode.Host;
-                s.assets.downloadAllOnBootForApp = true;
-                s.assets.bootDownloadTags = new[] { "boot" };
+                s.assets.appPlayMode = AssetPlayMode.Offline;
             });
 
             CreateIfMissing($"{dir}/FrameworkSettings_MiniGame.asset", s =>
             {
                 s.platform.targetFrameRate = 60;
                 s.assets.webPlayMode = AssetPlayMode.Web;
-                // Mini games must enter first screen in <3s: stream assets on demand instead of blocking boot.
-                s.assets.downloadAllOnBootForApp = false;
-                s.assets.bootDownloadTags = System.Array.Empty<string>();
+                // Stream on demand unless the game explicitly supplies boot tags.
                 s.assets.maxConcurrentDownloads = 6;
             });
 
@@ -200,6 +196,9 @@ namespace HCGF.Editor
         {
             if (AssetDatabase.LoadAssetAtPath<FrameworkSettings>(path) != null) return;
             var asset = ScriptableObject.CreateInstance<FrameworkSettings>();
+            asset.assets.hostServer = asset.assets.fallbackHostServer = "";
+            asset.assets.downloadAllOnBootForApp = false;
+            asset.assets.bootDownloadTags = System.Array.Empty<string>();
             configure(asset);
             AssetDatabase.CreateAsset(asset, path);
         }

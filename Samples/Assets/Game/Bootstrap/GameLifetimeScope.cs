@@ -67,8 +67,9 @@ namespace Game.Bootstrap
 
         protected override void InstallFrameworkModules(IContainerBuilder builder)
         {
-            _sandbox = UnityEditor.SessionState.GetBool("HCGF.Showcase.Sandbox", false);
-            UnityEditor.SessionState.EraseBool("HCGF.Showcase.Sandbox");
+            // Editor registration previews must not consume the next sandbox launch.
+            _sandbox = Application.isPlaying && UnityEditor.SessionState.GetBool("HCGF.Showcase.Sandbox", false);
+            if (_sandbox) UnityEditor.SessionState.EraseBool("HCGF.Showcase.Sandbox");
             base.InstallFrameworkModules(builder);
         }
 #endif

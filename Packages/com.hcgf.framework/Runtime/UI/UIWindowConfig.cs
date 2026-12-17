@@ -46,7 +46,8 @@ namespace HCGF.UI
         [Range(0, 1), Tooltip("0 = match width (portrait games), 1 = match height (landscape games).")]
         public float matchWidthOrHeight = 0f;
 
-        public bool applySafeArea = true;
+        // Legacy serialized field. Each window opts in with SafeAreaFitter.
+        [HideInInspector] public bool applySafeArea = true;
     }
 
     /// <summary>Window config paired with a strongly-typed presenter factory supplied by the composition root.</summary>

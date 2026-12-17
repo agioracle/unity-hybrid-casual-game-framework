@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using HCGF.Bootstrap;
+using HCGF.Assets;
+using HCGF.Session;
 using HCGF.Core;
 using HCGF.Platform;
 using UnityEditor;
@@ -18,7 +20,7 @@ namespace HCGF.Editor
         internal static List<object> SelectedSettings(IReadOnlyList<Registration> registrations, List<string> errors)
         {
             var result = new List<object>();
-            foreach (var type in new[] { typeof(HCGF.Save.SaveSettings), typeof(PlatformSettings) })
+            foreach (var type in new[] { typeof(HCGF.Save.SaveSettings), typeof(PlatformSettings), typeof(AssetSettings), typeof(SessionSettings) })
             {
                 Registration selected = null;
                 foreach (var registration in registrations)
@@ -32,7 +34,11 @@ namespace HCGF.Editor
                 if (selected == null) continue;
                 // Only inspect the effective instance. Never execute arbitrary factories in a build audit.
                 if (selected.Provider.GetType().FullName != "VContainer.Internal.ExistingInstanceProvider")
+                {
+                    // Custom backends and platform-dependent session factories cannot be run here.
+                    if (type == typeof(SessionSettings) || type == typeof(AssetSettings)) continue;
                     errors.Add("[Composition] Register " + type.Name + " with RegisterInstance so release configuration can be inspected.");
+                }
                 else result.Add(selected.Provider.SpawnInstance(null));
             }
             return result;
@@ -49,7 +55,8 @@ namespace HCGF.Editor
             }
             return selected;
         }
-        internal static Dictionary<Type, Type> InspectBoot(List<string> errors, out List<object> settings)
+        internal static Dictionary<Type, Type> InspectBoot(List<string> errors, out List<object> settings,
+            Action<FrameworkLifetimeScope> inspectPreset = null)
         {
             var selected = new Dictionary<Type, Type>(); var count = 0; settings = new List<object>();
             foreach (var scene in EditorBuildSettings.scenes)
@@ -65,9 +72,22 @@ namespace HCGF.Editor
                     foreach (var scope in root.GetComponentsInChildren<MinimalFrameworkLifetimeScope>(true))
                     {
                         count++;
-                        var registrations = scope.InspectBuildRegistrations();
-                        foreach (var pair in SelectedProviders(registrations)) selected[pair.Key] = pair.Value;
-                        settings.AddRange(SelectedSettings(registrations, errors));
+                        var preset = scope as FrameworkLifetimeScope;
+                        try
+                        {
+                            if (preset != null) inspectPreset?.Invoke(preset);
+                            var registrations = scope.InspectBuildRegistrations();
+                            foreach (var pair in SelectedProviders(registrations)) selected[pair.Key] = pair.Value;
+                            var instances = SelectedSettings(registrations, errors);
+                            settings.AddRange(instances);
+                            if (selected.ContainsKey(typeof(HCGF.Core.Identity.IPlayerSession)))
+                            {
+                                var session = instances.Find(value => value is SessionSettings) as SessionSettings;
+                                if (session != null || preset != null)
+                                    SettingsChecks.Identity(session?.GameId ?? preset.InspectedGameId, errors);
+                            }
+                        }
+                        finally { preset?.ReleaseInspectionSettings(); }
                     }
                 }
                 catch (Exception e) { errors.Add("[Composition] Boot registration validation failed: " + e.Message); }

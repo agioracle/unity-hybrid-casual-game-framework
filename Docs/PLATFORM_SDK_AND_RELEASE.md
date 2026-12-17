@@ -23,6 +23,15 @@ Mini-games use High managed stripping, engine stripping and single-threaded WebG
 
 Test the converted package. Check background and foreground transitions, the capsule safe area, storage quotas and permission denial. Test weak connections, low memory and process termination.
 
+### Configure a target without duplicating the preset
+
+1. In the initialized main project select `Assets/Settings/FrameworkSettings_App.asset` for Android or iOS, or `FrameworkSettings_MiniGame.asset` for WeChat or Douyin. The Inspector automatically checks Boot in Edit Mode. Use **Refresh Boot status** to retry. In a platform copy, select the preset used by Boot to review the effective read-only settings. See the [Inspector guide](../Packages/com.hcgf.framework/Editor/README.md) for the difference between selected modules and registered services. **Show all modules** exposes optional settings without installing services.
+2. Use **Create WeChat overrides** or the matching target button. Save `Assets/Settings/Platforms/<target>.asset` and its Unity metadata in the main project. Frame rate 0 inherits the base value. An unchecked group inherits the preset. A checked group replaces the entire group, including empty values. API and CDN addresses, rewarded ads and interstitials are independent groups.
+3. For example, add `revive` to **Required Rewarded Placements** in the MiniGame preset. Enable **Override Rewarded** in each target asset and map `revive` to that platform's unit ID. A default ID can satisfy a required placement. During release validation an installed ad service with required placements or `RequireProductionAdapter` must have valid IDs and complete, unique mappings per format. A banner ID alone cannot pass. Verify real ad readiness on each device.
+4. Save and run **Sync All**. Sync binds the selected override to the stock scope in the target scene. Boot applies it to a private copy. The main scene, base settings, game ID and save salt stay unchanged. Remove the override in Unity and sync again to restore inheritance. A custom Boot reference is preserved. Resolve a conflicting binding explicitly before retrying.
+
+For existing projects, update the framework package, the matching creation and sync tools and `Assets/Editor/Platforms/SettingsProfile.cs` with its metadata together. Merge local changes. Keep both existing presets, GUIDs, game profile and save salt. Without an override the previous settings remain active. Never rerun Create Game. The standard session game ID must match `game-profile.json`. Migrate existing saves before changing identity. SDK-specific files still belong in the target copy.
+
 ## B. Check framework SDK integration
 
 Use an uninitialized checkout with the macOS Unity Hub editor. The dedicated, closed SDK projects are `IsolatedProjects/WeChatMiniGame` and `IsolatedProjects/DouyinMiniGame`. Provision the matching SDK plus `Assets/MiniGameVerification/Editor` tests and exporter for each. The [exporter sources](../Tools/verification/platforms/exporters) live outside runtime code. Never put both SDKs in one editor project.

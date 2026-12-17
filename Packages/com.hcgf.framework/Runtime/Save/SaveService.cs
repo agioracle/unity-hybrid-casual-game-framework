@@ -18,7 +18,8 @@ namespace HCGF.Save
         [UnityEngine.Tooltip("Seconds between automatic saves of dirty models. 0 disables autosave.")]
         public float autoSaveInterval = 10f;
 
-        [UnityEngine.Tooltip("Sign & obfuscate saves in non-Editor builds using HMAC-SHA256.")]
+        // Legacy serialized field. Snapshot integrity is mandatory in all builds.
+        [UnityEngine.HideInInspector]
         public bool enableIntegrityInRelease = true;
 
         [UnityEngine.Tooltip("Project-specific HMAC salt. Override per game in FrameworkSettings.")]

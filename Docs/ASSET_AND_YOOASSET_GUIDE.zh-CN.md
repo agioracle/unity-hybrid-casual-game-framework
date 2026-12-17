@@ -15,7 +15,7 @@
 1. 列出窗口地址、表常量、场景地址和可选音频，标明每项首次使用时机。继续使用动态生成的界面时，先制作对应预制体。
 2. 在游戏中配置 YooAsset 2.3.x 收集器。包名与 `AssetSettings.packageName` 一致，默认 `DefaultPackage`。为可寻址预制体、场景和表分配稳定唯一地址。依赖纹理、材质与字体通过 GUID 引用。检查共享图集等重复收集问题。
 3. 使用预设的默认注册路径。移除自定义覆盖，或不注册其他后端并返回 `false`。保留 `InstallAssets` 和启动初始化。所有地址和配置绑定验证完成后再移除 Boot 中多余的直接引用。
-4. 检查 [AssetSettings](../Packages/com.hcgf.framework/Runtime/Assets/AssetSettings.cs)。先测 EditorSimulate，再用真实内置资源测 Offline，或部署清单和资源包后测 Host/Web。配置 `hostServer`、`fallbackHostServer`、下载标签、并发与重试策略。替换回环地址，清空测试缓存后验证目标包。
+4. 检查 [AssetSettings](../Packages/com.hcgf.framework/Runtime/Assets/AssetSettings.cs)。先测 EditorSimulate，再用真实内置资源测 Offline，或部署清单和资源包后测 Host/Web。配置 `hostServer`、`fallbackHostServer`、下载标签、并发与重试策略。新预设的 CDN 地址和启动标签为空，默认关闭启动全量下载。使用默认 Host/Web 工厂时，发布检查要求非本机 HTTPS 地址，并检查已填写的备用地址。Offline 和本地后端无需 CDN。清空测试缓存后验证目标包。
 5. Build Settings 只启用 Boot。其余场景通过 `ISceneService.LoadSceneAsync` 加载。叠加场景记录地址并等待 `UnloadSceneAsync`。验证取消、卸载失败时仍在使用的依赖不会被提前释放。
 
 ## 管理资源所有权

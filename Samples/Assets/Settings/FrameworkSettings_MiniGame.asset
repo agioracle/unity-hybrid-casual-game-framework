@@ -16,15 +16,24 @@ MonoBehaviour:
   platform:
     targetFrameRate: 60
     keepScreenOnInGameplay: 1
+    releaseAdsPolicy: 0
+    releaseIapPolicy: 0
     interstitialCooldownSeconds: 45
     mockAdDelaySeconds: 0.4
+    mockRewardedResult: 0
     rewardedAdUnitId: 
     interstitialAdUnitId: 
     bannerAdUnitId: 
     rewardedPlacements: []
     interstitialPlacements: []
+    requiredRewardedPlacements: []
+    requiredInterstitialPlacements: []
   network:
     baseUrl: 
+    sensitiveHeaders:
+    - Authorization
+    - Cookie
+    - X-API-Key
     timeoutSeconds: 10
     maxRetries: 2
     retryBaseDelaySeconds: 0.75
@@ -33,11 +42,10 @@ MonoBehaviour:
     editorPlayMode: 0
     appPlayMode: 1
     webPlayMode: 3
-    hostServer: http://127.0.0.1/CDN
-    fallbackHostServer: http://127.0.0.1/CDN
+    hostServer:
+    fallbackHostServer:
     downloadAllOnBootForApp: 0
-    bootDownloadTags:
-    - boot
+    bootDownloadTags: []
     maxConcurrentDownloads: 6
     downloadRetryCount: 3
   ui:

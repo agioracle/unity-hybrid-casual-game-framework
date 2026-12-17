@@ -24,6 +24,22 @@ class HostSkeletonTests(unittest.TestCase):
         self.assertIn('\nCamera:\n', scene)
         self.assertNotIn('MonoBehaviour:', scene)
 
+    def test_settings_seeds_match_sample_and_keep_downloads_opt_in(self):
+        for suffix, concurrency in [('App', 8), ('MiniGame', 6)]:
+            path = Path('Assets/Settings') / f'FrameworkSettings_{suffix}.asset'
+            text = (ROOT / path).read_text()
+            self.assertEqual(text, (ROOT / 'Samples' / path).read_text())
+            fields = {key.strip(): value.strip() for key, value in
+                      (line.split(':', 1) for line in text.splitlines() if ':' in line)}
+            for key in ('hostServer', 'fallbackHostServer'):
+                self.assertEqual('', fields[key])
+            for key in ('downloadAllOnBootForApp', 'releaseAdsPolicy', 'releaseIapPolicy', 'mockRewardedResult'):
+                self.assertEqual('0', fields[key])
+            for key in ('bootDownloadTags', 'requiredRewardedPlacements', 'requiredInterstitialPlacements'):
+                self.assertEqual('[]', fields[key])
+            self.assertEqual(str(concurrency), fields['maxConcurrentDownloads'])
+            self.assertIn('sensitiveHeaders:\n    - Authorization\n    - Cookie\n    - X-API-Key', text)
+
     def test_host_rejects_config_writes(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

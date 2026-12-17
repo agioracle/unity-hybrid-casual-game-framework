@@ -92,7 +92,16 @@ def main():
         fixture_rsp = sorted((project / 'Library/Bee/artifacts').glob('*/HCGF.Tests.rsp'), key=lambda p: p.stat().st_mtime_ns)[-1]
         request['compilations'].append({'name': 'CompatibilityFixtures', 'rsp': str(fixture_rsp), 'sources': [str(ROOT / 'Tools/verification/contracts/fixtures/FixedConsumer.cs')]})
         # Compile the actual first three cookbook blocks in both languages, not a separate hand-maintained copy.
-        game_rsp = sorted((project / 'Library/Bee/artifacts').glob('*/Game.Tests.rsp'), key=lambda p: p.stat().st_mtime_ns)[-1]
+        # Generated games have Game.Features but no sample Game.Tests or mandatory UI kit.
+        game_rsp = max((project / 'Library/Bee/artifacts').glob('*/Game.Tests.rsp'),
+                       key=lambda p: p.stat().st_mtime_ns, default=None)
+        extra = []
+        if game_rsp is not None:
+            extra.append(str(project / 'Library/ScriptAssemblies/HCGF.Template.UI.dll'))
+        else:
+            game_rsp = selected.get('Game.Features')
+            if game_rsp is None:
+                raise ValueError('Compile Game.Features before checking cookbook consumers.')
         for locale in ('md', 'zh-CN.md'):
             text = (ROOT / ('Docs/FEATURE_COOKBOOK.' + locale)).read_text()
             blocks = __import__('re').findall(r'```csharp\n(.*?)```', text, __import__('re').S)[:3]
@@ -101,7 +110,7 @@ def main():
             for number, block in enumerate(blocks):
                 path = evidence / ('cookbook-' + locale + '-' + str(number) + '.cs')
                 path.write_text(block); sources.append(str(path))
-            request['compilations'].append({'name': 'Game.Cookbook.' + locale, 'rsp': str(game_rsp), 'sources': sources, 'extraReferences': [str(project / 'Library/ScriptAssemblies/HCGF.Template.UI.dll')]})
+            request['compilations'].append({'name': 'Game.Cookbook.' + locale, 'rsp': str(game_rsp), 'sources': sources, 'extraReferences': extra})
         (evidence / 'request.json').write_text(json.dumps(request))
         completed = subprocess.run([str(dotnet), str(exe), str(evidence / 'request.json')])
         if completed.returncode not in (0, 1): raise ValueError('Semantic analysis could not execute')
