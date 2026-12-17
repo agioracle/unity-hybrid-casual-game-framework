@@ -11,6 +11,7 @@
 | 玩单关离线游戏 | `--config none` | 玩法规则、输入、状态和表现。 |
 | 消耗金币并领取任务奖励 | `--module economy --module quests` | 道具 ID、任务定义、原子发奖和界面。 |
 | 离线优先，按需展示广告 | `--module ads` | 广告位、就绪判断和真实提供方。 |
+| 测试可重复购买的商品 | `--module iap --module debug` | 生产商店的商品目录、验单、发货和恢复。 |
 | 销售永久去广告权益 | `--module ads --module iap --module entitlements` | 账号归属、商店验证、恢复与广告抑制规则。 |
 | 同平台同步进度 | `--module cloud` | 登录、可靠传输、冲突界面和迁移策略。 |
 
@@ -24,6 +25,10 @@
 - 只有 `iap` 和 `cloud` 自动添加 `account`。IAP 默认模拟可重复购买的 `test_credit`。另选 **Permanent entitlements**（`entitlements`）后增加 `remove_ads`。两类商品都保留订单验证、恢复和重复发货保护。发布前替换开发适配器。
 - **Developer tools → Debug tools** 独立可选。需要在开发环境手动触发模拟购买、恢复订单或同步进度时，再勾选 `debug`。关闭调试工具仍会执行已启用的模拟登录和订单恢复。
 
+### 在新建游戏中测试购买
+
+勾选 **In-app purchases** 和 **Debug tools**。进入 Play，在 **GM → Simulation** 中点击两次 **Test Credit**。每笔确认的订单增加一个本地测试点数。用 **Toggle test sales** 停止新购后，**Restore test orders** 仍可恢复订单，同一订单不能重复发货。**Test Remove Ads** 需要 **Permanent entitlements**，**Sync test progress** 需要 **Cloud save**。这些本地模拟只在编辑器和开发构建中运行。
+
 ## 读懂结果
 
 **Your selection** 列出你勾选的功能。**Automatic dependencies** 只列出框架为本次操作额外添加的能力。内置能力、主动选择的功能和已安装的模块都不会重复列出。没有新增依赖时，向导隐藏这一栏。
@@ -36,7 +41,7 @@
 | 选择 None，同时勾选 Cloud save 和 In-app purchases | Account 只列一次，Required by 同时列出两个功能。 |
 | 已有 Advertising，在 Manage Modules 中增装 In-app purchases | 只列 Account。要销售去广告商品，另选 Permanent entitlements。 |
 
-向导和命令行预览使用模块展示名称。磁盘上的 `game-profile.json` 保留完整的依赖记录和内部 ID。
+向导和命令行预览使用模块展示名称。磁盘上的 `game-profile.json` 保留完整的依赖记录和内部 ID。预览单独显示 **Local services**。JSON 或 Excel 使用默认组合时，即使没有显式指定 `tables` 和 `localization`，两项也会出现在 `resolvedModules` 中。
 
 对照 `game-profile.json` 中的 `requestedModules`、`resolvedModules` 和 `dependencies`。`kits` 与 `assemblies` 描述文件和编译依赖。同一程序集中的安装器不会因此全部运行。检查 `GameLifetimeScope.InstallFrameworkModules` 和 `SelectionInstaller.cs` 确认实际注册。
 

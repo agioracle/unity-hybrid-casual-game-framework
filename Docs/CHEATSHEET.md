@@ -9,6 +9,7 @@ Resolve game paths from the current Unity project. Run `Tools/verification` comm
 | Task | Entry | What to check |
 |---|---|---|
 | Initialize once | HCGF → Create Game | `game-profile.json`, `game-platforms.json` |
+| Add features | HCGF → Manage Modules | Preview changes, apply, run Boot and sync closed targets. |
 | Trace registrations | `Assets/Game/Bootstrap/GameLifetimeScope.cs` | `InstallFrameworkModules`, `ConfigureGame`, `SelectionInstaller.cs` in starters |
 | Start gameplay | `GameEntry.OnBootCompletedAsync` | Await the first window or state. |
 | Change data | HCGF → Config → Export Configs | Validate Configs, then Boot |
@@ -38,11 +39,13 @@ The example assumes a typed `InfoPresenter`, a mapped asset and a registered `Ho
 |---|---|---|
 | `IEventBus` | `Subscribe<T>(handler)`, `Publish(evt)` | Struct events. Dispose subscriptions with the listener. |
 | `IUIService` | `IsOpen<T>()`, `OpenAsync<T>(ct)` | Typed windows need the two-type overload. |
-| `IConfigService` | `Get<T>()` | Read after load. Look up missing keys explicitly. |
+| `IConfigService` | `Get<T>()` | Requires Game tables. Read after loading and handle missing keys. |
 | `ILocalizationService` | `Get(key)` | Check translation and glyph coverage. |
+| `IRemoteConfigService` | `GetInt(key, fallback)` | Select Remote Config separately. Registration alone performs no fetch. |
 | `IAssetService` | `LoadAsync<T>(location, ct)` | Dispose the lease after last use. |
 | `ISceneService` | `LoadSceneAsync(location, cancellationToken: ct)` | Check that the game registers a scene backend. |
 | `ISaveService` | `BeginBatch()` → `Edit(model)` on batch → `Commit(batch)` | Inspect Status, CommitId, CapacityExceeded. |
+| `ISaveService` | `ResetProgress(scope, epoch)` | Capture the current owner and committed epoch. Check the result before reporting success. |
 | `IPurchaseService` | `PurchaseAsync(productId, ct)`, `RecoverAsync(ct)` | Check `OperationResult`. Disabling new orders must leave recovery intact. |
 | `IHttpService` | `PostJsonAsync(path, json, cancellationToken: ct)` | Keep `allowRetry=false` for non-idempotent writes. |
 

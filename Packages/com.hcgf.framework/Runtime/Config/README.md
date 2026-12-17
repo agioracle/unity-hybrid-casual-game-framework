@@ -36,4 +36,4 @@ float cd = _remoteConfig.GetFloat("ads.interstitial_cd", 45f);
 
 ## Remote parameters only
 
-Use only `RemoteConfigInstaller` to omit tables and localization. Run `python3 Tools/verification/verify_combinations.py --case iaa` from the framework root. See [JSON and Excel](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/CONFIG_PIPELINE.md).
+Install `RemoteConfigInstaller` alone to skip local services. Run `python3 Tools/verification/verify_creation.py --case remote-only` to check the generated game. Use `python3 Tools/verification/verify_combinations.py --case iaa --case local-config` to check physical trimming in both directions. See [JSON and Excel](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/CONFIG_PIPELINE.md).

@@ -81,4 +81,4 @@ if (rule == null || rule.maxMoves <= 0)
 
 导出器写入 `Assets/Game/Core/Configs/Generated/{GameConfigTables,ConfigManifest}.cs`、`Assets/Game/Data/Configs/{Tables,Localization}/` 和 `Assets/Game/Data/ConfigManifest.asset`。保留原有 .meta GUID。自定义查询放在 Generated 外的 partial 类。不要手改生成的 C#、JSON 或 YAML。
 
-依次核查 `GameConfigBootStep.Register`、Boot 上的清单引用、`ResolveByLocation` 和 `IConfigService.Get<T>()`。重启后验证译文。复杂表参考[示例源数据](../Samples/Sources/ConfigSource/JSON)。修改生成器后在干净框架运行 `python3 Tools/verification/verify_creation.py --case config-menu`。
+核查 `GameConfigBootStep.Register` 和 Boot 的清单引用。启用表格时检查 `ResolveByLocation`，加载后调用 `IConfigService.Get<T>()`。启用多语言时重启并检查 `ILocalizationService.Get("startup.ready")`。只解析 `resolvedModules` 中已启用的服务。复杂表参考[示例源数据](../Samples/Sources/ConfigSource/JSON)。在干净框架运行 `python3 Tools/verification/verify_creation.py --case config-menu --case daily --case store --case modules`，检查菜单、单服务工程和增装。

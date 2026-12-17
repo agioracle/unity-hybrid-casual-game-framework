@@ -45,7 +45,9 @@ python3 Tools/create_game.py --id com.studio.orbit --name Orbit --config json
 
 ## 3. 验证游戏读取了自己的数据
 
-打开 `Assets/Game/Scenes/Boot.unity` 并点击 Play。首屏应显示产品名和本地化就绪文字。这就是新游戏的起点。停止 Play。
+打开 `Assets/Game/Scenes/Boot.unity` 并点击 Play。使用默认 JSON 设置时，首屏应显示产品名和翻译后的就绪文字。停止 Play。
+
+下面的翻译练习需要 JSON 和多语言服务。**Localization Only** 直接读取 `startup.ready`。**Tables Only** 和 **None** 显示 `Framework ready`。如果 JSON 工程只启用了表格，请先在 **Manage Modules** 增装 **Localization**。详见[本地服务选择](INTRODUCTION.zh-CN.md)。
 
 JSON 模式下打开 `Sources/ConfigSource/JSON/Localization/loc_en.json` 和 `loc_zh.json`。把两份文件中 `startup.ready` 的 `value` 改成容易识别的测试文字，保持 `settings.json` 对该键的引用。依次使用 **HCGF → Config → Export Configs** 和 **Validate Configs**，或运行下面两条命令。重新启动 Boot，应看到新文字。
 

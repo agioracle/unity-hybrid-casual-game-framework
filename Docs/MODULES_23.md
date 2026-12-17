@@ -2,6 +2,8 @@
 
 [简体中文](MODULES_23.zh-CN.md)
 
+Framework `v0.1.3` uses generator `2.3`. Use the same generator for Create Game, Manage Modules and the ad-to-hybrid upgrade. [Module selection](INTRODUCTION.md) covers built-in capabilities, automatic dependencies and test commands.
+
 ## P1 · Stable structure and persistence
 
 All new games retain Game.Core for shared contracts. None omits the manifest and tables. Accounts keep login, guest migration and historical purchase protection. Only Cloud save generates synchronization transport and a coordinator.

@@ -4,6 +4,8 @@
 
 示例游戏使用框架和全部 5 个功能套件。主要界面使用预制体。程序集边界见[项目目录规范](../../../Docs/PROJECT_STRUCTURE.zh-CN.md)。
 
+隔离测试 `ProgressionModel_ExplicitImportMigratesBestWinStreakAndSurvivesRestart` 显式开启一次性导入，随后修改未划分玩家范围的源数据，确认重启后仍读取快照。正常运行示例时默认关闭该导入。
+
 ## 体验一局游戏
 
 1. 用 Unity `2022.3.62f3` 打开 Samples 工程，加载 `Assets/Game/Scenes/Boot.unity`。Build Settings 只启用 Boot。场景根对象为 Main Camera 和 `GameLifetimeScope`。

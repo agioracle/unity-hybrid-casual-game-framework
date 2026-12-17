@@ -8,6 +8,8 @@
 - `Preset/` 包含 `FrameworkLifetimeScope` 和 `FrameworkSettings`。使用预设的程序集须在 asmdef 中引用 `HCGF.Bootstrap.Preset`。保留原命名空间、脚本 GUID、序列化字段和 `ConfigureGame` 重写。
 - 物理裁剪时保留 Core 和基础 Bootstrap。移除 Preset 与未使用的实现。排除依赖它们的编辑器工具、测试和示例代码。完整编辑器工具依赖预设。
 
+完整预设通过 `InstallConfiguration` 调用 `ConfigInstaller`，同时加载本地表和获取远程参数。Samples 重写该方法，分别安装 `LocalConfigInstaller` 和 `RemoteConfigInstaller`，启动时不拉取远程参数。Create Game 生成的工程重写 `InstallFrameworkModules`，通过 `InstallSelection` 注册选中的服务。注入配置服务前请核对生成的 `SelectionInstaller.cs`。
+
 ## 启动顺序与身份
 
 使用 `(steps, bus, new BootSettings(retries, delay), entry)` 构造 `BootPipeline`。这个签名在 1.0 契约冻结前已确定。`BootSettings` 只包含重试策略。管线不依赖平台、UI 或预设。

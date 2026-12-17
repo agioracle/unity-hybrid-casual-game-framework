@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-使用 `DebugToolsInstaller` 添加开发调试命令和性能显示。安装器依赖 `HCGF.Save` 和 `HCGF.Assets` 接口。
+通过 `DebugToolsInstaller` 添加开发命令与性能显示。面板依赖 `IPlayerSession`、`ISaveService` 和 `IMemoryPressureService`。在 Create Game 中单独勾选 **Debug tools**。账号、内购和云存档均可独立于调试面板运行。
 
 ## 注册调试命令
 

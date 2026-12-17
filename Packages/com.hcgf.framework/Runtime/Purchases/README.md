@@ -2,7 +2,9 @@
 
 [简体中文](README.zh-CN.md)
 
-`HCGF.Core.IPurchaseService` is the game interface for purchases. The processor requires no ads, UI or template kits. An ad-only project does not install or initialize purchases by default. This package supplies neither a production store adapter nor subscription renewal. The local store supports Editor tests only.
+`HCGF.Core.IPurchaseService` is the game interface for purchases. The processor requires no ads, UI or template kits. Ad-only games omit the processor. Supply production store verification and subscription renewal separately.
+
+Create Game adds Account for IAP. The generated store runs in the Editor and development builds. Each verified `test_credit` order adds one credit in the same `SaveBatch` as the order record. The `simulation.test_credit` model is excluded from ordinary cloud sync. Select Permanent entitlements for `remove_ads`. Test recovery even when sales are disabled. Replace development adapters before release.
 
 ## Prepare a purchase
 

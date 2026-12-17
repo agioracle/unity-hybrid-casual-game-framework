@@ -9,6 +9,7 @@
 | 任务 | 入口 | 核对项 |
 |---|---|---|
 | 一次性初始化 | HCGF → Create Game | `game-profile.json`、`game-platforms.json` |
+| 增装功能 | HCGF → Manage Modules | 预览变更，应用后运行 Boot，再同步已关闭的目标副本。 |
 | 追踪服务 | `Assets/Game/Bootstrap/GameLifetimeScope.cs` | `InstallFrameworkModules`、`ConfigureGame`，启动工程另查 `SelectionInstaller.cs` |
 | 启动玩法 | `GameEntry.OnBootCompletedAsync` | 等待首个窗口或状态。 |
 | 改数据 | HCGF → Config → Export Configs | Validate Configs 后重启 Boot |
@@ -38,11 +39,13 @@ await states.ChangeStateAsync<HomeState>(ct);
 |---|---|---|
 | `IEventBus` | `Subscribe<T>(handler)`、`Publish(evt)` | 结构体事件，随监听器释放订阅。 |
 | `IUIService` | `IsOpen<T>()`、`OpenAsync<T>(ct)` | 有参窗口使用两个泛型参数的重载。 |
-| `IConfigService` | `Get<T>()` | 加载后读取，处理键缺失。 |
+| `IConfigService` | `Get<T>()` | 需要 Game tables。加载后读取，处理键缺失。 |
 | `ILocalizationService` | `Get(key)` | 校验翻译和字形覆盖。 |
+| `IRemoteConfigService` | `GetInt(key, fallback)` | 单独选择 Remote Config。默认注册不会发起请求。 |
 | `IAssetService` | `LoadAsync<T>(location, ct)` | 最后一次使用结束后释放租约。 |
 | `ISceneService` | `LoadSceneAsync(location, cancellationToken: ct)` | 检查场景服务是否已注册。 |
 | `ISaveService` | `BeginBatch()` → 草稿 `Edit(model)` → `Commit(batch)` | 检查 Status、CommitId、CapacityExceeded。 |
+| `ISaveService` | `ResetProgress(scope, epoch)` | 捕获当前存档主体和已提交的重置代次，检查结果后再提示成功。 |
 | `IPurchaseService` | `PurchaseAsync(productId, ct)`、`RecoverAsync(ct)` | 检查 `OperationResult`，停新购时保留恢复。 |
 | `IHttpService` | `PostJsonAsync(path, json, cancellationToken: ct)` | 非幂等写请求保持 `allowRetry=false`。 |
 

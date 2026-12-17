@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-Use `DebugToolsInstaller` to add development commands and a performance display. The installer requires the `HCGF.Save` and `HCGF.Assets` contracts.
+Use `DebugToolsInstaller` for development commands and a performance display. The overlay needs `IPlayerSession`, `ISaveService` and `IMemoryPressureService`. In Create Game, select **Debug tools** explicitly. Account, purchases and cloud save operate without the overlay.
 
 ## Register a command
 

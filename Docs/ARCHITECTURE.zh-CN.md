@@ -8,7 +8,7 @@
 
 ## 装配与生命周期
 
-`HCGF.Bootstrap` 的 `MinimalFrameworkLifetimeScope` 用于显式选装。`FrameworkLifetimeScope` 和 `FrameworkSettings` 依赖 `HCGF.Bootstrap.Preset` 程序集。启动工程在 `InstallFrameworkModules` 中注册基础服务，重写 `ConfigureGame` 并在其中调用 `InstallSelection` 注册解析后的服务。从生成器 2.1 起，即使没有勾选可选功能，也会在这里注册 Audio 和 HTTP。Utility AI 和 Rewind 只需程序集引用。判断可用性要看实际注册。物理裁剪时同时处理依赖预设的编辑器、测试和示例代码。
+`HCGF.Bootstrap` 的 `MinimalFrameworkLifetimeScope` 用于显式选装。`FrameworkLifetimeScope` 和 `FrameworkSettings` 依赖 `HCGF.Bootstrap.Preset` 程序集。启动工程在 `InstallFrameworkModules` 中注册基础服务，重写 `ConfigureGame` 并在其中调用 `InstallSelection` 注册解析后的服务。即使没有勾选可选功能，也会在这里注册 Audio 和 HTTP。Utility AI 和 Rewind 只需程序集引用。判断可用性要看实际注册。物理裁剪时同时处理依赖预设的编辑器、测试和示例代码。
 
 重写 `ConfigureGame`，注册一个 `IGameEntry`。使用服务前先安装其依赖。用 VContainer 注册根服务、模型、启动步骤、状态和 Presenter。容器构建器和解析器仅限在装配入口使用。需要延迟创建对象时，使用类型明确的工厂或注册表。
 
@@ -25,7 +25,7 @@
 | 10 | 初始化玩家会话。 |
 | 20 | 如果已注册 `AccountBindingBootStep`，则恢复已保存的账号绑定。 |
 | 100 | 初始化选定的资源后端。 |
-| 199、200 | GameConfigBootStep 注册清单绑定，LocalConfigBootStep 加载本地表。 |
+| 199、200 | 新建游戏在 199 由 `GameConfigBootStep` 绑定所选本地服务。只有启用表格时才在 200 执行 `LocalConfigBootStep`。None 跳过这两步。 |
 | 201 | 仅在显式要求启动时拉取的工程中执行 RemoteConfigBootStep。失败时独立重试这一步。 |
 | 300 | SaveBootStep 加载当前存档主体的快照。 |
 | 400、401 | 本地模拟在 `BootOrder.Services` 登录测试账号，在下一步恢复测试订单。 |
@@ -52,6 +52,8 @@
 | Indeterminate | PendingRecovery | 保留证据，阻止重复派发，通过原服务恢复。本地存档检查 `RecoveryRequired` 和 `RecoverPending()`。 |
 
 脏数据按周期及暂停、退出时保存。不能依赖系统关闭前的最后一次异步回调。模块移除重装要保留未知条目。版本、重置策略和同步策略变化需要显式迁移。向 `ResetProgress` 传入操作开始时的 scope 与 epoch。重置进度必须保留支付、迁移与权威记录。
+
+新存档默认忽略未划分玩家范围的键。只有确认归属并需要一次性导入时，才在游客首次加载前通过代码设置当前 `SaveSettings` 的 `importUnscopedGuestSaves`。快照版本升级和游客转账号不依赖这个开关。详见[导入与重置](../Packages/com.hcgf.framework/Runtime/Save/README.zh-CN.md)。
 
 ## 账号、购买与云进度
 

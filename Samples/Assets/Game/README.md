@@ -4,6 +4,8 @@
 
 This game combines the framework and all five feature kits. It uses prefab assets for the main screens. See [project layout](../../../Docs/PROJECT_STRUCTURE.md) for the boundaries between assemblies.
 
+`ProgressionModel_ExplicitImportMigratesBestWinStreakAndSurvivesRestart` opts in to a one-time import in an isolated test. The next load reads the snapshot even after the unscoped source changes. Normal sample startup leaves this import disabled.
+
 ## Run a round
 
 1. Open the Samples project in Unity `2022.3.62f3`. Load `Assets/Game/Scenes/Boot.unity`. Only Boot should be active in Build Settings. Its root objects are Main Camera and `GameLifetimeScope`.

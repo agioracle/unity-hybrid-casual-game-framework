@@ -4,6 +4,8 @@
 
 A local ad-only build needs no cloud or migration installer. Select transports explicitly. Each installer registers its shutdown step.
 
+In Create Game, Account enables simulated login and same-platform guest migration. Purchases add Account automatically. Only Cloud save adds the sync transport and coordinator. The **Sync test progress** command also requires Debug tools. Guest migration operates on scoped snapshots independently of `SaveSettings.importUnscopedGuestSaves`.
+
 ## Authenticate the owner
 
 1. Install `AccountSessionInstaller(IAccountAuthenticator)` for platform login and account changes. The adapter exchanges the short-lived platform code with the backend. It returns `AuthenticatedAccount` with a stable `account:` owner ID and an access token. Never use a login code as a storage namespace.

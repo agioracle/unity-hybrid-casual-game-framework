@@ -11,6 +11,7 @@ Preview the module selection before you write game code. The [catalog](../Tools/
 | Play a single offline level | `--config none` | Rules, input, state and visuals. |
 | Spend coins and claim quests | `--module economy --module quests` | Item IDs, quest definitions, atomic rewards and UI. |
 | Offer ads offline-first | `--module ads` | Placement IDs, readiness and a production provider. |
+| Test repeat purchases | `--module iap --module debug` | Product catalog, verification, fulfillment and recovery for the production store. |
 | Sell permanent no-ads | `--module ads --module iap --module entitlements` | Account ownership, store verification, recovery and ad suppression policy. |
 | Sync progress on one platform | `--module cloud` | Login, durable transport, conflict UI and migration policy. |
 
@@ -24,6 +25,10 @@ Preview the module selection before you write game code. The [catalog](../Tools/
 - Only `iap` and `cloud` automatically add `account`. The simulated store offers repeatable `test_credit`. Add **Permanent entitlements** (`entitlements`) for `remove_ads`. Both products use purchase verification, recovery and deduplication. Replace development adapters before release.
 - **Developer tools → Debug tools** is optional. Select `debug` for manual test purchase, restore and cloud sync commands. Development login and order recovery still run without the debug panel when their services are enabled.
 
+### Test a purchase in a generated game
+
+Select **In-app purchases** and **Debug tools**. In Play Mode open **GM → Simulation → Test Credit** twice. Each confirmed order adds one local test credit. **Toggle test sales** stops new orders. **Restore test orders** remains available and must not grant the same order again. **Test Remove Ads** requires **Permanent entitlements**. **Sync test progress** requires **Cloud save**. The local adapters simulate these operations only in the Editor and development builds.
+
 ## Read the result
 
 **Your selection** lists the features you checked. **Automatic dependencies** shows only the extra capabilities needed for this operation. It excludes built-ins, explicit choices and previously installed modules. The wizard hides this section when there are no new dependencies.
@@ -36,7 +41,7 @@ Preview the module selection before you write game code. The [catalog](../Tools/
 | Choose None, Cloud save and In-app purchases | Account appears once with both features under Required by. |
 | Add In-app purchases to an Advertising game in Manage Modules | Only Account appears. Select Permanent entitlements for a no-ads product. |
 
-Wizard and CLI previews use module display names. The saved `game-profile.json` keeps the full dependency record and internal IDs.
+Wizard and CLI previews use module display names. The saved `game-profile.json` keeps the full dependency record and internal IDs. The preview shows **Local services** separately. When JSON or Excel uses the default pair, `tables` and `localization` appear in `resolvedModules` even if neither was requested explicitly.
 
 Compare `requestedModules` to `resolvedModules` and `dependencies` in `game-profile.json`. `kits` and `assemblies` explain file and compilation requirements. Sharing an assembly does not activate every installer in it. Trace `GameLifetimeScope.InstallFrameworkModules` and `SelectionInstaller.cs` to check which services the game registers.
 

@@ -6,6 +6,8 @@
 
 在示例中，`GameLifetimeScope.InstallConfiguration` 分别安装本地表和远程参数服务。启动时只加载本地表。在调试面板选择 **LiveOps → Toggle A/B RemoteCfg**，观察体力消耗和广告奖励倍数变化。覆盖值只保存在内存中，示例不访问远程后端。
 
+示例商店演示 `remove_ads`。**Test Credit** 是 Create Game 生成的模拟商店命令。示例中的 **[System] Reset Progress** 仅用于测试存档，会保留受保护记录，也不会删除账号或云端数据。
+
 ## 一次完整体验
 
 1. 打开 `Assets/Game/Scenes/Boot.unity`，点击 Play。从首页开始对局，暂停后继续，直至本局结束。记录结算前后的余额，然后返回首页。

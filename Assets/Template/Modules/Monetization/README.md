@@ -11,7 +11,7 @@ Ads use `IAdRewardHistory` for deduplication and `IAdSuppressionPolicy` for exis
 - `EntitlementInstaller` installs `HCGF.Template.Entitlements` without Ads, Config or Purchases. Keep the namespace and the `tpl.monetization` save key.
 - `MonetizationInstaller` adds the facade to that state. `PlatformInstaller(settings, installAds: false)` omits ads. `AdsInstaller` adds the ad service and its boot step. Host startup does not initialize purchases.
 - Interstitials use local policy. An optional `IRemoteConfigService` can disable them with `ads.interstitial_enabled`. A missing key defaults to true. No override bypasses no-ads ownership, the local gate or cooldown. The assembly still references the interface in `HCGF.Config`.
-- An ad-only game needs neither the Purchases assembly nor an online backend. A purchase-only game can use entitlements and the processor without the facade or ad SDK. Test both trimmed projects before release.
+- Ads alone need no purchase processor or online backend. Generated IAP games add Account and can sell the simulated `test_credit` without ads or entitlements. Add Permanent entitlements for `remove_ads`. Only add Advertising if the game displays ads.
 
 ## Settle a rewarded ad
 

@@ -11,7 +11,7 @@
 - `EntitlementInstaller` 单独安装 `HCGF.Template.Entitlements`，无需 Ads、Config 或 Purchases。保留原命名空间和存档键 `tpl.monetization`。
 - `MonetizationInstaller` 在权益状态的基础上增加统一接口。`PlatformInstaller(settings, installAds: false)` 跳过广告。`AdsInstaller` 注册广告服务及其启动步骤。宿主启动时不初始化内购。
 - 插屏广告默认使用本地策略。可选的 `IRemoteConfigService` 通过 `ads.interstitial_enabled` 禁用插屏，缺少该键时默认允许。远程开关无法绕过去广告权益、本地展示条件或冷却时间。程序集仍引用 `HCGF.Config` 中的接口。
-- 纯广告游戏无需 Purchases 程序集或在线后端。纯内购游戏可只用权益模块和购买处理器，无需统一接口或广告 SDK。发布前验证这两种裁剪组合。
+- 纯广告无需购买处理器或在线后端。新建游戏选择内购会自动加入账号，无需广告或永久权益即可模拟购买 `test_credit`。增加 Permanent entitlements 后支持 `remove_ads`。游戏需要展示广告时再选 Advertising。
 
 ## 结算激励广告
 

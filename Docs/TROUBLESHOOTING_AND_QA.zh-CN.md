@@ -14,7 +14,8 @@
 | 添加模块中断 | 存在 `.hcgf/adding-modules` | 关闭 Unity，备份该目录，运行 `python3 Tools/manage_modules.py --recover`。若使用了 `--project`，请指定同一路径。检查清单和文件再预览。已提交的变更不会撤销。 |
 | 单个平台失败 | `.hcgf/last-sync.json`、占用、同名本地文件、SDK | 关闭目标并处理冲突。仅在同步事务中断时运行 `python3 Tools/sync_profiles.py --recover WeChat`，替换为实际目标，再执行 Sync All。 |
 | Ready 后无首屏 | 入口完成事件、后端、地址、View 类型与 Canvas | 找到首个失败的异步调用，核对参数类型及预制体绑定。 |
-| 文本未更新或表缺失 | `--source-dir`、`--check --bindings`、语言键、Boot 清单 | 修复源数据、导出、等待导入后重启。示例才加 `--sample`。 |
+| 文本未更新或表缺失 | 先看 `resolvedModules` 的 `tables` 和 `localization`，再查 `--check --bindings` 和 Boot 清单。 | JSON 或 Excel 工程可通过 Manage Modules 补齐服务。修改数据源后导出并重启。None 没有本地数据源。 |
+| 找不到模拟商品 | 检查新建游戏的 `iap`、`entitlements` 和 `debug`。 | 调试面板命令需要 Debug tools。选择内购即可测试 `test_credit`，增加 Permanent entitlements 后可测试 `remove_ads`。 |
 | 重复或遗漏奖励 | 主体、领取 ID、未决提交和已确认交易 | 暂停重复请求，通过原服务核对，重启确认持久状态。 |
 | 只在裁剪后失败 | 实际配置、有参构造函数、模拟服务和 SDK 宏 | 修复 DI 标注或接入，保持裁剪开启再构建。 |
 
@@ -48,7 +49,9 @@ python3 Tools/verification/verify_combinations.py
 
 - 示例检查包括游戏运行、资产和契约。中英文[功能指南](FEATURE_COOKBOOK.zh-CN.md)前三段 C# 会作为消费方编译。场景接线仍需单独在 PlayMode 检查。
 - 创建验证默认覆盖 `host`、`standard`、`full`、`no-config`、`xlsx`、`daily`、`offline`、`store`。宿主验证相机场景、向导和资产。其余工程运行启动与重载测试，标准 JSON 和 Excel 工程另测清单绑定。`--case` 选择子集。`--mac-player` 增加游客存档、广告版升级、读档和重启。`remote-only` 验证仅安装远程参数服务时没有本地表与多语言服务。`remote-only`、`modules`、`config-menu`、`workflow`、`generated`、`ios` 需要显式选择。
-- 测试不同模块组合，检查建项工具是否删除了未使用的依赖。快速对比时使用 `--case iaa --case hybrid`，完整验证时去掉筛选条件。即使测试失败，验证工具也会删除临时工程。调试时可用 `--keep-project` 保留副本。调试结束后，只清理本次保留的副本。
+- `daily` 选择签到、Toast 和仅表格模式。`offline` 选择广告和 Flying rewards，不使用本地配表。`store` 选择内购，本地服务只启用多语言。生成工程的商店探针验证拒绝 `remove_ads`、连续购买两次测试点数和重启恢复。ZIP 测试不注入该购买探针。
+- `modules` 从签到和仅表格模式开始，通过 Manage Modules 增装任务、多语言等服务并重载 Boot。`full` 还会在 macOS 上检查开发适配器能否阻止正式构建。
+- 使用 `python3 Tools/verification/verify_combinations.py --case local-config --case iaa --case hybrid` 检查物理裁剪后的程序集。Create Game 保留框架包源码。去掉筛选条件可验证全部组合。调试时用 `--keep-project` 保留临时副本。
 
 ### Release 源码 ZIP 原地建项
 
@@ -156,7 +159,7 @@ python3 Tools/verification/verify_creation.py --case generated --case workflow
 - **S43** 商品类型与履约由目录决定，不允许自行确认未知订单。
 - **S44** 关窗和重启前后重放广告回调，已观察的奖励意图只记录一次。
 - **S45** 并发初始化、带脏数据重载和释放时拒绝过早或迟到写入。
-- **S46** 测试旧键冲突和过期重置，区分本地重置与云端删除。
+- **S46** 验证新游客默认忽略未划分玩家范围的键及备份。显式启用导入后测试键冲突。拒绝过期重置请求，区分本地重置与云端删除。
 - **S47** 嵌套 DTO 做往返校验，不支持的字段需使用匹配序列化器。
 - **S48** 不手动标脏或抓取中修改时，重载仍保留正确版本。
 - **S49** 缺失 Boot 配置或生产类存在却选用模拟服务时，检查实际生效配置。

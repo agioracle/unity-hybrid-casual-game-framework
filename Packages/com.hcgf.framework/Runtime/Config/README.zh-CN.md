@@ -36,4 +36,4 @@ float cd = _remoteConfig.GetFloat("ads.interstitial_cd", 45f);
 
 ## 只使用远程参数
 
-单独安装 `RemoteConfigInstaller` 即可跳过本地表与多语言。在框架根目录运行 `python3 Tools/verification/verify_combinations.py --case iaa`。详见 [JSON 与 Excel 配表](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/CONFIG_PIPELINE.zh-CN.md)。
+单独安装 `RemoteConfigInstaller` 可跳过本地服务。运行 `python3 Tools/verification/verify_creation.py --case remote-only` 验证生成工程。运行 `python3 Tools/verification/verify_combinations.py --case iaa --case local-config` 分别验证远程和本地组合的物理裁剪。详见 [JSON 与 Excel 配表](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/CONFIG_PIPELINE.zh-CN.md)。

@@ -2,7 +2,9 @@
 
 [English](README.md)
 
-游戏通过 `HCGF.Core.IPurchaseService` 处理购买。处理器不依赖广告、界面或模板套件。纯广告工程默认不安装或初始化购买服务。本包不提供生产商店适配器或订阅续期功能。本机商店仅用于编辑器测试。
+游戏通过 `HCGF.Core.IPurchaseService` 处理购买。处理器不依赖广告、界面或模板套件。纯广告游戏无需安装购买处理器。生产商店验证与订阅续期需要单独接入。
+
+Create Game 选择内购会自动添加账号。生成的模拟商店可在编辑器和开发构建中运行。每笔通过验证的 `test_credit` 订单增加一个点数，点数和订单记录在同一个 `SaveBatch` 中提交。`simulation.test_credit` 模型不参与普通云同步。测试 `remove_ads` 还需勾选 Permanent entitlements。停售后仍需验证恢复，发布前替换开发适配器。
 
 ## 准备购买
 

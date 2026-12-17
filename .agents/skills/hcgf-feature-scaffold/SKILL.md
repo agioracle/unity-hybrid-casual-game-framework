@@ -11,9 +11,9 @@ Read [project rules](../../../AGENTS.md) and [the score walkthrough](../../../Do
 
 - Inspect `game-profile.json`, `.hcgf-profile.json`, asmdefs and GameLifetimeScope. Target copies receive shared edits through sync. For a demonstration use `Samples/Assets/Game`. Leave the uninitialized root unchanged unless the task explicitly changes the starter.
 - Name the user action, success state, rejection path and lifetime. Find a comparable feature in the same game. The generated game has Startup. The clean host keeps only the camera scene and metadata. Edit shared starter templates under `Tools/creation/templates/Game/`. The sample includes Home, Gameplay, Result, Shop, HeroUpgrade and LiveOps.
-- Features includes Audio and HTTP services and references Utility AI and Rewind. Debug is optional even with accounts, cloud saves or purchases.
+- Game.Features includes Audio and HTTP services and references Utility AI and Rewind. Debug is optional even with accounts, cloud saves or purchases.
 - Local tables and Advertising do not enable Remote Config. Select `remote` independently for feature flags.
-- In 2.3, select toast and flying separately. Ads keep the reward ledger without a permanent grant writer. For a no-ads product select iap and entitlements. Only cloud adds synchronization. Keep the existing monetization save key and history guards.
+- In 2.3, select toast and flying separately. Ads keep the reward ledger without a permanent grant writer. For a no-ads product select iap and entitlements. Only cloud adds synchronization. Keep the existing monetization save key and history guards. Generated stores provide test_credit in the Editor and development builds. The independent sample store demonstrates remove_ads.
 - Check actual service installation and readiness. A selected assembly can contain inactive services. For missing optional modules use **HCGF → Manage Modules** in the main game. Review conflicts and dependencies, verify Boot, then sync closed targets. Never rerun Create Game to add a feature.
 
 ## Make one path work end to end
@@ -28,6 +28,6 @@ Read [project rules](../../../AGENTS.md) and [the score walkthrough](../../../Do
 
 Run focused EditMode tests for valid and invalid input. Exercise Boot, open, close, reopen, rapid repeat input and cancellation in PlayMode. If the first screen changes, update its assertion. Keep the second load and wait for shutdown to finish.
 
-For persistent changes, restart the game. Check the exact balance, owner and claim count. Test write failures and replay. Run asset validation.
+Use ResetProgress with the captured scope and epoch for progress resets. Leave SaveSettings.importUnscopedGuestSaves disabled for normal startup, snapshot schema upgrades and guest-to-account migration. For persistent changes, restart the game. Check the exact balance, owner and claim count. Test write failures and replay. Run asset validation.
 
 For sample work run `python3 Tools/verification/verify_sample.py` from the clean repository. For starter changes review affected seed hashes and run `python3 Tools/verification/verify_creation.py --case host --case standard --case modules`. For in-place creation, run `python3 Tools/verification/verify_creation.py --release-zip /path/to/release.zip` on a trusted candidate ZIP. Check the archive hash and all seven cases, including the default game without a Modules folder. If public contracts change follow [QA](../../../Docs/TROUBLESHOOTING_AND_QA.md). Report the working project, registration and address, tests, manual prefab work still needed and unverified targets.

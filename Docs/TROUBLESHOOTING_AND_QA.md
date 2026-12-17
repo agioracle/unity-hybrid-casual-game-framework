@@ -14,7 +14,8 @@ Find the shortest sequence of steps that reproduces the failure. Record the work
 | Module installation interrupted | `.hcgf/adding-modules` exists | Close Unity, back up that directory and run `python3 Tools/manage_modules.py --recover`. If you used `--project`, specify the same path. Inspect files and profile before previewing. Recovery keeps completed commits. |
 | One target failed | `.hcgf/last-sync.json`, locks, untracked collision, missing SDK | Close the target and resolve the conflict. For an interrupted transaction only, use `python3 Tools/sync_profiles.py --recover WeChat` with the actual target. Retry Sync All. |
 | Boot reaches Ready but screen is blank | GameEntry completion, active backend, address, View type and Canvas | Follow the first failing await. Check typed arguments and prefab bindings. |
-| Old text or missing table | `--source-dir`, `--check --bindings`, language keys, Boot manifest | Fix the source, export, wait for import and restart. Use `--sample` only for the reference game. |
+| Old text or missing table | Check `tables` and `localization` in `resolvedModules` before inspecting `--check --bindings` and the Boot manifest. | For JSON or Excel add a missing service in Manage Modules. For source changes export and restart. None has no local source. |
+| Missing simulated product | Check `iap`, `entitlements` and `debug` in the generated game. | Enable Debug tools for panel commands. The test store offers `test_credit` with IAP. Add Permanent entitlements for `remove_ads`. |
 | Duplicate or missing reward | Owner, claim ID, pending commits and confirmed transactions | Stop repeat requests. Reconcile through the owning service and inspect durable state after restart. |
 | Player fails only after stripping | Selected profile, constructors, simulated providers, SDK defines | Fix DI annotations or integration. Rebuild with stripping enabled. |
 
@@ -48,7 +49,9 @@ python3 Tools/verification/verify_combinations.py
 
 - Sample checks include the illustrated game, asset validation and contracts. The first three C# blocks of both [feature guides](FEATURE_COOKBOOK.md) compile as consumers. Separately check scene wiring in PlayMode.
 - Creation defaults to `host`, `standard`, `full`, `no-config`, `xlsx`, `daily`, `offline` and `store`. The host checks the camera scene, wizard and assets. Generated games exercise Boot and reload. Standard JSON and Excel games also check serialized manifest bindings. `--case` selects a subset. `--mac-player` adds a guest save, ad-to-hybrid upgrade, resume and restart. `remote-only` checks Remote Config without tables or localization. `remote-only`, `modules`, `config-menu`, `workflow`, `generated` and `ios` require explicit selection.
-- Run module combinations to check that creation removes unused dependencies. Use `--case iaa --case hybrid` for a quick comparison. Omit the filters for full coverage. The runner removes temporary projects even if a test fails. For debugging, use `--keep-project`. Clean up only the copy you kept for this run.
+- `daily` combines check-in, Toast and tables only. `offline` combines ads and Flying rewards without local data. `store` combines IAP with **Localization Only**. The generated store probe rejects `remove_ads`, buys two credits and checks recovery after restart. ZIP tests omit this purchase probe.
+- `modules` starts with check-in and tables. It adds quests, localization and other services through Manage Modules, then reloads Boot. `full` also checks on macOS that development adapters block a production build.
+- Use `python3 Tools/verification/verify_combinations.py --case local-config --case iaa --case hybrid` to test physically trimmed assemblies. Create Game keeps the framework package source. Omit filters for all combinations. Use `--keep-project` to retain temporary copies for debugging.
 
 ### In-place creation from a Release ZIP
 
@@ -156,7 +159,7 @@ The IDs below describe required behavior, independent of execution status. Injec
 - **S43** Require catalog-defined purchase types and handlers. Prevent manual confirmation of unknown orders.
 - **S44** Replay ad callbacks around close and restart. Persist observed reward intent once.
 - **S45** Race initialization, dirty reload and disposal. Reject premature and late writes.
-- **S46** Test legacy key collisions and stale reset requests. Distinguish local reset from cloud deletion.
+- **S46** Check that a new guest ignores unscoped keys and backups. Exercise key collisions with explicit import enabled. Reject stale reset requests and distinguish local reset from cloud deletion.
 - **S47** Round-trip nested DTOs. Unsupported fields need an appropriate custom serializer.
 - **S48** Mutate without manual dirty flags and during capture. Keep the expected revision when you reload.
 - **S49** Break Boot settings or select a mock despite production code. Inspect the active configuration.

@@ -4,6 +4,8 @@
 
 本地纯广告游戏无需安装云存档或迁移模块。显式选择传输实现。每个安装器都会注册自己的关闭步骤。
 
+在 Create Game 中，Account 启用模拟登录和同平台游客迁移。内购自动添加 Account。只有 Cloud save 会加入同步传输与协调器。手动执行 **Sync test progress** 还需勾选 Debug tools。游客迁移使用按玩家隔离的快照，不依赖 `SaveSettings.importUnscopedGuestSaves`。
+
 ## 验证存档主体
 
 1. 平台登录与切换账号使用 `AccountSessionInstaller(IAccountAuthenticator)`。适配器向后端提交短期平台登录码，取得 `AuthenticatedAccount`，其中包含稳定的 `account:` 主体 ID 和访问令牌。禁止用登录码作为存储命名空间。

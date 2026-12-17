@@ -8,6 +8,8 @@ Choose the scope that matches the modules in the game.
 - `Preset/` contains `FrameworkLifetimeScope` and `FrameworkSettings`. Add `HCGF.Bootstrap.Preset` to the consumer asmdef. Keep the existing namespaces, script GUIDs, serialized fields and `ConfigureGame` override.
 - For physical trimming, keep Core and base Bootstrap. Remove Preset and unused implementations. Exclude dependent editor tools, tests and sample code. The full editor tools require the preset.
 
+The full preset calls `InstallConfiguration` and uses `ConfigInstaller` to load tables and fetch remote values together. Samples overrides this hook with `LocalConfigInstaller` and `RemoteConfigInstaller` without fetching at startup. Create Game overrides `InstallFrameworkModules` and registers selected services through `InstallSelection`. Check the generated `SelectionInstaller.cs` before injecting configuration services.
+
 ## Boot order and identity
 
 Construct `BootPipeline` with `(steps, bus, new BootSettings(retries, delay), entry)`. This signature predates the frozen 1.0 contract. `BootSettings` contains only the retry policy. The pipeline has no platform, UI or preset dependency.

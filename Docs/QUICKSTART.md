@@ -45,7 +45,9 @@ Initialization trims kits required by Samples. Use the original uninitialized ch
 
 ## 3. Prove your game reads its own data
 
-Open `Assets/Game/Scenes/Boot.unity` and press Play. Expect the product name and a localized ready message. Use this minimal screen as the starting point for your game. Stop Play.
+Open `Assets/Game/Scenes/Boot.unity` and press Play. With the default JSON settings, expect the product name and a translated ready message. Stop Play.
+
+The translation exercise below requires JSON and localization. **Localization Only** reads `startup.ready` directly. **Tables Only** and **None** display `Framework ready`. For a JSON game with tables only, add **Localization** in **Manage Modules** before testing translations. See [local services](INTRODUCTION.md).
 
 In JSON mode open `Sources/ConfigSource/JSON/Localization/loc_en.json` and `loc_zh.json`. Change the `value` of `startup.ready` in both files to a recognizable test string. Keep `settings.json` pointing to that key. Use **HCGF → Config → Export Configs**, then **Validate Configs**, or run the two commands below. Reopen Boot. The new text should appear after restart.
 
