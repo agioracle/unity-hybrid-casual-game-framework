@@ -199,9 +199,11 @@ namespace HCGF.Tests
             var revision = model.Revision; model.Change(3);
             Assert.AreEqual(revision + 1, model.Revision); Assert.IsTrue(model.IsDirty);
             Assert.Throws<InvalidOperationException>(() => model.Change(-1)); Assert.AreEqual(3, model.Value);
+#pragma warning disable CS0618 // Registered models must reject all three legacy entry points.
             Assert.Throws<InvalidOperationException>(() => model.Save(storage, new JsonUtilitySerializer()));
             Assert.Throws<InvalidOperationException>(() => model.Load(storage, new JsonUtilitySerializer()));
             Assert.Throws<InvalidOperationException>(() => model.Reset());
+#pragma warning restore CS0618
             using var second = SnapshotService(new MemoryKeyValueStorage());
             Assert.Throws<InvalidOperationException>(() => second.Register(model));
             save.Dispose(); Assert.Throws<ObjectDisposedException>(() => model.Change(4)); Assert.AreEqual(3, model.Value);

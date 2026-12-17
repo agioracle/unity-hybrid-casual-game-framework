@@ -377,6 +377,7 @@ namespace HCGF.Tests
             var serializer = new IntegritySerializer(new JsonUtilitySerializer(), "salt", obfuscate: true);
 
             var m1 = new SampleSaveModel { Score = 100 };
+#pragma warning disable CS0618 // Exercise legacy two-slot storage before snapshot migration.
             m1.Save(storage, serializer);
 
             m1.Score = 250;
@@ -387,6 +388,7 @@ namespace HCGF.Tests
 
             var m2 = new SampleSaveModel();
             m2.Load(storage, serializer);
+#pragma warning restore CS0618
             Assert.AreEqual(100, m2.Score);
         }
 
@@ -1191,14 +1193,15 @@ namespace HCGF.Tests
         }
 
         [Test]
-        public void SaveService_DeleteAll_ResetsInMemoryModelsAndDoesNotRewriteOnDispose()
+        public void SaveService_ResetProgress_ResetsInMemoryModelsAndDoesNotRewriteOnDispose()
         {
             var storage = new MemoryKeyValueStorage();
             var serializer = new JsonUtilitySerializer();
             var bus = new EventBus();
 
+            var session = new TestPlayerSession();
             using (var model = new ReactiveScoreSaveModel())
-            using (var save = new SaveService(storage, serializer, bus, new SaveSettings { autoSaveInterval = 0f }, storage, new TestPlayerSession()))
+            using (var save = new SaveService(storage, serializer, bus, new SaveSettings { autoSaveInterval = 0f }, storage, session))
             {
                 save.Register(model);
                 save.LoadAll();
@@ -1209,8 +1212,10 @@ namespace HCGF.Tests
                 Assert.IsNotNull(save.CommittedSnapshot);
                 Assert.AreEqual(999, model.Score.CurrentValue);
 
-                // DeleteAll -> storage wiped, in-memory model & reactive property reset to default, IsDirty == false
-                save.DeleteAll();
+                var epoch = save.CommittedSnapshot.epoch;
+                var result = save.ResetProgress(session.Current.Scope, epoch);
+                Assert.AreEqual(SaveCommitStatus.Committed, result.Status);
+                Assert.AreEqual(epoch + 1, save.CommittedSnapshot.epoch);
                 Assert.IsFalse(storage.HasKey(model.SaveKey));
                 Assert.IsFalse(storage.HasKey($"{model.SaveKey}.bak"));
                 Assert.AreEqual(0, model.Score.CurrentValue);
@@ -1221,7 +1226,7 @@ namespace HCGF.Tests
                 Assert.IsFalse(storage.HasKey(model.SaveKey));
             }
 
-            // Simulate restart: storage must still be empty and freshly loaded model must have default value
+            // Restart from the reset snapshot without recreating the legacy key.
             Assert.IsFalse(storage.HasKey("test.reactive_score"));
             using var restartedModel = new ReactiveScoreSaveModel();
             using var restartedSave = new SaveService(storage, serializer, bus, new SaveSettings { autoSaveInterval = 0f }, storage, new TestPlayerSession());
