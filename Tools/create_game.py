@@ -11,6 +11,7 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True
+from creation.game_plan import dependency_labels
 from creation.generator import ROOT, GAME, SOURCE, preview, project_plan, write_game
 from sync_profiles import SELECTION, selection, sync_all
 from common.project_files import checked, commit, inventory, restore, sha
@@ -124,10 +125,10 @@ def main():
             raise ValueError('Provide a permanent game ID.')
         profile = project_plan(request['id'], request['modules'] if args.editor else args.module,
                                'Shared', request['config'], request['name'] or ROOT.name)
-        if args.resolve:
-            print(json.dumps(profile))
-        elif args.preview:
-            print(json.dumps(plan_current(profile, targets)))
+        display = plan_current(profile, targets) if args.preview and not args.resolve else profile.copy()
+        display['dependencies'] = dependency_labels(profile)
+        if args.resolve or args.preview:
+            print(json.dumps(display))
         else:
             token = request.get('token') if args.editor else plan_current(profile, targets)['token']
             initialize(profile, targets, token, args.editor)
@@ -137,7 +138,7 @@ def main():
                 if not report['succeeded']:
                     raise SystemExit(1)
             else:
-                print(json.dumps(profile))
+                print(json.dumps(display))
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         cli.error(str(error))
 

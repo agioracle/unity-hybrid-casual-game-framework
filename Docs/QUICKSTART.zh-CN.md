@@ -23,7 +23,7 @@
 打开 **HCGF → Create Game**。
 
 1. **Project**。显示名填 `Orbit`，用自己的永久小写存档 ID 替换示例 `com.studio.orbit`。先不勾选目标平台，点击 **Next**。
-2. **Features**。保留 JSON，展开 **Included framework** 查看内置能力。基础工程无需额外勾选。若要练习后面的广告版升级，现在勾选 Advertising。点击 **Preview**。
+2. **Features**。保留 JSON，展开 **Included framework** 查看内置能力。基础工程无需额外勾选。若要练习后面的广告版升级，现在勾选 Advertising。**Automatic dependencies** 只显示额外引入的能力，每项下方的 **Required by** 标明引入原因。点击 **Preview**。
 3. **Review**。核对输出目录、自动依赖、套件和模拟服务提示。点击 **Initialize project** 并等待重新导入。输入变化时重新预览。
 
 ### 命令行

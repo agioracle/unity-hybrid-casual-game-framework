@@ -25,6 +25,16 @@ Preview the module selection before you write game code. The [catalog](../Tools/
 
 ## Read the result
 
+**Your selection** lists the features you checked. **Automatic dependencies** shows only the extra capabilities needed for this operation. It excludes built-ins, explicit choices and previously installed modules. The wizard hides this section when there are no new dependencies.
+
+| Action | What appears under Automatic dependencies |
+|---|---|
+| Choose only JSON or Excel | Remote config service, required by Tables & localization. Choosing the source already selects tables and localization. |
+| Choose None, Cloud save and In-app purchases | Account appears once with both features under Required by. In-app purchases also adds Purchase entitlements. |
+| Add In-app purchases to an Advertising game in Manage Modules | Only Account appears. The game already has Purchase entitlements. |
+
+Wizard and CLI previews use module display names. The saved `game-profile.json` keeps the full dependency record and internal IDs for compatibility.
+
 Compare `requestedModules` to `resolvedModules` and `dependencies` in `game-profile.json`. `kits` and `assemblies` explain file and compilation requirements. Sharing an assembly does not activate every installer in it. Trace `GameLifetimeScope.InstallFrameworkModules` and `SelectionInstaller.cs` to check which services the game registers.
 
 ## Add modules after initialization

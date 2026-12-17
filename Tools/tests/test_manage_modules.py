@@ -131,6 +131,14 @@ class ManageModulesTests(unittest.TestCase):
         installer = self.game / 'Assets/Game/Bootstrap/DevelopmentAccountInstaller.cs'
         self.assertIn('new CloudSaveInstaller', installer.read_text())
 
+    def test_preview_only_explains_new_implicit_modules(self):
+        self.create('ads')
+        report = self.apply('iap', 'cloud')
+        self.assertEqual(['Account\n    Required by Cloud save, In-app purchases'], report['dependencies'])
+        self.assertEqual([], manage(self.game, ['quests'])['dependencies'])
+        self.assertEqual(project_plan('game.test', ['ads', 'iap', 'cloud'], 'Shared'),
+                         json.loads((self.game / PROFILE).read_bytes()))
+
     def test_debug_is_optional_and_can_be_added_after_store_and_cloud(self):
         self.create('iap', 'cloud', config='none')
         scripts = self.game / 'Assets/Game/Bootstrap'
@@ -151,7 +159,9 @@ class ManageModulesTests(unittest.TestCase):
         old = project_plan('game.test', ['account'], 'Shared', version='2.0')
         self.assertEqual(['Debug'], old['kits'])
         generate(self.game, old)
-        self.assertEqual(['cloud', 'network'], self.apply('cloud')['added'])
+        report = self.apply('cloud')
+        self.assertEqual(['cloud', 'network'], report['added'])
+        self.assertEqual(['HTTP networking\n    Required by Cloud save'], report['dependencies'])
         self.assertEqual(project_plan('game.test', ['account', 'cloud'], 'Shared', version='2.0'),
                          json.loads((self.game / PROFILE).read_bytes()))
 

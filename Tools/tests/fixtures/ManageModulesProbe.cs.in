@@ -41,6 +41,12 @@ public static class ManageModulesProbe
             {
                 if (Field("preview") == null || File.ReadAllText("game-profile.json") != before ||
                     Directory.Exists("Assets/Template/Modules/Economy")) throw new InvalidOperationException("Invalid preview");
+                var report = Field("preview");
+                var reasons = (string[])report.GetType().GetField("dependencies").GetValue(report);
+                if (reasons.Length != 2 ||
+                    !Array.Exists(reasons, s => s == "Account\n    Required by Cloud save, In-app purchases") ||
+                    !Array.Exists(reasons, s => s == "Purchase entitlements\n    Required by Advertising, In-app purchases"))
+                    throw new InvalidOperationException("Incorrect incremental dependencies: " + string.Join(", ", reasons));
                 applying = true;
                 Invoke();
                 return;

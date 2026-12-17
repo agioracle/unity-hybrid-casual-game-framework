@@ -100,8 +100,14 @@ namespace Game.Editor
                 else
                 {
                     EditorGUILayout.Space(10);
-                    EditorGUILayout.LabelField("Adding " + string.Join(", ", preview.added), EditorStyles.wordWrappedLabel);
-                    foreach (var reason in preview.dependencies) EditorGUILayout.LabelField(reason, EditorStyles.wordWrappedLabel);
+                    EditorGUILayout.LabelField("Your selection", EditorStyles.boldLabel);
+                    EditorGUILayout.LabelField(ModuleTitles(additions), EditorStyles.wordWrappedLabel);
+                    if (preview.dependencies.Length > 0)
+                    {
+                        EditorGUILayout.Space(6);
+                        EditorGUILayout.LabelField("Automatic dependencies", EditorStyles.boldLabel);
+                        EditorGUILayout.LabelField(string.Join("\n", preview.dependencies), EditorStyles.wordWrappedLabel);
+                    }
                     foreach (var warning in preview.simulations) EditorGUILayout.HelpBox(warning, MessageType.Warning);
                     ShowPaths("Update", preview.updated);
                     ShowPaths("Create", preview.created);
@@ -123,6 +129,9 @@ namespace Game.Editor
                 }
             }
         }
+
+        private string ModuleTitles(IEnumerable<string> ids) =>
+            string.Join(", ", catalog.modules.Where(item => ids.Contains(item.id)).Select(item => item.title));
 
         private static void ShowPaths(string title, string[] paths)
         {
@@ -159,7 +168,7 @@ namespace Game.Editor
                 if (apply)
                 {
                     OnEnable();
-                    message = "Added " + string.Join(", ", result.added) +
+                    message = "Added " + ModuleTitles(result.added) +
                         ". Verify Boot, then sync target platforms. Backup: " + result.backup;
                 }
                 else

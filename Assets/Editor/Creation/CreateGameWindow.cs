@@ -173,8 +173,13 @@ namespace Game.Editor
                     }
                 }
             }
-            if (resolved != null) DrawList("Automatic dependencies", resolved.dependencies);
+            DrawDependencies(resolved);
             EditorGUILayout.HelpBox("Select capabilities you want to keep. Preview adds dependencies automatically and shows their reasons.", MessageType.Info);
+        }
+
+        private static void DrawDependencies(Preview plan)
+        {
+            if (plan?.dependencies?.Length > 0) DrawList("Automatic dependencies", plan.dependencies);
         }
 
         private static void DrawList(string title, string[] values)
@@ -191,7 +196,7 @@ namespace Game.Editor
             EditorGUILayout.HelpBox("This updates the current project. Unselected starter kits are removed from Assets. Original files are backed up under .hcgf. Unity will recompile.", MessageType.Warning);
             DrawList("Platform copies", targets.Select(t => "IsolatedProjects/Profiles/" + t).ToArray());
             DrawList("Your selection", catalog.modules.Where(m => selected.Contains(m.id)).Select(m => m.title).ToArray());
-            DrawList("Automatic dependencies", preview.dependencies);
+            DrawDependencies(preview);
             DrawList("Shared template folders", preview.kits);
             foreach (var message in preview.simulations) EditorGUILayout.HelpBox(message, MessageType.Warning);
             EditorGUILayout.HelpBox("The framework is included. Optional features bring their own dependencies. Use HCGF → Sync to Target Platforms to update all copies later.", MessageType.Info);

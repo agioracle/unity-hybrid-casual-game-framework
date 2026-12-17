@@ -52,6 +52,8 @@ class ProfileWorkflowTests(unittest.TestCase):
         before = settings.read_bytes()
         plan = invoke('--resolve')
         preview = invoke('--preview')
+        self.assertEqual(['Remote config service\n    Required by Tables & localization'], plan['dependencies'])
+        self.assertEqual(plan['dependencies'], preview['dependencies'])
         payload['token'] = 'stale'
         invoke(ok=False)
         self.assertFalse((self.root / 'game-profile.json').exists())

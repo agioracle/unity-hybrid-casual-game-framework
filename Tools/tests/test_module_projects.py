@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from creation import generator as game
-from creation.game_plan import CATALOG, TARGETS, assembly_graph, closure, project_plan, resolve_modules
+from creation.game_plan import CATALOG, TARGETS, assembly_graph, closure, dependency_labels, project_plan, resolve_modules
 from upgrade_game import upgrade
 
 
@@ -62,6 +62,21 @@ class ModuleProjects(unittest.TestCase):
         self.assertIn('account', explicit['requestedModules'])
         self.assertIn('network', explicit['resolvedModules'])
         self.assertIn('HCGF.Network', explicit['assemblies'])
+
+    def test_dependency_labels_exclude_explicit_choices_and_merge_shared_reasons(self):
+        for mode in ('json', 'excel'):
+            profile = project_plan('game.test', config=mode)
+            self.assertEqual(['Remote config service\n    Required by Tables & localization'],
+                             dependency_labels(profile))
+        self.assertEqual([], dependency_labels(project_plan('game.test', config='none')))
+        profile = project_plan('game.test', ['iap', 'ads', 'account', 'cloud'])
+        self.assertCountEqual([
+            'Remote config service\n    Required by Advertising, Tables & localization',
+            'Purchase entitlements\n    Required by Advertising, In-app purchases',
+        ], dependency_labels(profile))
+        self.assertEqual(['Account\n    Required by Cloud save, In-app purchases'],
+                         dependency_labels(project_plan('game.test', ['cloud', 'iap'], config='none'),
+                                           installed=['entitlements']))
 
     def test_previous_cli_flags_are_idempotent(self):
         flags = ['audio', 'network', 'utility-ai', 'rewind']

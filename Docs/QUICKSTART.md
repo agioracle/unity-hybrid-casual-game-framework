@@ -23,7 +23,7 @@ Choose **one** method. Both methods change the current copy.
 Open **HCGF → Create Game**.
 
 1. **Project** — Set display name `Orbit` and a permanent lower-case save ID such as `com.studio.orbit`. Replace the example with your own ID. Leave targets unchecked for now. Click **Next**.
-2. **Features** — Keep JSON. Expand **Included framework** to inspect built-ins. Select nothing extra for a basic game. For the later ad upgrade example, choose Advertising now. Click **Preview**.
+2. **Features** — Keep JSON. Expand **Included framework** to inspect built-ins. Select nothing extra for a basic game. For the later ad upgrade example, choose Advertising now. Check **Required by** under **Automatic dependencies** to see why each extra capability is included. Click **Preview**.
 3. **Review** — Check the output path, inferred modules, kits and simulation warnings. Click **Initialize project**. Wait for reimport. If inputs changed, preview again.
 
 ### Command line

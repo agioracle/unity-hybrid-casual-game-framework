@@ -116,14 +116,7 @@ def require_current_profile(profile):
         raise ValueError('Expected a current Create Game profile.')
 
 
-def project_plan(game_id, requested=(), platform='Android', config='json', name=None, version=GENERATOR_VERSION):
-    if not re.fullmatch(r'[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+', game_id) or len(game_id) > 96:
-        raise ValueError('Use a permanent lowercase ID such as com.studio.game')
-    if (platform != 'Shared' and platform not in TARGETS) or config not in ('none', 'json', 'excel'):
-        raise ValueError('Unknown platform or configuration source')
-    name = game_id if name is None else name.strip()
-    if not name or len(name) > 80 or re.search(r'[\x00-\x1f/\\:*?"<>|]', name):
-        raise ValueError('Enter a valid display name (1–80 characters)')
+def module_catalog(version):
     rows = json.loads(CATALOG.read_text())['modules']
     if version == '2.0':
         # Rebuild the original graph for additive installs and byte-for-byte upgrade checks.
@@ -134,15 +127,47 @@ def project_plan(game_id, requested=(), platform='Android', config='json', name=
                 row['requires'] = ['debug']
             if row['id'] == 'cloud':
                 row['requires'] = ['account', 'network']
-    elif version == GENERATOR_VERSION:
+    elif version != GENERATOR_VERSION:
+        raise ValueError('Unsupported generator version')
+    return rows
+
+
+def dependency_labels(profile, installed=()):
+    """Describe new, implicit capabilities without changing the persisted profile contract."""
+    rows = module_catalog(profile['generatorVersion'])
+    titles = {row['id']: row['title'] for row in rows}
+    requested = profile['requestedModules']
+    items, reasons = resolve_modules(rows, requested, profile['configSource'])
+    excluded = set(installed) | set(requested)
+    if profile['configSource'] != 'none':
+        excluded.add('config')
+    labels = []
+    for item in items:
+        key = item['id']
+        if key in excluded or item['group'] in ('Required', 'Included'):
+            continue
+        parents = ', '.join(titles[parent] for parent in sorted(set(reasons[key])))
+        labels.append(item['title'] + '\n    Required by ' + parents)
+    return labels
+
+
+def project_plan(game_id, requested=(), platform='Android', config='json', name=None, version=GENERATOR_VERSION):
+    if not re.fullmatch(r'[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+', game_id) or len(game_id) > 96:
+        raise ValueError('Use a permanent lowercase ID such as com.studio.game')
+    if (platform != 'Shared' and platform not in TARGETS) or config not in ('none', 'json', 'excel'):
+        raise ValueError('Unknown platform or configuration source')
+    name = game_id if name is None else name.strip()
+    if not name or len(name) > 80 or re.search(r'[\x00-\x1f/\\:*?"<>|]', name):
+        raise ValueError('Enter a valid display name (1–80 characters)')
+    rows = module_catalog(version)
+    if version == GENERATOR_VERSION:
         # Accept older CLI invocations without recording built-ins as user choices.
         requested = set(requested) - {m['id'] for m in rows if m['group'] == 'Included'}
-    else:
-        raise ValueError('Unsupported generator version')
     requested = sorted(set(requested))
     items, reasons = resolve_modules(rows, requested, config)
     direct, assemblies, kits = resolve_assemblies(items)
     resolved = [m['id'] for m in items]
+    # Existing 2.x profiles and upgrade checks rely on this exact serialization.
     automatic = [m['title'] + ' ← ' + ', '.join(reasons.get(m['id'], ['configuration']))
                  for m in items if m['id'] not in requested and m['group'] not in ('Required', 'Included')]
     return dict(schemaVersion=SCHEMA_VERSION, generatorVersion=version, unity='2022.3.62f3', gameId=game_id,

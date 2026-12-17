@@ -25,6 +25,16 @@
 
 ## 读懂结果
 
+**Your selection** 列出你勾选的功能。**Automatic dependencies** 只列出框架为本次操作额外添加的能力。内置能力、主动选择的功能和已安装的模块都不会重复列出。没有新增依赖时，向导隐藏这一栏。
+
+| 操作 | Automatic dependencies 中的内容 |
+|---|---|
+| 只选 JSON 或 Excel | Remote config service，由 Tables & localization 引入。选择配置源已经包含表格与本地化。 |
+| 选择 None，同时勾选 Cloud save 和 In-app purchases | Account 只列一次，Required by 同时列出两个功能。Purchase entitlements 由 In-app purchases 引入。 |
+| 已有 Advertising，在 Manage Modules 中增装 In-app purchases | 只列 Account。项目中已有 Purchase entitlements。 |
+
+向导和命令行预览使用模块展示名称。为兼容旧项目，磁盘上的 `game-profile.json` 保留完整的依赖记录和内部 ID。
+
 对照 `game-profile.json` 中的 `requestedModules`、`resolvedModules` 和 `dependencies`。`kits` 与 `assemblies` 描述文件和编译依赖。同一程序集中的安装器不会因此全部运行。检查 `GameLifetimeScope.InstallFrameworkModules` 和 `SelectionInstaller.cs` 确认实际注册。
 
 ## 初始化后添加模块
