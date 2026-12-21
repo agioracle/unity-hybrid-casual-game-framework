@@ -2,38 +2,67 @@
 
 [English](README.md)
 
-通过 `IConfigService` 读取游戏表，通过 `IRemoteConfigService` 读取远程参数，通过 `ILocalizationService` 选择语言。
+提供只读配置表加载（`IConfigService`）、键值本地化（`ILocalizationService`）与远程参数覆盖（`IRemoteConfigService`）。独立安装器允许游戏按需裁剪，仅引入实际使用的配置服务。
 
-2.3 用 `TableInstaller`、`LocalizationInstaller` 独立注册。原有组合安装器继续可用。`HCGF.Config.Remote` 独立实现参数存储、批量覆盖和类型转换，不引用 Unity 和本地资源。原有公开 API 仍属于 `HCGF.Config`。
+| | |
+|---|---|
+| 程序集 | `HCGF.Config`（命名空间 `HCGF.Config`）+ `HCGF.Config.Remote`（纯 C#，`noEngineReferences: true`） |
+| 依赖 | `HCGF.Config.Remote`、`HCGF.Core`、`HCGF.Assets`、`UniTask`、`VContainer` |
+| 安装方式 | `TableInstaller`（`tables`）、`LocalizationInstaller`（`localization`）、`RemoteConfigInstaller`（`remote`）、`LocalConfigInstaller` 或兼容预设 `ConfigInstaller`（`FrameworkLifetimeScope.InstallConfiguration`） |
 
-## 安装与获取策略
+## 适用场景
 
-- 仅在选择远程配置时注册 `RemoteConfigInstaller`。每个安装器只注册一次。默认远程服务不会拉取数据。内置 `FetchAsync` 只将 `IsFetched` 设为 true，不代表联网成功。
-- 需要可选更新时，游戏通过自己的传输层获取并校验数据，成功后调用 `ApplyOverrides`。失败时保留上一次覆盖值或读取默认值。内置实现不提供跨启动缓存。
-- 手动装配且必须在启动时获取参数时，使用 `new RemoteConfigInstaller(provider, fetchOnBoot: true).Install(builder)` 替代默认远程安装器。由调用方管理提供方生命周期和超时，提供方需响应取消。独立的 `RemoteConfigBootStep` 在本地步骤之后运行，失败按启动策略重试，耗尽后阻止进入游戏。
-- 原有 `ConfigInstaller` 与 `ConfigBootStep` 仍组合注册并并行等待两项操作。完整预设默认沿用此行为。参考 Samples 重写 `InstallConfiguration` 使用独立安装器，避免重复注册。
+使用 `IConfigService` 读取 JSON 或 Luban 二进制配表，使用 `ILocalizationService` 切换语言，使用 `IRemoteConfigService` 读取远程 A/B 参数与功能开关。配表编写与导出流程见[配置管线文档](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/CONFIG_PIPELINE.zh-CN.md)。
 
-## 注册与加载配置表
+## 配置与安装
 
-1. 每个类型只注册一次。确需替换时，在开始加载前调用 `ConfigService.Replace<T>`。加载开始后注册表冻结。
-2. `LocalConfigBootStep` 依次加载已注册的 `TextAsset` 表。`ConfigService` 使用指定的解析器处理 JSON 或二进制数据，并立即释放每个 `AssetLease<TextAsset>`。
-3. 实现 `IConfigReferenceValidator` 的表根据完整候选数据校验引用。同步使用传入的查询接口。不要保留该接口，也不要在校验期间读取上一版数据。
-4. 服务串行加载，一次性发布全部表。失败时保留上一版完整数据。解析器须像示例生成代码一样返回不可变表或独立副本。框架不会通过反射复制任意解析结果。
+按游戏需求选择对应的安装器：
 
-## 读取远程参数与译文
+| 安装器 | 模块 ID | 注册服务 | 启动步骤 |
+|---|---|---|---|
+| `TableInstaller` | `hcgf.tables` | `IConfigService` | `LocalConfigBootStep`（`BootOrder.Config` = `200`） |
+| `LocalizationInstaller` | `hcgf.localization` | `ILocalizationService` | 无 |
+| `LocalConfigInstaller` | `hcgf.config` | `IConfigService`、`ILocalizationService` | `LocalConfigBootStep`（`200`） |
+| `RemoteConfigInstaller(provider, fetchOnBoot)` | `hcgf.remote-config` | `IRemoteConfigService` | `fetchOnBoot: true` 时注册 `RemoteConfigBootStep`（`201`） |
+| `ConfigInstaller`（兼容预设） | `hcgf.config` | 全部三项服务 | `ConfigBootStep`（`200`，并发等待本地加载与远程拉取） |
 
-`RemoteConfigService` 一次准备整批覆盖值。调用 `GetInt`、`GetFloat`、`GetBool` 或 `GetString` 时指定默认值。浮点数不是有限值时，接口返回指定的默认值。
+`FrameworkLifetimeScope.InstallConfiguration` 默认使用 `ConfigInstaller`。重写该方法即可独立组合 `LocalConfigInstaller`（或 `TableInstaller` + `LocalizationInstaller`）与 `RemoteConfigInstaller`，避免重复注册。
 
-`LocalizationService` 通过字典实现 `Get(key)` 和 `Format(key, args)`，缺少译文时回退到 `"en"`。`SetLanguage(code)` 保存语言选择并发布 `LanguageChangedEvent`。
+远程拉取策略：
+
+- `new RemoteConfigInstaller()` 不会触发网络请求。内置 `RemoteConfigService.FetchAsync` 仅将 `IsFetched` 置为 `true`，且不提供持久化缓存。
+- 若需可选在线刷新，由游戏自有网络层拉取并校验后调用 `ApplyOverrides`；失败时保留已有覆盖值或回退到查询默认值。
+- 若需启动期强制拉取，使用 `new RemoteConfigInstaller(provider, fetchOnBoot: true)`。调用方自行管理 `provider` 的生命周期与超时；`RemoteConfigBootStep` 在本地表之后执行，遵循启动重试策略，最终失败会阻断进入游戏。
+
+## 用法
+
+| 类型 | 用途 |
+|---|---|
+| `IConfigService` / `ConfigService` | 顺序加载注册的 `TextAsset` 配置表，解析后立即释放 `AssetLease<TextAsset>`，执行 `IConfigReferenceValidator` 后原子发布整批数据。 |
+| `IConfigReferenceValidator` | 可选的同步跨表引用校验接口，在发布前针对待发布批次运行。 |
+| `ILocalizationService` / `LocalizationService` | 基于字典的 `Get(key)` 与 `Format(key, args)`（不变区域性），缺失时回退到 `"en"` 再回退原键；语言选择持久化于 `hcgf.loc.lang` 并发布 `LanguageChangedEvent`。 |
+| `IRemoteConfigService` / `RemoteConfigService` | 基于暂存批量覆盖（`HCGF.Config.Remote.RemoteValues`）提供带默认值的类型化查询（`GetString`、`GetInt`、`GetFloat`、`GetBool`）。 |
 
 ```csharp
-// Register a JSON or Luban binary table in ConfigureGame()
+// 在 ConfigureGame() 中注册配置表
 builder.RegisterConfig("Config/levels", asset => JsonUtility.FromJson<LevelTable>(asset.text));
 
-// Read a remote A/B parameter
-float cd = _remoteConfig.GetFloat("ads.interstitial_cd", 45f);
+// 启动完成后读取
+var levels = _config.Get<LevelTable>();
+var cooldown = _remoteConfig.GetFloat("ads.interstitial_cd", 45f);
+var title = _localization.Format("ui.level_title", 3);
 ```
 
-## 只使用远程参数
+## 规则
 
-单独安装 `RemoteConfigInstaller` 可跳过本地服务。运行 `python3 Tools/verification/verify_creation.py --case remote-only` 验证生成工程。运行 `python3 Tools/verification/verify_combinations.py --case iaa --case local-config` 分别验证远程和本地组合的物理裁剪。详见 [JSON 与 Excel 配表](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/CONFIG_PIPELINE.zh-CN.md)。
+- 每种配置表类型在加载开始前只能注册一次，开始加载后注册表即冻结；如需显式覆盖，仅可在首次加载前调用 `ConfigService.Replace<T>`。
+- 禁止并发调用 `LoadAllAsync`（会抛出 `InvalidOperationException`）。加载失败或取消时，上一个完整版本保持可见，且所有已加载的 `AssetLease<TextAsset>` 都会被释放。
+- 在 `IConfigReferenceValidator.ValidateReferences(resolve)` 中只能同步使用传入的 `resolve` 查询待发布批次，禁止保存该委托或读取上一代数据。
+- 解析器应返回不可变表对象或防御性副本；`ConfigService` 不会通过反射深拷贝解析结果。
+- 调用 `IRemoteConfigService` 查询方法时必须提供安全的默认值。非有限浮点数（`NaN`、`Infinity`）会回退到默认值；`ApplyOverrides` 遇到空白键会整批拒绝，不产生部分写入。
+- 除非替换了真实远程提供方，否则切勿将 `RemoteConfigService.IsFetched == true` 视为网络拉取成功。
+
+## 测试
+
+- [ConfigBoundaryTests.cs](../../Tests/Editor/ConfigBoundaryTests.cs)：本地表与远程失败解耦、仅远程配置不自动拉取、批次失败回滚与租约释放、注册表冻结及远程校验与回退。
+- [FrameworkEditModeTests.cs](../../Tests/Editor/FrameworkEditModeTests.cs)：`RemoteConfigService` 类型转换与 `LocalizationService` 回退及 `LanguageChangedEvent`。

@@ -1,84 +1,186 @@
-# Change tables and translations from one source
+# Configuration Pipeline
 
 [简体中文](CONFIG_PIPELINE.zh-CN.md)
 
-Select the project before you edit a table. Use `Sources/ConfigSource/` for the main game and `Samples/Sources/ConfigSource/` for the example. Use **one format** for all tables and translations in each project. With `none`, the game skips table registration. Adding files alone cannot enable tables.
+This guide explains how to author, validate, export, and read static game tables and localization strings in HCGF. It covers both JSON and Excel/Luban workflows, generated Unity bindings, and how local tables relate to Remote Config.
 
-The uninitialized host disables configuration menus and rejects in-place export and conversion. Run `python3 -m unittest Tools.tests.test_host_skeleton -v` there to validate default configuration in a disposable game.
+## Overview
 
-## Separate local tables from remote parameters
+Each project uses **one** source format for all tables and translations: either JSON (`Sources/ConfigSource/JSON/`) or Excel/Luban (`Sources/ConfigSource/Luban/Excels/`). Mixing `.json` and `.xlsx` files in the same source tree is rejected.
 
-Generator 2.3 selects `TableInstaller` and `LocalizationInstaller` independently. Both JSON and Excel keep a complete validated source and generated manifest. Boot binds only selected services, so adding the other service leaves authoring data unchanged. Localization alone reads `startup.ready` directly. Tables alone need no translator. None creates no source. Manage Modules cannot change source formats.
+- **Main game:** author under `Sources/ConfigSource/`.
+- **Samples:** author under `Samples/Sources/ConfigSource/` and pass `--sample` to CLI commands.
+- **Uninitialized framework host:** **HCGF → Config** menu items are disabled and in-place export/conversion is rejected. Run `python3 -m unittest Tools.tests.test_host_skeleton -v` to test default config generation in a disposable game.
 
-Choose **Online services → Remote Config** for experiment parameters, even with None. Overrides leave generated tables intact. The game defines defaults, allowed ranges and when to apply them. See [registration and fetch policy](../Packages/com.hcgf.framework/Runtime/Config/README.md).
+Generator 2.3 installs `TableInstaller` (`IConfigService`) and `LocalizationInstaller` (`ILocalizationService`) independently:
 
-## Inspect before writing
+| Selection | Services registered at Boot | Authoring source |
+|---|---|---|
+| `tables` + `localization` | `IConfigService`, `ILocalizationService` | Complete JSON or Excel source |
+| `tables` only | `IConfigService` | Complete source (localization unused at runtime) |
+| `localization` only | `ILocalizationService` | Complete source (`startup.ready` read directly) |
+| `none` | Neither | No `Sources/ConfigSource/` created |
 
-Run the [exporter](../Sources/ConfigSource/export_configs.py) from the initialized game root with configuration enabled. For Samples, append `--sample` to each command. The first command uses `--source-dir` to print the relative path to `JSON` or `Luban/Excels`. The second uses `--check --bindings` to compare outputs and list expected Unity bindings without writing files.
+Adding source files alone does not enable tables or localization. Use **HCGF → Manage Modules** to add an unselected service; Manage Modules cannot switch between JSON and Excel formats (see [MODULES.md](MODULES.md)).
+
+### Local tables vs. Remote Config
+
+Use local tables for static design data (levels, items, shop catalog) and **Remote Config** (`RemoteConfigInstaller`, module ID `remote-config`) for live A/B or tuning overrides. Remote Config works even when `configSource` is `none`, and its overrides never mutate generated tables. See [HCGF.Config README](../Packages/com.hcgf.framework/Runtime/Config/README.md) for fetch policy and typed getters (`GetInt`, `GetFloat`, `GetBool`, `GetString`).
+
+## Unity menu and CLI commands
+
+In an initialized main game, **HCGF → Config** provides three actions (defined in `Assets/Editor/Config/ConfigManifestRefreshTool.cs`):
+
+- **HCGF → Config → Export Configs** — runs `Sources/ConfigSource/export_configs.py`, then verifies bindings with `--check --bindings` and refreshes Unity assets.
+- **HCGF → Config → Validate Configs** — checks for drift and validates every `TextAsset` reference on `Assets/Game/Data/ConfigManifest.asset` without writing files.
+- **HCGF → Config → Open Config Source** — opens the active `JSON` or `Luban/Excels` directory.
+
+In a platform target copy (`.hcgf-profile.json` present), only **Validate Configs** is enabled. Author and export in the main game, then sync.
+
+From the shell (add `--sample` when targeting `Samples/`):
 
 ```sh
+# Print the active source directory ("JSON" or "Luban/Excels")
 python3 Sources/ConfigSource/export_configs.py --source-dir
+
+# Export generated C#, runtime JSON, and ConfigManifest.asset
+python3 Sources/ConfigSource/export_configs.py
+
+# Verify zero drift and print expected Unity bindings without writing
 python3 Sources/ConfigSource/export_configs.py --check --bindings
 ```
 
-In a configured game, **HCGF → Config** offers **Open Config Source**, **Validate Configs** and **Export Configs**. Validation reports drift. Export writes files and can trigger script recompilation. Wait for Unity to finish before opening Boot. In a target copy only validation is available. Make edits and export in the main project.
+| Flag | Behavior |
+|---|---|
+| *(none)* | Validates inputs and writes generated files; exits `0` on success, `2` on error. |
+| `--check` | Validates and checks for drift without writing; exits `0` if clean, `1` if drifted, `2` on error. |
+| `--source-dir` | Prints `JSON` or `Luban/Excels` without generating outputs. Mutually exclusive with `--check`. |
+| `--bindings` | Includes expected `ConfigManifest` field names and asset paths in the JSON report. |
+| `--sample` | Targets `Samples/Sources/ConfigSource/` and `Samples/Assets/Game/` (available when `Samples/Sources/ConfigSource` exists). |
 
-## Add a JSON table
+Unity invokes `HCGF_PYTHON` if set, otherwise `/opt/homebrew/bin/python3` (if present) or `python3`.
 
-Work in a JSON game copy. Append this object to `records` in `Sources/ConfigSource/JSON/schema.json`. Keep `version: 1` and the other definitions.
+## Authoring with JSON
 
-```json
-{"name":"StageRule","fields":[
-  {"name":"id","type":"string","default":""},
-  {"name":"maxMoves","type":"int","default":0}
-]}
-```
+JSON sources live under `Sources/ConfigSource/JSON/` with `schema.json`, one `.json` file per table, and `Localization/*.json` files.
 
-Append the binding to `tables`. The type, output filename, constant, address and manifest field each need a distinct name in their corresponding namespace.
+### Add a JSON table
 
-```json
-{"name":"StageRules","row":"StageRule","member":"stages",
- "file":"stages.json","key":"id","constant":"StagesLocation",
- "location":"Configs/Tables/stages","manifestField":"stagesJson"}
-```
-
-Create `Sources/ConfigSource/JSON/stages.json` with exactly one array named by `member`.
+1. Append a record definition to `records` in `Sources/ConfigSource/JSON/schema.json` (keep `"version": 1`):
 
 ```json
-{"stages":[{"id":"tutorial","maxMoves":12}]}
+{
+  "name": "StageRule",
+  "fields": [
+    { "name": "id", "type": "string", "default": "" },
+    { "name": "maxMoves", "type": "int", "default": 0 }
+  ]
+}
 ```
 
-Export, check and review the diff. A second export with unchanged inputs should report no changes.
+2. Append a table binding to `tables` in `schema.json`. Each `name`, `file`, `constant`, `location`, and `manifestField` must be unique:
+
+```json
+{
+  "name": "StageRules",
+  "row": "StageRule",
+  "member": "stages",
+  "file": "stages.json",
+  "key": "id",
+  "constant": "StagesLocation",
+  "location": "Configs/Tables/stages",
+  "manifestField": "stagesJson"
+}
+```
+
+3. Create `Sources/ConfigSource/JSON/stages.json` containing one root object with a single array matching `member`:
+
+```json
+{
+  "stages": [
+    { "id": "tutorial", "maxMoves": 12 }
+  ]
+}
+```
+
+4. Export and verify zero drift:
 
 ```sh
 python3 Sources/ConfigSource/export_configs.py
 python3 Sources/ConfigSource/export_configs.py --check --bindings
 ```
 
-After boot, inject `HCGF.Config.IConfigService`. Import `Game.Core.Configs` in a consumer referencing `Game.Core` and `HCGF.Config`. Test the valid row, a missing key and the game rule that a move limit must be positive.
+### Schema rules
+
+- **Field types:** `string`, `bool`, `int`, `long`, `float`, named `enums` (maps of member name to unique `int`), acyclic nested `records`, and arrays (`<type>[]`, whose default must be empty `[]`). Nested record fields generate `new <Record>()` automatically and must not specify `default`.
+- **Keys and references:** `key` must be a shared (`group: "both"`) `string`, `int`, or `long` field with unique, nonblank values. A field's `ref` names a keyed table whose key has the exact same type; generated tables implement `IConfigReferenceValidator` to validate references during `ConfigService.LoadAllAsync`.
+- **Client/server split:** `group` defaults to `"both"` and accepts `"client"` or `"server"`. Set `"server": true` on a table to emit server-projected JSON to `Sources/ConfigSource/Server/<file>`. Client assets never contain `server`-only fields.
+- **Localization:** declare language files in `localization.bindings` and store them under `JSON/Localization/`. Every language file must contain the exact same set of unique, nonblank keys and nonblank values. No stray `.json` files are allowed in the source tree.
+
+## Authoring with Excel and Luban
+
+Select Excel in **HCGF → Create Game** to initialize `Sources/ConfigSource/Luban/Excels/`.
+
+### Prerequisites
+
+- Python package `openpyxl==3.1.5` installed in the same Python interpreter used by Unity and the shell (`python3 -m pip show openpyxl`).
+- .NET 10 runtime (`net10.0`, `Microsoft.NETCore.App 10.0.0`) for the bundled Luban compiler (`Sources/ConfigSource/Luban/Tools/Luban.dll`, verified by `sha256.json`). Check with `dotnet --list-runtimes` and set `HCGF_DOTNET` if `dotnet` is not on `PATH`.
+
+### Workbook layout
+
+1. Keep the three definition workbooks in `Luban/Excels/`: `__tables__.xlsx`, `__beans__.xlsx`, and `__enums__.xlsx`. Maintain native Luban sheets alongside the `#HCGF` binding sheet, `#Languages`, and `#FieldOptions` (for non-default field values and `ref` targets).
+2. Place data workbooks in `Luban/Excels/Tables/` and localization workbooks in `Luban/Excels/Local/`. Filenames must match `<Prefix>-<RowName>-<Description>.xlsx` (for example `1-StageRule-Example.xlsx`).
+3. Each data workbook has one sheet with four header rows in column A: `##var`, `##type`, `##group` (`c`, `s`, `c,s`, or blank), and `##` (nonblank description), followed by data rows with an empty column A. Every Excel data table requires a `key`. Store literal values only (no formulas or error cells; store `long` values with `|v| >= 10^15` as text). Save and close workbooks before exporting.
+
+### Convert between JSON and Excel
+
+In a backed-up initialized game, run:
+
+```sh
+python3 Sources/ConfigSource/prepare_excel.py --to excel
+# or
+python3 Sources/ConfigSource/prepare_excel.py --to json
+```
+
+The converter stages a full round-trip build and verifies that table values, translations, and generated `.cs`/`.asset`/`.meta` contracts match before replacing the active source directory. Never run format conversion on the uninitialized framework host.
+
+## Generated outputs and runtime usage
+
+The exporter writes:
+
+| Output path | Contents |
+|---|---|
+| `Assets/Game/Core/Configs/Generated/GameConfigTables.cs` | Generated enums, record DTOs (with `Copy()`), and table classes (`Parse(TextAsset)`, `FindByKey`, `IConfigReferenceValidator`, `static partial void ValidateParsed`). |
+| `Assets/Game/Core/Configs/Generated/ConfigManifest.cs` | Location constants, `TextAsset` fields, `ResolveByLocation(string)`, and (when `Sources/ConfigSource/registration.enabled` exists) `Register(IConfigService, ILocalizationService)`. |
+| `Assets/Game/Data/Configs/Tables/*.json` | Client-projected runtime table JSON. |
+| `Assets/Game/Data/Configs/Localization/*.json` | Runtime localization JSON per language. |
+| `Assets/Game/Data/ConfigManifest.asset` | Serialized `ConfigManifest` linking every generated `TextAsset` while preserving existing `.meta` GUIDs. |
+
+At Boot, `GameConfigBootStep` (order `BootOrder.Config - 1`) calls `ConfigManifest.Register(_configs, _loc)`, then `LocalConfigBootStep` (order `BootOrder.Config`) calls `IConfigService.LoadAllAsync` to load, parse, validate cross-table references, and publish all tables atomically.
+
+Read tables after Boot by injecting `HCGF.Config.IConfigService` (in an assembly referencing `Game.Core` and `HCGF.Config`):
 
 ```csharp
-var rule = configs.Get<StageRules>().FindByKey("tutorial");
+using Game.Core.Configs;
+using HCGF.Config;
+
+var rule = _configs.Get<StageRules>().FindByKey("tutorial");
 if (rule == null || rule.maxMoves <= 0)
     throw new System.InvalidOperationException("Invalid tutorial move limit");
 ```
 
-### Schema rules
+Read translations via `ILocalizationService`:
 
-- Field types include `string`, `bool`, `int`, `long`, `float`, named enums, acyclic records and supported arrays such as `int[]`. Define `enums` as name to member/integer maps. Use a shared string, int or long key. A `ref` names a keyed table whose key has the same type.
-- `group` defaults to `both` and accepts `client` or `server`. Enable `"server": true` on the table for `Sources/ConfigSource/Server/` output. Never ship private server values inside client assets.
-- Under `JSON/Localization/` use the files declared in `localization.bindings`. Each language needs the same unique, nonblank keys and nonblank values. Update all languages when changing `startup.ready` or a label. Check that UI keys actually resolve. No extra backup JSON or workbooks in the source tree.
+```csharp
+string label = _localization.Get("startup.ready");
+```
 
-## Excel and Luban
+`LocalizationService` looks up `CurrentLanguage`, falls back to `"en"`, and finally returns the raw key. Calling `SetLanguage(code)` persists the choice and publishes `LanguageChangedEvent`.
 
-For Excel, select Excel in the wizard. Install `openpyxl==3.1.5` and the .NET 10 runtime. Use the bundled Luban compiler. Run `python3 -m pip show openpyxl` and `dotnet --list-runtimes` to inspect the installed versions. Set `HCGF_DOTNET` to the path of the .NET executable if necessary. Use the same Python interpreter in Unity and the shell.
+## Rules
 
-1. In `Luban/Excels/` keep `__tables__.xlsx`, `__beans__.xlsx` and `__enums__.xlsx`. Maintain native definitions and the `#HCGF` binding row together. Check `#Languages` and `#FieldOptions` for language mapping, defaults and references.
-2. Copy a similar workbook under `Tables/` or `Local/`. Names follow `1-StageRule-Example.xlsx`. Keep a single sheet with rows `##var`, `##type`, `##group`, `##`, then data. Group values are `c`, `s` or `c,s`. Use a key for each Excel data table. Save and close workbooks before export.
-3. For format conversion in a backed-up game containing the converter and dependencies, run `python3 Sources/ConfigSource/prepare_excel.py --to excel` or `--to json`. This replaces active sources after a staged comparison of data, translations and generated contracts. Review `configSource` and future upgrade assumptions separately. Never convert the clean framework to try a workbook.
-
-## Check the full chain
-
-The exporter writes `Assets/Game/Core/Configs/Generated/{GameConfigTables,ConfigManifest}.cs`, `Assets/Game/Data/Configs/{Tables,Localization}/` and `Assets/Game/Data/ConfigManifest.asset`. Keep existing .meta GUIDs. Put custom query methods in partial classes outside Generated. Do not repair generated C#, JSON or YAML by hand.
-
-Check `GameConfigBootStep.Register` and the Boot manifest. For tables, trace `ResolveByLocation` and query `IConfigService.Get<T>()` after load. For localization, check `ILocalizationService.Get("startup.ready")` after restart. Only resolve services selected in `resolvedModules`. See [sample inputs](../Samples/Sources/ConfigSource/JSON). From the clean framework, run `python3 Tools/verification/verify_creation.py --case config-menu --case daily --case store --case modules` to check menus, single-service games and incremental installation.
+- **Never hand-edit generated files** (`Assets/Game/Core/Configs/Generated/*`, `Assets/Game/Data/Configs/*`, `Assets/Game/Data/ConfigManifest.asset`) because the next export overwrites them or fails `--check`. Put custom query helpers or `ValidateParsed` hooks in partial classes outside `Generated/`.
+- **Always preserve `.meta` GUIDs** for generated scripts and assets so `Boot.unity` and `ConfigManifest.asset` references do not break.
+- **Run `--check --bindings` after every export** and wait for Unity to finish recompiling before entering Play Mode on `Boot.unity`.
+- **Keep extra or backup files out of `Sources/ConfigSource/JSON/` and `Luban/Excels/`** because the exporter fails on unexpected `.json` or `.xlsx` files.
+- **Verify end-to-end changes** from the clean framework with `python3 Tools/verification/verify_creation.py --case config-menu --case daily --case store --case modules` (see [TESTING.md](TESTING.md)).

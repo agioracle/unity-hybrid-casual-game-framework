@@ -1,20 +1,54 @@
-# HCGF.Template.Debug
+# Debug kit (HCGF.Template.Debug)
 
 [简体中文](README.zh-CN.md)
 
-Use `DebugToolsInstaller` for development commands and a performance display. The overlay needs `IPlayerSession`, `ISaveService` and `IMemoryPressureService`. In Create Game, select **Debug tools** explicitly. Account, purchases and cloud save operate without the overlay.
+Extensible IMGUI GM command overlay with live FPS and allocated-memory readout for Editor and Development Builds. Compiles down to a zero-overhead no-op registry in Release builds.
 
-## Register a command
+| | |
+|---|---|
+| Assembly | `HCGF.Template.Debug` (namespace `HCGF.Template.DebugTools`) |
+| Depends on | [HCGF.Core](../../../../Packages/com.hcgf.framework/Runtime/Core/README.md), [HCGF.Assets](../../../../Packages/com.hcgf.framework/Runtime/Assets/README.md), [HCGF.Save](../../../../Packages/com.hcgf.framework/Runtime/Save/README.md), UniTask, VContainer |
+| Installed by | `DebugToolsInstaller` / module ID `debug` in **HCGF → Create Game** |
 
-1. Inject `IDebugCommandRegistry` into `GameEntry` or the service that owns the command.
-2. Call `IDisposable Register(string group, string label, Action action)`.
-3. Dispose the registration when its owner stops.
+## When to use
 
-Under `UNITY_EDITOR || DEVELOPMENT_BUILD`, the installer selects `DebugCommandRegistry`. Release builds use the singleton `NullDebugCommandRegistry`. Game code can register commands without `#if`. Production players and mini-games omit the overlay UI.
+Select `debug` when you want an in-game GM command menu and FPS/memory pill during development and QA. It is strictly optional—account, IAP and cloud save do not require it.
 
-## Test memory and reset behavior
+## Setup
 
-`GMDebugOverlay` displays FPS and memory in the upper left of the safe area. For example, `GM | 60 FPS | 42.0 MB` displays the current readings. Expand the display to see command groups.
+Register `DebugToolsInstaller` in `ConfigureGame`:
 
-- `[System] Trigger LowMemory Trim` calls `IMemoryPressureService.TrimMemoryAsync(1)`.
-- Use `[System] Reset Progress` only on test saves. It calls `ResetProgress` with the current player scope and reset epoch. Protected records survive. Check recovery status if the commit is unconfirmed.
+```csharp
+new DebugToolsInstaller().Install(builder);
+```
+
+- Under `UNITY_EDITOR || DEVELOPMENT_BUILD`, it registers `DebugCommandRegistry` (as `IDebugCommandRegistry`) and `GMDebugOverlay` (`IInitializable, IDisposable`), which requires `ISaveService`, `IPlayerSession` and `IMemoryPressureService`.
+- In Release builds (including production mini-game builds), it registers `NullDebugCommandRegistry` as `IDebugCommandRegistry` and creates no overlay `GameObject`.
+
+## Usage
+
+| Type | Purpose |
+|---|---|
+| `IDebugCommandRegistry` | `IDisposable Register(string group, string label, Action action)` to add a grouped button to the GM menu. |
+| `DebugCommandEntry` | Readonly struct storing `Group` (defaults to `"General"`), `Label` and `Callback`. |
+
+Register game-specific GM commands from `GameEntry` or any owning service without `#if` guards, and dispose the returned handles on shutdown:
+
+```csharp
+_debugSubs.Add(_debug.Register("Economy", "+1000 Coins", () => _economy.Grant(ItemIds.Coin, 1000, "gm")));
+```
+
+Built-in overlay features (Editor and Development Builds only):
+- Top-left safe-area pill displaying `GM | <FPS> FPS | <MB> MB`; tap to expand the scrollable command list.
+- `[System] Trigger LowMemory Trim` — calls `IMemoryPressureService.TrimMemoryAsync(1)`.
+- `[System] Reset Progress` — calls `ISaveService.ResetProgress(session.Current.Scope, save.CommittedSnapshot.epoch)` when loaded and not in recovery.
+
+## Rules
+
+- Always dispose the `IDisposable` handle returned by `Register` when the owning service or feature shuts down so stale delegates are removed.
+- Never run `[System] Reset Progress` against a save you want to keep; it resets ordinary progress for the active scope while preserving protected records.
+- Keep `IDebugCommandRegistry` calls free of `#if UNITY_EDITOR` boilerplate—`NullDebugCommandRegistry` makes them safe no-ops in Release builds.
+
+## Tests
+
+EditMode coverage lives in `Assets/Template/Tests/Editor/TemplateEditModeTests.cs` (`DebugTools_WorksStandalone_WithoutEconomyOrLiveOps`).

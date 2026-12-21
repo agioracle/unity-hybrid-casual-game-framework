@@ -2,28 +2,60 @@
 
 [简体中文](README.zh-CN.md)
 
-`NetworkInstaller` registers `NetworkSettings` and `IHttpService`. `UnityWebRequestHttpService` uses `UnityWebRequest` and `UniTask` on WebGL and mini-games. Do not use `System.Net.Http.HttpClient` on single-threaded WebAssembly.
+WebGL- and mini-game-safe HTTP client built on `UnityWebRequest` and `UniTask`. Enforces origin-scoped credential protection, header validation, and safe retry defaults without using `System.Net.Http.HttpClient`.
 
-## Send a request
+| | |
+|---|---|
+| Assembly | `HCGF.Network` (namespace `HCGF.Network`) |
+| Depends on | `HCGF.Core`, `UniTask`, `VContainer` |
+| Installed by | `NetworkInstaller` (module `hcgf.network`); module ID `network` in Create Game (also included by `account`); `FrameworkLifetimeScope` |
 
-Set the timeout in `NetworkSettings.timeoutSeconds`. Use `SetDefaultHeader` for shared headers. Choose `GetAsync`, `PostJsonAsync` or the typed `PostJsonAsync<TRequest, TResponse>` overload.
+## When to use
+
+Use `IHttpService` for all REST/JSON calls to game backends or public CDNs across Android, iOS, WebGL, WeChat, and Douyin mini-games.
+
+## Setup
+
+`NetworkInstaller(settings)` registers `NetworkSettings` and `UnityWebRequestHttpService` as singleton `IHttpService`.
+
+`NetworkSettings` fields:
+
+| Field | Default | Purpose |
+|---|---|---|
+| `baseUrl` | `""` | Base origin for relative paths and the sole origin allowed for credential-bearing requests. |
+| `sensitiveHeaders` | `["Authorization", "Cookie", "X-API-Key"]` | Additional header names treated as credentials (the three defaults are always enforced even if removed). |
+| `timeoutSeconds` | `10` | Per-attempt `UnityWebRequest.timeout` (`1`–`60` s). |
+| `maxRetries` | `2` | Extra attempts after the first when `allowRetry` is `true` (`0`–`5`). |
+| `retryBaseDelaySeconds` | `0.75` | Base delay for linear backoff (`retryBaseDelaySeconds * attempt`, unscaled time). |
+
+## Usage
+
+| Type | Purpose |
+|---|---|
+| `IHttpService` / `UnityWebRequestHttpService` | `SetDefaultHeader`, `RemoveDefaultHeader`, `GetAsync`, `PostJsonAsync`, and typed `PostJsonAsync<TRequest, TResponse>` (uses `JsonUtility`; throws `InvalidOperationException` on non-2xx). |
+| `HttpResponse` | `StatusCode`, `Body`, `Error`, and `IsSuccess` (`200`–`299` with empty `Error`). |
+| `NetworkSettings` | Serializable endpoint, timeout, retry, and sensitive-header configuration. |
 
 ```csharp
 _http.SetDefaultHeader("Authorization", $"Bearer {token}");
 
-// GET with automatic retry
+// GET retries transient failures by default (allowRetry = true)
 var res = await _http.GetAsync("/v1/config", cancellationToken: ct);
 
-// Non-idempotent POST (allowRetry = false by default)
+// Non-idempotent POST disables retries by default (allowRetry = false)
 var receipt = await _http.PostJsonAsync<VerifyReq, VerifyRes>("/v1/iap/verify", req, cancellationToken: ct);
 ```
 
-## Protect credentials
+## Rules
 
-Each call captures the URL, default headers and request headers before the first await. Retries keep the original credentials even if another account changes the default token. Check the owner, session and epoch before applying a response.
+- Never use `System.Net.Http.HttpClient` in HCGF games; it is incompatible with single-threaded WebGL/mini-game WASM.
+- Keep `allowRetry = false` on non-idempotent `POST` calls (e.g. IAP verification, gift claims). Enable retries only with an idempotent server protocol that reuses the saved operation ID and request body.
+- Transient retries (`ConnectionError`, HTTP `429`, and `5xx`) use linear backoff (`retryBaseDelaySeconds * attempt`, unscaled time). Other `4xx` responses return immediately without retrying.
+- Credential-bearing requests (`Authorization`, `Cookie`, `X-API-Key`, or any header in `sensitiveHeaders`) must target the exact `baseUrl` origin (`scheme`, `host`, `port`), must use `https://` (only loopback allows `http://` for local reference tests), and automatically set `redirectLimit = 0` so credentials are never forwarded across redirects.
+- Public requests without credential headers may target external origins (e.g. a CDN).
+- Each call snapshots the resolved URL and merged headers before the first `await`; retries keep the original credentials even if default headers change mid-flight. Always verify owner, session, and reset epoch before applying a response.
+- URLs must be absolute `http://` or `https://` (after resolving against `baseUrl`) with no `UserInfo`, and headers cannot contain CR/LF characters.
 
-Requests with `Authorization`, `Cookie`, `X-API-Key` or headers in `sensitiveHeaders` must use the `baseUrl` origin. The client disables automatic redirects for those requests. Credentials require HTTPS. Only local loopback tests permit HTTP. Public CDN requests without credentials can use other origins.
+## Tests
 
-## Retry policy
-
-GET defaults to `allowRetry = true`. The client increases the delay exponentially for transient errors such as `ConnectionError`, `429` and `5xx`. POST defaults to `allowRetry = false`. Keep this default for non-idempotent claims and receipt checks. Enable retries only with an idempotent protocol. Reuse the saved operation ID and request body.
+- [HttpRequestPolicyTests.cs](../../Tests/Editor/HttpRequestPolicyTests.cs): pre-retry credential snapshot, cross-origin and non-HTTPS credential rejection, loopback HTTP allowance, external public requests, and custom `sensitiveHeaders` enforcement.

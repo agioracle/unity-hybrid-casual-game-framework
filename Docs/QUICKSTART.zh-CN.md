@@ -1,83 +1,102 @@
-# 从干净仓库到第一次可见修改
+# 快速上手
 
 [English](QUICKSTART.md)
 
-**体验示例游戏**时，直接打开 [Samples](../Samples/README.zh-CN.md)。
+从干净的 HCGF 检出目录出发，完成建项初始化、验证首次配表修改、运行生成的 PlayMode 测试，并同步出一个目标平台工程。面向初次接触 HCGF 的 Unity 开发者以及执行建项任务的编程代理。
 
-2.3 的 **Local services** 默认同时启用表和多语言。只做广告时勾选 Advertising 即可。要测试去广告购买，请选 In-app purchases 和 Permanent entitlements。下文的广告版升级命令会自动选择这两项。
+如果只想直接体验完整的参考示例，请用 Unity **2022.3.62f3** 直接打开 [Samples](../Samples/README.zh-CN.md)，不要初始化框架根目录。
 
-**创建游戏**时，请使用单独的框架副本。初始化会替换副本中由框架管理的启动文件，并删除未选择的套件。
+## 核心术语
 
-初始化前，`Assets/Game` 只有带相机的 `Scenes/Boot.unity` 和 Unity 元数据。此时点击 Play 不会显示游戏界面。创建完成并等待编译后，重新打开 Boot 场景再运行。
+- **框架根工程（Framework root）**：尚未初始化的框架检出目录，包含 `Tools/creation/host-seed.json` 与建项向导，不含 `game-profile.json`。`Assets/Game` 中仅包含仅带相机的 `Scenes/Boot.unity` 及其 `.meta` 文件。
+- **游戏主工程（Main game）**：已完成初始化的副本，根目录包含 `game-profile.json`（`platform: "Shared"`）和 `game-platforms.json`。所有共享代码、资源与配置表都在这里编辑。
+- **平台副本（Target copy）**：位于 `IsolatedProjects/Profiles/<target>` 下的独立平台 Unity 工程，以 `.hcgf-profile.json` 标记，只存放平台专属 SDK 和本地构建产物。
+- **套件（Kit）**：位于 `Assets/Template/Modules/<Kit>` 下的可选功能模块。
 
-## 1. 准备工作副本
+## 1. 准备独立工作副本
 
-1. 使用 Git LFS 重新检出一份工程。保留隐藏文件、`LICENSE`、Unity 元数据、Packages、Sources 和 Tools。不要复制 Library、Temp、日志或已有的隔离工程。初始化前，保存一个可以回退的干净版本。
-2. 安装 Unity **2022.3.62f3** 和目标平台的构建模块。初次使用建议选择 JSON，并安装 Python 3.9 或更高版本。如果 Unity 找不到 Python，请在启动编辑器前将环境变量 `HCGF_PYTHON` 设为解释器路径。只有选择 Excel 时才需要安装[配套工具](CONFIG_PIPELINE.zh-CN.md)。
-3. 打开同时包含 `Assets`、`Packages` 和 `ProjectSettings` 的目录，等待编译完成。如果存在 `.hcgf-profile.json`，当前工程是平台副本，请回到游戏主工程修改共享代码。如果存在 `game-profile.json`，说明工程已初始化，请跳过建项步骤。
+1. 启用 Git LFS，将框架复制或克隆到独立目录。保留隐藏文件、`LICENSE`、Unity `.meta` 文件、`Packages/`、`Sources/` 和 `Tools/`；排除 `Library/`、`Temp/`、日志及已有 `IsolatedProjects/`。
+2. 安装 Unity **2022.3.62f3** 及目标平台对应的 Build Support 模块。
+3. 安装 Python 3.9 或更高版本（建项、导表与同步脚本均依赖它）。如果 Unity 找不到 Python，请在启动 Unity 前将环境变量 `HCGF_PYTHON` 指向解释器路径。仅使用 Excel/Luban 时才需安装 `openpyxl==3.1.5` 和 `.NET 10`（可用 `HCGF_DOTNET` 指定路径），详见 [CONFIG_PIPELINE.zh-CN.md](CONFIG_PIPELINE.zh-CN.md)。
+4. 初始化前先提交一个干净的基准版本，便于核对生成内容。
 
-## 2. 只初始化一次
+## 2. 初始化游戏（仅执行一次）
 
-以下两种方式**只选一种**。两种方式都会修改当前副本。
+初始化会就地改写当前副本：替换启动模板文件、从 `Assets/Template/Modules/` 移除未选套件，并将已校验的套件源码缓存到 `Tools/creation/offline/`。以下两种方式任选**其一**。
 
-### Unity 编辑器
+### 方式 A：Unity Editor 向导
 
-打开 **HCGF → Create Game**。
+用 Unity 打开该副本，等待编译完成，然后打开 **HCGF → Create Game**。
 
-1. **Project**。显示名填 `Orbit`，用自己的永久小写存档 ID 替换示例 `com.studio.orbit`。先不勾选目标平台，点击 **Next**。
-2. **Features**。保留 JSON。无需远程参数时，保持 Remote Config 未勾选。展开 **Included framework** 查看内置能力。基础工程无需额外勾选。若要练习后面的广告版升级，现在勾选 Advertising。**Automatic dependencies** 只显示额外引入的能力，每项下方的 **Required by** 标明引入原因。点击 **Preview**。
-3. **Review**。核对输出目录、自动依赖、套件和模拟服务提示。点击 **Initialize project** 并等待重新导入。输入变化时重新预览。
+1. **1 / 3    Project** — 填写 **Display name**（1–80 个字符，如 `Orbit`）和 **Game ID**（永久小写存档 ID，如 `com.studio.orbit`）。**Target Platforms** 可暂不勾选，或直接勾选要立即生成的平台副本。点击 **Next**。
+2. **2 / 3    Features** — 保持 **Configuration** 为 `JSON`、**Local services** 为 `Tables And Localization`。展开 **Included framework** 可查看内置模块。按需勾选可选模块（详见 [MODULES.zh-CN.md](MODULES.zh-CN.md)）；**Automatic dependencies** 会列出自动补齐的依赖及原因。点击 **Preview**。
+3. **3 / 3    Review** — 核对输出路径、**Local services**、**Platform copies**、**Your selection**、**Automatic dependencies**、**Shared template folders** 以及模拟适配器警告。点击 **Initialize project**，等待 Unity 重新编译。
 
-### 命令行
+### 方式 B：命令行
 
-关闭 Unity，在**游戏副本根目录**运行第一条命令。核对计划后再运行第二条命令。第二条命令会重新计算计划。需要广告时，给两条命令都追加 `--module ads`。需要 Android 和微信副本时，给两条命令都追加 `--platform Android --platform WeChat`。
+先关闭 Unity（检测到 `Temp/UnityLockfile` 时 CLI 会拒绝运行）。在游戏副本根目录执行：
 
 ```sh
 python3 Tools/create_game.py --id com.studio.orbit --name Orbit --config json --preview
 python3 Tools/create_game.py --id com.studio.orbit --name Orbit --config json
 ```
 
-### 检查初始化结果
+需要可选模块时可附加 `--module <id>`（如 `--module ads`）；需要同时生成平台副本时可附加 `--platform <target>`（`Android`、`iOS`、`WeChat`、`Douyin`）。
 
-检查 `game-profile.json` 的 平台字段为 `platform: Shared`，并确认生成 `game-platforms.json` 和 `.hcgf/` 本地备份。两份设置预设会写入游戏 ID 和同一份随机生成的存档盐。后续版本保留这两项。主工程创建成功而某个平台失败时，只重试同步。
+### 初始化生成的内容
 
-初始化会裁剪示例依赖的套件。需要运行 Samples 或查看完整模块说明时，请使用保留的未初始化仓库。升级命令只接受游戏主工程，不要传入平台副本。
+- `game-profile.json`（`platform: "Shared"`）和 `game-platforms.json`。
+- 启动代码、`SelectionInstaller.cs`、`StarterPlayTests.cs`，以及导出的运行时配置数据（`json` 或 `excel` 模式）。
+- 写入 `Assets/Settings/FrameworkSettings_App.asset` 和 `Assets/Settings/FrameworkSettings_MiniGame.asset` 的 `gameId` 及新生成的 64 位十六进制 `integritySalt`。
+- `.hcgf/` 下的宿主文件备份，以及 `Tools/creation/offline/` 下的离线套件缓存。
 
-## 3. 验证游戏读取了自己的数据
+## 3. 验证首次修改并运行测试
 
-打开 `Assets/Game/Scenes/Boot.unity` 并点击 Play。使用默认 JSON 设置时，首屏应显示产品名和翻译后的就绪文字。停止 Play。
-
-下面的翻译练习需要 JSON 和多语言服务。**Localization Only** 直接读取 `startup.ready`。**Tables Only** 和 **None** 显示 `Framework ready`。如果 JSON 工程只启用了表格，请先在 **Manage Modules** 增装 **Localization**。详见[本地服务选择](INTRODUCTION.zh-CN.md)。
-
-JSON 模式下打开 `Sources/ConfigSource/JSON/Localization/loc_en.json` 和 `loc_zh.json`。把两份文件中 `startup.ready` 的 `value` 改成容易识别的测试文字，保持 `settings.json` 对该键的引用。依次使用 **HCGF → Config → Export Configs** 和 **Validate Configs**，或运行下面两条命令。重新启动 Boot，应看到新文字。
+1. 打开 `Assets/Game/Scenes/Boot.unity` 并点击 **Play**。在启用 JSON 与 Localization 的默认配置下，启动界面会显示产品名和 `Framework ready`。停止运行。
+2. 编辑 `Sources/ConfigSource/JSON/Localization/loc_en.json` 和 `Sources/ConfigSource/JSON/Localization/loc_zh.json`，将两文件中 `startup.ready` 的 `value` 改为可辨识的文本（保持 `Sources/ConfigSource/JSON/settings.json` 指向 `startup.ready`）。
+3. 执行 **HCGF → Config → Export Configs**，再执行 **HCGF → Config → Validate Configs**；或在游戏主工程根目录运行：
 
 ```sh
 python3 Sources/ConfigSource/export_configs.py
 python3 Sources/ConfigSource/export_configs.py --check
 ```
 
-在 Unity Test Runner 的 PlayMode 页运行 `StarterPlayTests.BootInteractAndReload`。默认断言检查产品名，新文字需要另行核对。接下来可制作[计分界面](FEATURE_COOKBOOK.zh-CN.md)。
+4. 重新打开 `Assets/Game/Scenes/Boot.unity` 并点击 **Play**，确认界面已显示修改后的文本。
+5. 打开 **Window → General → Test Runner**，切换到 **PlayMode** 标签页，运行 `StarterPlayTests.BootInteractAndReload`。该测试会连续启动两次 `Boot`，验证 `StartupView` 显示 `Application.productName`、各已选服务可正常解析，以及退出清理无残留。
 
-## 4. 添加平台
+> 说明：上述文案修改示例依赖 JSON（或 Excel）且启用 Localization。`Tables Only` 和 `None` 模式会直接显示 `Framework ready`。若要为 `Tables Only` 游戏补装 Localization，请使用 **HCGF → Manage Modules**。
 
-关闭目标平台编辑器，在游戏主工程选择 **HCGF → Sync to Target Platforms**，勾选目标并点击 **Sync All**。从成功行点击 **Open**。也可从主工程运行以下命令。
+## 4. 添加目标平台副本
+
+同步前先关闭已打开的目标平台 Unity 编辑器。
+
+### Unity Editor
+
+在游戏主工程中打开 **HCGF → Sync to Target Platforms**，勾选目标平台（如 `Android`），点击 **Sync All**。同步成功后可点击对应行的 **Open**（或 **Reveal**）。
+
+### 命令行
+
+在游戏主工程根目录运行：
 
 ```sh
 python3 Tools/sync_profiles.py --add Android
 python3 Tools/sync_profiles.py
 ```
 
-检查 `IsolatedProjects/Profiles/Android` 和 `.hcgf/last-sync.json`。无修改时再次同步，更新与删除数应为零。SDK 接入见[平台交付](PLATFORM_SDK_AND_RELEASE.zh-CN.md)。
+检查 `IsolatedProjects/Profiles/Android` 和 `.hcgf/last-sync.json`。在无修改情况下再次同步，结果应为 `0 updated · 0 removed`。打开平台副本时会自动应用对应的 Unity 构建目标和平台设置。
 
-初始化后需要新增功能时，在游戏主工程打开 **HCGF → Manage Modules**，按[增量安装指南](INTRODUCTION.zh-CN.md)预览并应用变更。
+## 5. 下一步
 
-## 5. 可选的广告版升级
+- 端到端实现一个完整功能（Model、View、Presenter 与测试）：[FEATURE_COOKBOOK.zh-CN.md](FEATURE_COOKBOOK.zh-CN.md)。
+- 浏览全部模块、通过 **HCGF → Manage Modules** 后续增装模块，或将纯广告游戏升级为混合变现：[MODULES.zh-CN.md](MODULES.zh-CN.md)。
+- 了解工作区划分、程序集边界与文件放置规范：[PROJECT_STRUCTURE.zh-CN.md](PROJECT_STRUCTURE.zh-CN.md)。
+- 配置微信、抖音、Android 或 iOS SDK 及发布门禁：[PLATFORM_SDK_AND_RELEASE.zh-CN.md](PLATFORM_SDK_AND_RELEASE.zh-CN.md)。
+- 恢复中断的建项或同步任务：[TROUBLESHOOTING.zh-CN.md](TROUBLESHOOTING.zh-CN.md)。
 
-准备**生成器版本相同的未初始化框架仓库**，与已关闭的广告版游戏目录 `Orbit` 同级。原游戏应有广告且未启用账号。第一条预览，第二条写入尚不存在的同级新目录。仅需内购而不需要云进度时，两条都去掉 `--cloud`。
+## 规则
 
-```sh
-python3 Tools/upgrade_game.py ../Orbit --cloud
-python3 Tools/upgrade_game.py ../Orbit --cloud --output ../OrbitHybrid
-```
-
-遇到自定义装配冲突时手动合并。升级复制标准 Unity 输入、Sources、项目清单、Tools 和部分根文件。单独核对额外根目录资料。重建平台副本，确认旧档、归属和订单恢复后再开放购买。见[恢复指南](TROUBLESHOOTING_AND_QA.zh-CN.md)。
+- 务必在独立副本中执行初始化，切勿初始化用于运行 `Samples/` 或维护框架的检出目录，因为初始化会从 `Assets/Template/Modules/` 删除未选套件。
+- 切勿对已初始化的游戏重复运行 `create_game.py`；后续增装模块请使用 **HCGF → Manage Modules** 或 `Tools/manage_modules.py`。
+- 跨版本发布时必须保持 `gameId` 和 `integritySalt` 不变，修改它们会导致现有玩家存档失效。
+- 将 `Tools/creation/offline/` 一并提交到主工程仓库，以便 **Manage Modules** 离线增装其他套件。
+- 切勿在 `IsolatedProjects/Profiles/<target>` 中修改共享游戏代码；所有共享改动都在主工程完成后重新同步。

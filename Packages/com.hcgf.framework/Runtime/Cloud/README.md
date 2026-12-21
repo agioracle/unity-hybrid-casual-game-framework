@@ -2,56 +2,93 @@
 
 [简体中文](README.zh-CN.md)
 
-A local ad-only build needs no cloud or migration installer. Select transports explicitly. Each installer registers its shutdown step.
+Account session switching, durable active-account binding, one-time app guest-to-account migration, and compare-and-swap (CAS) cloud save synchronization for ordinary progress.
 
-In Create Game, Account enables simulated login and same-platform guest migration. Purchases add Account automatically. Only Cloud save adds the sync transport and coordinator. The **Sync test progress** command also requires Debug tools. Guest migration operates on scoped snapshots independently of `SaveSettings.importUnscopedGuestSaves`.
+| | |
+|---|---|
+| Assembly | `HCGF.Cloud` (namespace `HCGF.Cloud`) |
+| Depends on | `HCGF.Core`, `HCGF.Save`, `HCGF.Network`, `UniTask`, `VContainer` |
+| Installed by | `AccountSessionInstaller`, `AccountMigrationInstaller`, `CloudSaveInstaller` (module IDs `account` and `cloud` in Create Game; `iap` requires `account`) |
 
-## Authenticate the owner
+## When to use
 
-1. Install `AccountSessionInstaller(IAccountAuthenticator)` for platform login and account changes. The adapter exchanges the short-lived platform code with the backend. It returns `AuthenticatedAccount` with a stable `account:` owner ID and an access token. Never use a login code as a storage namespace.
-2. The shared binding step runs after local identity initialization and before Save. It restores offline ownership only. Call `LoginAsync` with fresh proof before `CaptureRequest` or other online operations. The binding does not restore tokens or authentication.
-3. Use `IHttpService` with the same HTTPS origin. Only loopback tests permit HTTP. Capture a `CloudRequestContext` for each call from the authenticated owner. Keep tokens out of save records and URLs.
+Install `HCGF.Cloud` when your game needs authenticated accounts, account switching, one-time guest progress import, or cloud progress sync. A local ad-only build needs none of these installers.
 
-To switch accounts, the coordinator prepares the target snapshot without guest import. It saves the current scope and blocks old callbacks. It commits the active owner pointer before rebinding models. `RecoverSwitch` retries the original pointer if the write result is unknown. Logout creates a new empty `guest:` scope. This prevents reuse of a guest balance after import. Reserve both `guest:` and `account:` prefixes.
+## Setup
 
-## Synchronize ordinary progress
+Register only the installers you need in `ConfigureGame`, after Session and Save:
 
-Install `CloudSaveInstaller(ICloudSaveTransport)` after Save and Session. `SyncAsync` records the exact operation and body before upload. A lost response leaves this record available for identical replay. Metadata acknowledgements do not change content identity.
+- `new AccountSessionInstaller(IAccountAuthenticator).Install(builder)` — enables login, account switch, and logout; registers `ShutdownStep` (order `960`).
+- `new AccountMigrationInstaller(IAccountMigrationTransport).Install(builder)` — enables explicit app guest-to-account import; registers `ShutdownStep` (order `950`). Both account installers share one `ActiveAccountBinding` and `AccountBindingBootStep` (`BootOrder.Platform + 20`, runs between local Session and Save).
+- `new CloudSaveInstaller(ICloudSaveTransport).Install(builder)` — enables `ICloudSaveCoordinator` for `SyncEligible` save models; registers `ShutdownStep` (order `900`).
 
-- `Synchronized` means the acknowledged content matches the current committed data.
-- `PendingUpload` means local content changed during upload.
-- `Conflict` requires `ResolveConflictAsync(KeepLocal|KeepRemote)`. The service never merges balances automatically.
+`HttpCloudSaveTransport(IHttpService, baseUrl)` (`/v1/cloud`) and `HttpAccountMigrationTransport(IHttpService, baseUrl)` (`/v1/migration/{import|query|abort}`) implement Protocol v1 over HTTPS (loopback HTTP is permitted for local tests only).
 
-Applying remote data retains absent modules and local recovery records. It rejects changes to ownership or reset policy and rejects older reset epochs.
+### Development vs. production adapters
 
-Resolve uncertain local commits before uploading again. For an uncertain upload intent, acknowledgement or conflict decision, retry `SyncAsync` with the original valid context and coordinator. The coordinator first retries its own candidate for that generation. A confirmed acknowledgement prevents another upload. Other coordinators retain their own pending writes.
+- **Development simulation**: Selecting `account` (and optionally `cloud`) in Create Game generates `DevelopmentAccountInstaller` (compiled under `#if UNITY_EDITOR || DEVELOPMENT_BUILD`). It runs a single-device sandbox backed by `ISaveSnapshotStore` (`account:local-test`, token `"test"`) with no network traffic.
+- **Reference test server**: `Tools/reference_backend/server.py` provides a local SQLite Protocol v1 server for automated verification. Neither the sandbox nor the reference adapters declare `[ProductionAdapter]`.
+- **Production**: Replace `DevelopmentAccountInstaller` with your real `IAccountAuthenticator`, `ICloudSaveTransport`, and (if used) `IAccountMigrationTransport` marked with `[ProductionAdapter("<Platform>")]`, and remove `DevelopmentAdapterGuard` before release.
 
-## Import an app guest once
+## Usage
 
-Use `AccountMigrationInstaller(IAccountMigrationTransport)` only for explicit app guest binding. Normal WeChat or Douyin login and unrelated account switches require their own authenticated flow. Both account installers share one binding step.
+| Type | Purpose |
+|---|---|
+| `IAccountAuthenticator` / `AuthenticatedAccount` | Exchanges platform login proof with your backend; returns a stable `account:<id>` `SaveScope` and access token. |
+| `AccountSessionCoordinator` | `LoginAsync`, `LogoutAsync`, `RecoverSwitch`, and `CaptureRequest()` (creates `CloudRequestContext` for online calls). |
+| `ActiveAccountBinding` | Durable active-owner pointer restored during `AccountBindingBootStep` (offline ownership only—never restores tokens). |
+| `ICloudSaveCoordinator` / `CloudSaveCoordinator` | `SyncAsync` and `ResolveConflictAsync(context, KeepLocal \| KeepRemote)` returning `CloudSyncResult` (`Synchronized`, `PendingUpload`, `Conflict`, `PendingRecovery`, `Cancelled`, `Unavailable`). |
+| `ICloudSaveTransport` / `HttpCloudSaveTransport` | Protocol v1 `ReadAsync` and CAS `PushAsync` (`baseVersion`, `operationId`, `contentId`). |
+| `AccountMigrationCoordinator` | `BeginAsync(source, target)` and `ContinueAsync(sourceProof, target, action, keepRemote)` for one-time guest binding (`AccountReady`, `GuestReady`, `Conflict`, `PendingRecovery`, `Cancelled`, `Unavailable`). |
+| `IAccountMigrationTransport` / `HttpAccountMigrationTransport` | Protocol v1 `SendAsync` for `Import`, `Query`, and `Abort`. |
 
-1. Obtain proofs for both owners from the identity provider. Never issue test identities in production. Call `BeginAsync(sourceProof, targetContext)`. The coordinator saves the source freeze before contacting the server.
-2. Keep the same migration ID, source content and target on every retry. After restart, refresh both proofs for the original owners. Call `ContinueAsync`. Results include the migration ID.
-3. `Conflict` preserves both data sets. Explicit `keepRemote: true` consumes the guest source once without adding its balance to the account.
-4. `Query`, `Abort` and cancellation cannot release the freeze without a durable `Aborted` receipt. If abort returns `Applied`, complete the switch.
+```csharp
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using HCGF.Cloud;
 
-After a successful import, the coordinator performs these steps in order.
+public sealed class CloudSyncHelper
+{
+    private readonly AccountSessionCoordinator _accounts;
+    private readonly ICloudSaveCoordinator _cloud;
 
-1. Save the final source receipt.
-2. Stage the target snapshot and receipt.
-3. Save the active binding.
-4. Change the session generation.
-5. Install all target model DTOs.
-6. Publish projections.
+    public CloudSyncHelper(AccountSessionCoordinator accounts, ICloudSaveCoordinator cloud)
+    {
+        _accounts = accounts;
+        _cloud = cloud;
+    }
 
-The source stays frozen after import even if the migration module disappears. Never restore a build that ignores these records. Network loss, cancellation, uncertain writes, missing query results and mismatched receipts also keep the source blocked. `PendingRecovery` retains evidence.
+    public async UniTask<CloudSyncResult> LoginAndSyncAsync(bool preferLocalOnConflict, CancellationToken ct)
+    {
+        var login = await _accounts.LoginAsync(ct);
+        if (!login.Succeeded)
+            return new CloudSyncResult(CloudSyncStatus.Unavailable);
 
-Refresh credentials before resuming. Restart after a schema or model installation failure. Migration metadata counts toward the snapshot budget. Oversized records prevent dispatch or leave an existing freeze intact.
+        var ctx = _accounts.CaptureRequest();
+        var result = await _cloud.SyncAsync(ctx, ct);
+        if (result.Status == CloudSyncStatus.Conflict)
+        {
+            var choice = preferLocalOnConflict ? CloudConflictResolution.KeepLocal : CloudConflictResolution.KeepRemote;
+            return await _cloud.ResolveConflictAsync(ctx, choice, ct);
+        }
+        return result;
+    }
+}
+```
 
-## Limit commercial access
+## Rules
 
-Local files and HMAC cannot prove a guest balance to the server. Ordinary progress sync cannot guarantee paid balances. Entitlement schema 6 sets `SyncEligible = false`. It retains schema 4 data and legacy transaction IDs. Progress snapshots cannot restore revoked rights. Policy changes require explicit migration.
+- Reserve `account:` and `guest:` prefixes for `SaveScope.OwnerId`. Never use a short-lived platform login code as an owner ID.
+- Call `LoginAsync` with fresh credentials after every restart before `CaptureRequest()`; `ActiveAccountBinding` restores offline ownership only, never tokens.
+- Keep access tokens out of save records, URLs, and logs; `HttpCloudSaveTransport` and `HttpAccountMigrationTransport` send them only in `Authorization: Bearer` headers over HTTPS.
+- Logout always creates a fresh empty `guest:<guid>` scope so an imported or frozen guest balance can never be reopened.
+- Never auto-merge conflicting cloud saves. `CloudSaveCoordinator` journals the exact `CloudPushRequest` before POSTing and replays it identically on retry; `ResolveConflictAsync` rejects stale reset epochs.
+- Exclude paid entitlements and commercial mirrors from ordinary progress sync by setting `SyncEligible => false` on their `SaveableModel<T>` (see [`HCGF.Save`](../Save/README.md)).
+- `AccountMigrationCoordinator` checks all registered `IPurchaseHistoryGuard` instances before starting and keeps the guest source frozen (`blocksWrites = true`) until a durable `Applied` or `Aborted` receipt is persisted. `Query` returning `NotFound` or local cancellation never unfreezes the source.
 
-`IPurchaseHistoryGuard` blocks purchases, replay and guest binding until the server reconciles old transactions. Keep the owning module until then. Production builds check the selected authentication, cloud and migration adapters for a target-specific `ProductionAdapter` declaration. That declaration does not prove server authentication or device acceptance.
+## Tests
 
-`Tools/reference_backend/server.py` provides a local SQLite server with test identities. Its adapters omit the production declaration. Run `python3 Tools/verification/verify_cloud_protocol.py` for UnityWebRequest tests on both isolated platforms. These checks complement deterministic fault tests. Production tokens, hosting, store verification and device network tests still require separate integration.
+- [AccountSessionTests.cs](../../Tests/Editor/AccountSessionTests.cs) — login, switch, logout isolation, pointer write-fault recovery, and stale-auth fencing.
+- [AccountMigrationTests.cs](../../Tests/Editor/AccountMigrationTests.cs) — guest freeze across restart, `Applied`/`Aborted`/`Conflict`/`NotFound` handling, and `IPurchaseHistoryGuard` enforcement.
+- [CloudSaveTests.cs](../../Tests/Editor/CloudSaveTests.cs) — metadata acknowledgement, response-loss replay, in-flight local edits (`PendingUpload`), and atomic conflict resolution.
+- [ReferenceProtocolValidation.cs](../../Tests/Editor/ReferenceProtocolValidation.cs) — end-to-end Protocol v1 checks against the local reference server.

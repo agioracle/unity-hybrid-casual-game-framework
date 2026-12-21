@@ -1,43 +1,79 @@
-# HCGF.Template.Monetization
+# Monetization kit (HCGF.Template.Monetization & HCGF.Template.Entitlements)
 
 [简体中文](README.zh-CN.md)
 
-The optional facade combines ads, saved entitlements and `IPurchaseService` from Core. It requires no other kit. If the purchase processor is absent, purchase requests return `Unavailable`. The facade grants no simulated purchase.
+Policy-free IAA/IAP facade, rewarded-ad deduplication, interstitial gating and durable permanent entitlements. Split into two assemblies so games can install permanent entitlements (`Entitlements/`) without pulling in ads or config.
 
-Ads use `IAdRewardHistory` for deduplication and `IAdSuppressionPolicy` for existing no-ads restrictions. `MonetizationStateInstaller` provides shared state and history protection. Permanent entitlements adds `IEntitlementWriter`. All use schema 6 of `tpl.monetization`, excluded from ordinary progress sync.
+| | |
+|---|---|
+| Assemblies | `HCGF.Template.Monetization` and `HCGF.Template.Entitlements` (both namespace `HCGF.Template.Monetization`) |
+| Depends on | [HCGF.Core](../../../../Packages/com.hcgf.framework/Runtime/Core/README.md), [HCGF.Save](../../../../Packages/com.hcgf.framework/Runtime/Save/README.md), [HCGF.Config](../../../../Packages/com.hcgf.framework/Runtime/Config/README.md) (facade only), [HCGF.Platform](../../../../Packages/com.hcgf.framework/Runtime/Platform/README.md) (facade only), UniTask, VContainer, R3.Unity |
+| Installed by | `MonetizationInstaller` (module ID `ads`) and/or `EntitlementInstaller` (module ID `entitlements`) in **HCGF → Create Game** |
 
-## Select the services
+## When to use
 
-- `EntitlementInstaller` installs `HCGF.Template.Entitlements` without Ads, Config or Purchases. Keep the namespace and the `tpl.monetization` save key.
-- `MonetizationInstaller` adds the facade to that state. `PlatformInstaller(settings, installAds: false)` omits ads. `AdsInstaller` adds the ad service and its boot step. Host startup does not initialize purchases.
-- Interstitials use local policy. An optional `IRemoteConfigService` can disable them with `ads.interstitial_enabled`. A missing key defaults to true. No override bypasses no-ads ownership, the local gate or cooldown. The assembly still references the interface in `HCGF.Config`.
-- Ads alone need no purchase processor or online backend. Generated IAP games add Account and can sell the simulated `test_credit` without ads or entitlements. Add Permanent entitlements for `remove_ads`. Only add Advertising if the game displays ads.
+- Select `ads` (`MonetizationInstaller`) for rewarded ads, interstitials and banners; it installs `MonetizationStateInstaller` automatically and requires no purchase backend or login.
+- Select `entitlements` (`EntitlementInstaller`) for permanent ownership such as Remove Ads (`IEntitlementWriter`) without requiring ads; combine with `iap` ([HCGF.Purchases](../../../../Packages/com.hcgf.framework/Runtime/Purchases/README.md), which requires `account`) to sell permanent products.
+- `iap` alone can sell consumables without installing either assembly here; `MonetizationService` delegates purchase calls to optional `IPurchaseService` and returns `OperationStatus.Unavailable` (`"purchases_not_installed"`) when absent.
 
-## Settle a rewarded ad
+## Setup
 
-1. Use `ShowRewardedAsync(placement, operationId, prepareReward, ct)`. Capture the offer amount before the SDK call. Use one durable ID per business claim, even if the player reopens the window.
-2. Supply a deterministic, synchronous `Func<SaveBatch, bool>`. Edit only detached drafts. Do not perform I/O, change live balances, publish events or start asynchronous work.
-3. Commit the reward, counter and operation ID together. The sample `IResultRewardService` includes the result claim, coins and quest progress. Notifications and animations only display the outcome.
-4. Await `OperationResult`. Capture `OpenToken` before the request. Check it again before updating the view. A successful callback can settle after the window closes. A change of owner, session or epoch invalidates late rewards.
+Register `MonetizationInstaller` and/or `EntitlementInstaller` in `ConfigureGame`:
 
-### Recover an unfinished reward
+```csharp
+new MonetizationInstaller(new MonetizationSettings
+{
+    noAdsEntitlementId = "remove_ads",
+    interstitialRemoteConfigKey = "ads.interstitial_enabled",
+    interstitialMinIntervalSeconds = 45f,
+    resetInterstitialCooldownOnRewarded = true,
+    interstitialGate = placement => true,
+}).Install(builder);
 
-A definite local write failure after provider success returns `PendingRecovery` with `reward_not_persisted`. The service retries the original plan in the current session, even after the window closes. The retry interval increases to 30 seconds. For an uncertain write, Save retries the exact candidate first.
+// Add only when the game grants permanent entitlements (e.g. Remove Ads):
+new EntitlementInstaller(new EntitlementSettings { noAdsEntitlementId = "remove_ads" }).Install(builder);
+```
 
-The next rewarded request must settle the earlier observation before another ad can start. A missing plan blocks the new ad. Read the claim state on open and on `RewardedAdCompletedEvent`. A pending receipt can identify an operation. Wait for `LocalSaveRecoveredEvent` only with a local commit ID.
+Both installers share `MonetizationStateInstaller`, which registers `MonetizationModel` under save key `tpl.monetization` (schema `6`, `SyncEligible = false`) and exposes `IAdRewardHistory`, `IAdSuppressionPolicy` and `IPurchaseHistoryGuard`. `MonetizationInstaller` also registers a `ShutdownStep` (`"hcgf.monetization"`, order `1020`) to drain in-flight rewarded settlements. Use `PlatformInstaller(settings, installAds: false)` to omit ads and `AdsInstaller` to add them explicitly.
 
-Without a local candidate or a receipt the provider can replay, recovery after process termination is uncertain. During orderly shutdown, Save accepts only local settlements that the service captured earlier. A failed drain retains dependencies. Restore storage access before retrying `ShutdownAsync`.
+## Usage
 
-### Keep operation IDs
+| Type | Purpose |
+|---|---|
+| `IMonetizationService` | `IsRewardedReady`, `ShowRewardedAsync`, `TryShowInterstitialAsync`, `ResetInterstitialCooldown`, `TryShowBanner`, `PurchaseProductAsync`, `PurchaseNoAdsAsync`, `RecoverPendingPurchasesAsync`. |
+| `MonetizationModel` | Persistent state (`tpl.monetization`): `HasNoAds`, `RewardedAdsWatched`, `TotalPurchases`, `HasEntitlement`, `ObserveEntitlement`, `HasRewardedOperation`, `PrepareReplaceEntitlements`. |
+| `IAdRewardHistory` | Rewarded-ad deduplication ledger (`RewardedAdsWatched`, `HasRewardedOperation`, `PrepareRewarded`). |
+| `IAdSuppressionPolicy` | Exposes `ReadOnlyReactiveProperty<bool> HasNoAds`; automatically hides banners when owned. |
+| `IEntitlementWriter` | Registered only by `EntitlementInstaller`: `PrepareEntitlement(batch, id)` and `PreparePurchaseCounter(batch)`. |
+| `RewardedAdCompletedEvent` | Published on `IEventBus` after a rewarded-ad batch commits (`Placement`). |
+| `EntitlementGrantedEvent` | Event struct carrying `EntitlementId` for game-level entitlement notifications. |
 
-Schema 6 retains previous IDs across resets. It packs new IDs with a `/<positive decimal integer>` suffix into 64-bit blocks per prefix. Use a unique, immutable series such as `revive/<series-guid>/71`. Gaps remain available. IDs with leading zeros and opaque IDs remain literal. Check membership with `HasRewardedOperation` instead of the old list alone. Monitor capacity when prefixes or opaque IDs grow without a limit.
+Settle a rewarded ad with a stable business operation ID and a synchronous detached batch planner:
 
-## Purchases and revocations
+```csharp
+var token = OpenToken;
+var result = await _monetization.ShowRewardedAsync(
+    placement: "result_double",
+    operationId: $"result_double/{seriesGuid}/{runIndex}",
+    prepareReward: batch =>
+    {
+        _economy.PrepareGrant(batch, new[] { new ItemStack(ItemIds.Coin, rewardAmount) }, "rewarded_ad");
+        return true;
+    },
+    ct: token);
+if (token.IsCancellationRequested) return;
+```
 
-`PurchaseProductAsync`, `PurchaseNoAdsAsync` and `RecoverPendingPurchasesAsync` delegate to the verified processor and return `OperationResult`. The catalog and planner map a store SKU to its entitlement in the purchase batch. The current API excludes arbitrary grant callbacks and direct restoration from string lists.
+## Rules
 
-Observe `HasNoAds` or `ObserveEntitlement` for UI and banner suppression. Restoration needs no purchase event. Configure interstitial eligibility and cooldown separately.
+- Pass a stable, unique `operationId` per business claim (up to 256 chars). Suffixing with `/<positive decimal integer>` (no leading zeros, e.g. `revive/<guid>/71`) packs membership into 64-bit `RewardBlock` bitmasks; always check with `HasRewardedOperation`.
+- Keep `prepareReward` pure and synchronous: edit only the supplied `SaveBatch` draft; never perform I/O, mutate live state or start async work inside it.
+- Capture `OpenToken` before awaiting `ShowRewardedAsync` and check it before touching the view; an observed ad reward continues settling in the service even if the window closes, and retries with exponential backoff up to 30 seconds on `PendingRecovery`.
+- Never use `MonetizationSettings.noAdsEntitlementId` values that conflict between `MonetizationInstaller` and `EntitlementInstaller`; container build throws on mismatch.
+- Never allow `IRemoteConfigService` to bypass `HasNoAds`, `interstitialGate` or cooldown; remote config (`ads.interstitial_enabled`, default `true`) can only restrict interstitials.
+- Only a verified authority planner may call `PrepareReplaceEntitlements(batch, ids)` (committing its authority revision in the same batch). Because `SyncEligible` is `false`, ordinary cloud saves cannot restore revoked entitlements.
+- Preserve `IPurchaseHistoryGuard` (`HistoryReadiness` returns `RecoveryRequired` if legacy `processedTransactionIds` are non-empty) until authenticated reconciliation completes.
 
-Only the authority planner can call `PrepareReplaceEntitlements(batch, ids)` with the complete verified set. Commit the corresponding revision in the same batch. Missing IDs lose their entitlements. Offline reads use the last committed set until a newer result arrives. Test refund reconciliation before release.
+## Tests
 
-Schema 6 sets `SyncEligible = false` and retains schema 4 entitlements, counters and transaction IDs. Ordinary cloud saves cannot restore revoked rights. Policy changes require an explicit schema upgrade. `IPurchaseHistoryGuard` blocks purchases, replay and guest binding until authenticated reconciliation completes. Keep the owning module and legacy proofs. Old IDs alone cannot verify receipts in the new ledger.
+EditMode coverage lives in `Assets/Template/Tests/Editor/MonetizationReliabilityTests.cs` (reward commit faults, shutdown drain, owner changes, UI cancellation, sparse `RewardBlock` bitmasks, entitlement revocation, legacy transaction guard and remote switch restriction), `Assets/Template/Tests/Editor/TemplateEditModeTests.cs` and `Samples/Assets/Game/Tests/Editor/ResultRewardTests.cs`.

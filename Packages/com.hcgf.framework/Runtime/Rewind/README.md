@@ -2,9 +2,34 @@
 
 [简体中文](README.zh-CN.md)
 
-Reference `HCGF.Rewind` in the consumer asmdef. The timeline stores snapshots of an unmanaged frame type in a fixed array. The game controls sampling, preview and restoration.
+Fixed-capacity ring-buffer timeline for recording and non-destructively rewinding `unmanaged` gameplay snapshots. Built as pure C# with zero per-frame allocations and no Unity engine dependency.
 
-## Return from step 2 to step 1
+| | |
+|---|---|
+| Assembly | `HCGF.Rewind` (namespace `HCGF.Rewind`) |
+| Depends on | None (`noEngineReferences: true`) |
+| Installed by | Reference `HCGF.Rewind` in the consumer `.asmdef` |
+
+## When to use
+
+Use `HCGF.Rewind` for local time-rewind mechanics (undoing movement, physics poses, or fixed-step gameplay state) where the player scrubs backward to preview past frames before committing or cancelling. Never use it to roll back persistent saves, purchases, ad rewards, or quest grants.
+
+## Setup
+
+Add `"HCGF.Rewind"` to the `references` array in your gameplay `.asmdef`. Size the buffer with `ceil(seconds / fixedStep) + 1` (for example, 5 seconds at 50 Hz needs `251` slots). Rebuild the timeline if the fixed step changes.
+
+## Usage
+
+| Member on `RewindTimeline<TFrame>` | Purpose |
+|---|---|
+| `RewindTimeline(int capacity)` | Allocates a ring buffer (`capacity >= 2`) for `where TFrame : unmanaged`. |
+| `Capacity`, `Count`, `IsPreviewing`, `Offset`, `Branch` | Buffer size, recorded frame count, preview state, steps back from latest (`0`), and monotonic branch counter. |
+| `Reset(in TFrame initial)` | Ends preview, keeps only `initial` (`Count = 1`, `Offset = 0`), and increments `Branch`. |
+| `Record(in TFrame frame)` | Appends a snapshot, overwriting the oldest frame when full. Throws during preview. |
+| `Begin()` | Enters preview mode when not already previewing and `Count >= 2`. |
+| `Seek(int stepsBack)` | Moves `Offset` to `min(stepsBack, Count - 1)` from the latest frame and returns that frame. Throws outside preview or when `stepsBack < 0`. |
+| `Cancel()` | Ends preview (`IsPreviewing = false`, `Offset = 0`) without altering recorded history. |
+| `Commit(out TFrame frame)` | If previewing at `Offset > 0`, discards future frames, increments `Branch`, exits preview, and outputs the committed frame; otherwise cancels and returns `false`. |
 
 ```csharp
 using HCGF.Rewind;
@@ -24,26 +49,23 @@ public static class PositionHistory
             track.Cancel();
             return 20;
         }
-        return track.Commit(out int position) ? position : 20;
+        return track.Commit(out int position) ? position : 20; // returns 10
     }
 }
 ```
 
-The example returns 10. Commit keeps 0 and 10. Recording resumes at 10. Cancel keeps 20. If preview changed the scene, restore the original live state separately on cancellation.
+## Rules
 
-## Timeline rules
+- Call `Record` at the same phase of every fixed step, including idle steps, so `stepsBack` maps linearly to elapsed time.
+- Restore the original live state yourself on `Cancel()` if previewing mutated scene transforms or physics bodies.
+- Block command writes and pause related AI and timers while `IsPreviewing` is `true`.
+- When combining rewind with `CommandHistory` for coupled gameplay rules, clear both undo/redo stacks after a joint `Commit`, and call `Reset` on the timeline after an ordinary Undo or Redo.
+- Seal the timeline before level settlement. Cancel any active preview on focus loss, pause, or component disable.
+- Treat `Branch` as an instance-local counter; check object/pool generations separately across levels or pool reuse.
 
-1. Reserve at least two slots. `Reset` ends preview, keeps only the initial frame and increments `Branch`.
-2. Call `Record` at the same phase of each fixed step, including idle steps. A full buffer overwrites its oldest frame. Recording during preview throws.
-3. `Begin` requires two frames and no active preview. `Seek` uses an absolute offset from the newest frame at zero. It stops at the oldest frame. Negative offsets and calls outside preview throw.
-4. `Cancel` only ends preview. At a positive offset, `Commit` returns the selected frame, discards later frames and increments `Branch`. Otherwise it ends preview and returns false with a default frame.
+## Tests
 
-Allocate `ceil(seconds / fixedStep) + 1` slots. Five seconds at 50 Hz require 251 frames. At 64 bytes per frame, each track needs 16,064 bytes of payload. Rebuild the timeline if the step changes. Branch identifies a branch within one instance only. Check object generations across levels and pool reuse.
-
-## Commands and physics
-
-- During preview, block command writes. Pause related AI and timers. Keep Undo and Redo for position-only rewind only if position cannot affect command validity. If distance affects a hit, rewind both together or stop before crossing that hit.
-- After a joint restore, clear both affected `CommandHistory` stacks. After a successful ordinary Undo or Redo, reset the joint timeline. During restoration, `LocalHistory.Seek` returns the selected frame without moving the cursor. Seal the timeline before settlement. Exclude saves, purchases, ad rewards and quest grants.
-- Before taking control, capture pose, linear and angular velocity, interpolation, collision and kinematic flags. Check the landing position. Cancel on focus loss, pause or disable. If a start notification throws, `RewindExample` cancels preview, restores physics and propagates the exception. If cancellation also fails, `AggregateException` contains both errors.
-
-See the [implementation](RewindTimeline.cs) and [tests](../../Tests/Rewind/RewindTests.cs). Run `python3 Tools/verification/verify_combinations.py --case rewind` from the framework root. Find `LocalHistory` and `RewindExample` in `Samples/Assets/Game/Features/Gameplay/Scripts/Simulation/`.
+- Implementation: [RewindTimeline.cs](RewindTimeline.cs)
+- Unit tests: [RewindTests.cs](../../Tests/Rewind/RewindTests.cs) (covers non-destructive preview, `Cancel`/`Commit`, buffer wrap-around, clamping, and zero GC allocation).
+- From the repository root, verify standalone compilation with `python3 Tools/verification/verify_combinations.py --case rewind`.
+- See `Samples/Assets/Game/Features/Gameplay/Scripts/Simulation/LocalHistory.cs` and `RewindExample.cs` for physics and `CommandHistory` integration.

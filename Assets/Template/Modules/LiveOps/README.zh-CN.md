@@ -1,22 +1,79 @@
-# HCGF.Template.LiveOps
+# 运营活动套件（HCGF.Template.LiveOps）
 
 [English](README.md)
 
-每日签到和任务可独立安装，也可同时安装。奖励、进度规则与界面放在 `Assets/Game/`。活动套件不依赖经济或 UI 套件。
+无策略绑定的每日签到和每日任务状态追踪器，支持按时区与重置小时计算跨天边界。两项功能共享同一程序集和 `DayKeyUtility`，但可独立安装；奖励内容、成长规则和界面由游戏层负责。
 
-2.3 只复制所选的 `CheckIn/` 或 `Quests/` 子目录。二者共用原程序集和换日算法。增装前检查同名文件和 GUID 冲突。
+| | |
+|---|---|
+| Assembly | `HCGF.Template.LiveOps`（命名空间 `HCGF.Template.LiveOps`） |
+| Depends on | [HCGF.Core](../../../../Packages/com.hcgf.framework/Runtime/Core/README.zh-CN.md)、[HCGF.Save](../../../../Packages/com.hcgf.framework/Runtime/Save/README.zh-CN.md)、UniTask、VContainer、R3.Unity |
+| Installed by | **HCGF → Create Game** 中的 `CheckInInstaller`（模块 ID `checkin`）和/或 `QuestInstaller`（模块 ID `quests`） |
 
-## 设置换日时间
+## 适用场景
 
-`DayKeyUtility.GetDayIndex(utcNowSeconds, utcOffsetHours, resetHourOfDay)` 根据时区与重置时间计算日期编号。例如，在 `UTC+8` 时区每天 `05:00` 重置。应用恢复时，`AppPauseEvent(false)` 触发换日检查。
+需要多日签到周期（如 7/14/30 天，支持循环或单轮）时安装 `checkin`，需要每日目标进度与领取追踪时安装 `quests`。生成器 2.3 只会向生成的游戏复制选中的 `CheckIn/` 和/或 `Quests/` 子目录；后续可通过 **HCGF → Manage Modules** 补装另一项。
 
-- `new CheckInInstaller(settings).Install(builder)` 注册 `DailyCheckInModel` 和由 `CheckInService` 实现的 `ICheckInService`。用 `cycleDays` 设置周期，例如 7、14 或 30 天。将 `loopAfterComplete` 设为 `true` 可循环签到，设为 `false` 则只运行一个周期。
-- `new QuestInstaller(settings).Install(builder)` 注册 `QuestTrackerModel` 和由 `QuestService` 实现的 `IQuestService`。服务每天重置 `QuestSettings.dailyQuests`。`Advance(questId, delta)` 将本地进度标为已修改。`Quests` 返回独立副本。
+## 安装与配置
 
-## 同时提交领取记录与奖励
+在 `ConfigureGame` 中按需注册一个或两个安装器：
 
-1. 在游戏服务中创建一个批次。签到调用 `PrepareClaim(batch, out day)`，已完成的任务调用 `PrepareClaim(batch, questId)`。当前接口已取代旧的 `TryClaim`。
-2. 在同一批次准备奖励。若扣费或结算也改变任务进度，使用 `PrepareAdvance`。最后只提交一次。
-3. 检查示例中 `ClaimDailyCheckInAsync` 或 `ClaimQuestAsync` 返回的 `OperationResult`。遇到 `PendingRecovery` 时先恢复，不能直接重复领取。
+```csharp
+new CheckInInstaller(new CheckInSettings
+{
+    cycleDays = 7,
+    loopAfterComplete = true,
+    utcOffsetHours = 8,
+    resetHourOfDay = 5, // UTC+8 05:00 重置
+}).Install(builder);
 
-`DailyCheckInClaimedEvent(dayNumber)` 和 `QuestClaimedEvent(questId)` 只通知已经提交的变更。不要在监听器中发放必需奖励。示例中的 `GameLiveOpsCoordinator` 以 `CanClaim` 和 `ClaimableCount` 更新 `GameRedDots`。迁移早期代码时，移除旧的 `redDotPath` 设置与 `IRedDotService` 构造参数。
+new QuestInstaller(new QuestSettings
+{
+    utcOffsetHours = 8,
+    resetHourOfDay = 5,
+    dailyQuests = new[]
+    {
+        new QuestDefinition { id = "win_levels", target = 2 },
+        new QuestDefinition { id = "spend_coins", target = 40 },
+    },
+}).Install(builder);
+```
+
+- `CheckInInstaller` 注册 `DailyCheckInModel`（存档键 `tpl.liveops.checkin`，schema `1`）和 `ICheckInService`（`CheckInService`）。
+- `QuestInstaller` 注册 `QuestTrackerModel`（存档键 `tpl.liveops.quests`，schema `2`）和 `IQuestService`（`QuestService`）。
+
+## 用法
+
+| 类型 | 用途 |
+|---|---|
+| `DayKeyUtility` | `GetDayIndex(utcNowSeconds, utcOffsetHours, resetHourOfDay)` 按向下取整计算日期序号。 |
+| `DailyCheckInModel` | 提供 `CycleDays`、`CurrentDayIndex`、`IsCompleted`、`CanClaim`、`EvaluateCanClaim()` 和 `RefreshStatus()`。 |
+| `ICheckInService` | 提供 `CanClaim`、`Refresh()` 和 `PrepareClaim(SaveBatch batch, out int claimedDayNumber)`。 |
+| `DailyCheckInClaimedEvent` | 提交后通过 `IEventBus` 发布，包含从 1 开始的 `DayNumber`。 |
+| `QuestTrackerModel` | 提供 `Quests`（独立拷贝）、`ClaimableCount` 和 `EnsureDailyReset()`。 |
+| `IQuestService` | 提供 `Advance(questId, delta)`、`PrepareAdvance(batch, questId, delta)` 和 `PrepareClaim(batch, questId)`。 |
+| `QuestClaimedEvent` | 提交后通过 `IEventBus` 发布，包含 `QuestId`。 |
+
+在同一个 `SaveBatch` 中提交领取状态和奖励：
+
+```csharp
+var batch = _save.BeginBatch();
+if (!_checkIn.PrepareClaim(batch, out var dayNumber))
+    return new OperationResult(OperationStatus.Rejected, "already_claimed");
+
+// 在同一批次中准备第 dayNumber 天的游戏奖励。
+return _save.Commit(batch).ToOperationResult();
+```
+
+提供 `IEventBus` 时，两个模型都会订阅 `AppPauseEvent`，在应用回到前台时检测跨天重置。`QuestTrackerModel` 还会监听 `LocalSaveRecoveredEvent` 以重新执行 `EnsureDailyReset()`。
+
+## 规则
+
+- 必须在同一个 `SaveBatch` 中同时准备领取（`PrepareClaim`）和奖励发放；禁止在 `DailyCheckInClaimedEvent` 或 `QuestClaimedEvent` 监听器中发放必需奖励。
+- 当任务进度必须与扣费或关卡结算原子提交时，使用 `IQuestService.PrepareAdvance(batch, questId, delta)`；仅在独立的本地更新时使用 `Advance(questId, delta)`。
+- 检查游戏领取服务返回的 `OperationResult`，遇到 `PendingRecovery` 必须先完成恢复再接受新的领取。
+- 每条 `QuestDefinition` 都必须有非空唯一 `id` 且 `target > 0`；非法定义会在 `ResetDay` 或存档校验时抛出异常。
+
+## 测试
+
+EditMode 测试位于 `Assets/Template/Tests/Editor/TemplateEditModeTests.cs`（独立安装签到与任务、时区跨天边界、单轮周期、切回前台刷新与空任务脏标记校验）和 `Samples/Assets/Game/Tests/Editor/DomainCommitTests.cs`。

@@ -1,24 +1,78 @@
-# HCGF.Template.Economy
+# Economy kit (HCGF.Template.Economy)
 
 [简体中文](README.zh-CN.md)
 
-`EconomyInstaller` registers `EconomySettings`, `InventoryModel`, `IEconomyService` and `ResourceRegenTicker`. The kit requires no other kit. The game sets the inventory rules.
+Persistent string-ID inventory, atomic bundle spending and offline-aware resource regeneration. Games define their own item IDs, prices, drop tables and UI without modifying framework code.
 
-## Read balances and regeneration times
+| | |
+|---|---|
+| Assembly | `HCGF.Template.Economy` (namespace `HCGF.Template.Economy`) |
+| Depends on | [HCGF.Core](../../../../Packages/com.hcgf.framework/Runtime/Core/README.md), [HCGF.Save](../../../../Packages/com.hcgf.framework/Runtime/Save/README.md), UniTask, VContainer, R3.Unity |
+| Installed by | `EconomyInstaller` / module ID `economy` in **HCGF → Create Game** |
 
-`InventoryModel` derives from `SaveableModel<InventorySaveDto>`. Use string IDs for currencies, consumables, keys and shards. Extend `ItemIds.Coin`, `Gem`, `Energy` and `Ticket` with game IDs without changing framework enums.
+## When to use
 
-- `Observe(string itemId)` returns `ReadOnlyReactiveProperty<long>`.
-- `ObserveSecondsToNextRegen(string itemId)` returns `ReadOnlyReactiveProperty<int>`.
-- Set `defaultMax` and `regenSeconds` for each `RegenRule`. Use `EconomySettings.maxCapacityProvider` for dynamic limits such as pass benefits.
-- Once per unscaled second, `ResourceRegenTicker` calls `InventoryModel.TickAllRegens()`. `OfflineRegenClock` accounts for offline time and clock rollback.
+Use this kit for currencies, energy/stamina, consumables, shards or keys that persist in the player's save and need reactive HUD bindings or timed regeneration. Omit it if your game has no persistent wallet or inventory.
 
-## Change an inventory
+## Setup
 
-1. Validate the entire bundle before changing balances. Reject empty IDs, negative amounts, null bundles and overflows in totals or balances. Use an explicit empty array for a free operation.
-2. For local changes, `EconomyService` provides `Grant`, `GrantBundle`, `TrySpend` and `TrySpendBundle`. The last method sums duplicate IDs before one atomic debit. Synchronous calls throw if storage cannot confirm the write. They cannot establish remote authority.
-3. Inspect the typed results from `GrantAsync` and `SpendAsync`. A local operation can finish immediately. For linked changes, use `PrepareGrant` or `PrepareSpend` on the same batch as required quest progress. The domain service commits once.
+Register `EconomyInstaller` in `ConfigureGame` inside your `GameLifetimeScope`. It registers `EconomySettings`, `InventoryModel` (save key `tpl.economy.inventory`, schema version `2`), `IEconomyService` (`EconomyService`) and `ResourceRegenTicker` (`ITickable`, ticks once per unscaled second).
 
-The DTO holds the authoritative state. R3 updates after the service installs all changes. Use `ItemChangedEvent(itemId, delta, balance, source)` for presentation and analytics after credits or debits. An empty inventory does not trigger another initial grant.
+```csharp
+new EconomyInstaller(new EconomySettings
+{
+    initialItems = new[]
+    {
+        new ItemStack(ItemIds.Coin, 100),
+        new ItemStack(ItemIds.Gem, 10),
+        new ItemStack(ItemIds.Energy, 30),
+    },
+    regenRules = new[]
+    {
+        new RegenRule { itemId = ItemIds.Energy, defaultMax = 30, regenSeconds = 300 },
+    },
+    // Optional: return > 0 to override defaultMax dynamically (e.g. VIP cap bonus).
+    maxCapacityProvider = itemId => 0L,
+}).Install(builder);
+```
 
-Regeneration uses `Mutate` to advance the revision and mark changes. Commits and regeneration changes allocate DTOs. Performance on minimum devices still requires measurement.
+## Usage
+
+| Type | Purpose |
+|---|---|
+| `ItemIds` | Common string constants (`Coin`, `Gem`, `Energy`, `Ticket`); games may use any non-empty string ID. |
+| `ItemStack` | Serializable `(itemId, amount)` pair used for grants and costs. |
+| `RegenRule` | Per-item `defaultMax` and `regenSeconds` regeneration settings. |
+| `InventoryModel` | `SaveableModel<InventorySaveDto>` with `Get`, `Observe`, `CanAfford`, `CanAffordBundle`, `GetMaxCapacity`, `ObserveSecondsToNextRegen` and `TickAllRegens`. |
+| `IEconomyService` | `GrantAsync`, `SpendAsync`, `PrepareGrant`, `PrepareSpend`, and local convenience methods `Grant`, `GrantBundle`, `TrySpend`, `TrySpendBundle`. |
+| `ItemChangedEvent` | Published on `IEventBus` after commit with `ItemId`, `Delta`, `Balance` and `Source`. |
+
+Prepare related changes in one `SaveBatch` so inventory, quest progress and claims commit atomically:
+
+```csharp
+var batch = _save.BeginBatch();
+if (!_economy.PrepareSpend(batch, new[] { new ItemStack(ItemIds.Coin, 50) }, "upgrade"))
+    return new OperationResult(OperationStatus.Rejected, "insufficient_balance");
+
+// Prepare other domain mutations on the same batch, then commit once.
+var result = _save.Commit(batch).ToOperationResult();
+```
+
+Observe balances and regeneration countdowns in a presenter's `OnOpenAsync` using `OpenBindings`:
+
+```csharp
+_inventory.Observe(ItemIds.Energy).Subscribe(v => View.SetEnergy(v)).AddTo(OpenBindings);
+_inventory.ObserveSecondsToNextRegen(ItemIds.Energy).Subscribe(s => View.SetCountdown(s)).AddTo(OpenBindings);
+```
+
+## Rules
+
+- Always pass an explicit empty `ItemStack[]` for a zero-cost operation; `null` bundles, empty IDs, negative amounts and `long` overflows throw.
+- Use `PrepareGrant` / `PrepareSpend` inside a shared `SaveBatch` whenever an inventory change is coupled to a claim, upgrade or quest update; never commit them separately.
+- Never use `Grant`, `GrantBundle`, `TrySpend` or `TrySpendBundle` for remote-authority transactions; they are local-only helpers and throw `InvalidOperationException` if storage does not confirm `Committed`.
+- Never grant mandatory gameplay rewards from `ItemChangedEvent` listeners; use the event only for UI feedback, audio or analytics.
+- Read balances via `InventoryModel.Get` or `Observe`; do not mutate `InventorySaveDto` directly.
+
+## Tests
+
+EditMode coverage lives in `Assets/Template/Tests/Editor/TemplateEditModeTests.cs` (atomic bundle spend, duplicate-ID aggregation, multi-resource dynamic regeneration and progress-reset preservation) and `Samples/Assets/Game/Tests/Editor/DomainCommitTests.cs`.

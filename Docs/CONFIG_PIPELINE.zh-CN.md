@@ -1,84 +1,186 @@
-# 从单一数据源维护配表和多语言
+# 配置表与本地化管线
 
 [English](CONFIG_PIPELINE.md)
 
-编辑配置表前，先选定工程。游戏主工程使用 `Sources/ConfigSource/`，示例工程使用 `Samples/Sources/ConfigSource/`。同一工程的配置表和翻译必须使用**同一种格式**。选择 `none` 时，游戏不会注册配置表。仅添加文件无法启用配表。
+本文档介绍如何在 HCGF 中编写、校验、导出和读取静态游戏配置表与本地化文本，涵盖 JSON 与 Excel/Luban 两种工作流、生成的 Unity 绑定资产，以及本地配置表与 Remote Config 的边界。
 
-未初始化的宿主禁用配置菜单，命令行也会拒绝就地导出和格式转换。在宿主运行 `python3 -m unittest Tools.tests.test_host_skeleton -v`，通过临时工程验证默认配置。
+## 概览
 
-## 区分本地表与远程参数
+每个项目的所有配置表和本地化文本必须使用**唯一一种**源格式：JSON（`Sources/ConfigSource/JSON/`）或 Excel/Luban（`Sources/ConfigSource/Luban/Excels/`）。同一源目录下混用 `.json` 和 `.xlsx` 会直接报错。
 
-生成器 2.3 用 `TableInstaller` 和 `LocalizationInstaller` 独立注册。JSON 和 Excel 共用相同的选择规则。导出器仍验证完整来源并生成完整清单，启动时只绑定所选服务。增装另一项无需重写工作簿或 JSON。仅翻译模式直接读取 `startup.ready`。仅表格模式不注入必需的翻译服务。None 不生成来源，不能通过模块增装切换来源。
+- **主游戏工程（main game）：** 在 `Sources/ConfigSource/` 下编写。
+- **示例工程（Samples）：** 在 `Samples/Sources/ConfigSource/` 下编写，并在 CLI 命令中追加 `--sample`。
+- **未初始化的框架宿主：** **HCGF → Config** 菜单被禁用，原地导出与格式转换会被拒绝。在宿主中可运行 `python3 -m unittest Tools.tests.test_host_skeleton -v`，在临时游戏副本中验证默认配置生成。
 
-需要实验参数时，在 **Online services** 勾选 **Remote Config**。即使选择 None 也可以使用。该服务不会自动修改生成的表。由游戏决定参数的默认值、范围与应用时机。详见[安装与获取策略](../Packages/com.hcgf.framework/Runtime/Config/README.zh-CN.md)。
+Generator 2.3 支持独立安装 `TableInstaller`（`IConfigService`）与 `LocalizationInstaller`（`ILocalizationService`）：
 
-## 写入前先检查
+| 模块组合 | Boot 注册的服务 | 源目录状态 |
+|---|---|---|
+| `tables` + `localization` | `IConfigService`、`ILocalizationService` | 完整的 JSON 或 Excel 源 |
+| 仅 `tables` | `IConfigService` | 完整的源（运行时不加载本地化） |
+| 仅 `localization` | `ILocalizationService` | 完整的源（直接读取 `startup.ready`） |
+| `none` | 均不注册 | 不创建 `Sources/ConfigSource/` |
 
-在已启用配置的游戏主工程根目录运行[导出工具](../Sources/ConfigSource/export_configs.py)。处理示例工程时，给每条命令都追加 `--sample`。第一条命令使用 `--source-dir` 显示相对路径 `JSON` 或 `Luban/Excels`。第二条命令使用 `--check --bindings` 比对输出并列出预期的 Unity 绑定，不写入文件。
+仅手动添加源文件无法启用配置表或本地化。如需在创建后补装未选中的服务，请使用 **HCGF → Manage Modules**；Manage Modules 不支持在 JSON 与 Excel 格式之间切换（详见 [MODULES.zh-CN.md](MODULES.zh-CN.md)）。
+
+### 本地配置表与 Remote Config 的区别
+
+静态策划数据（关卡、道具、商店目录）放在本地配置表中；线上 A/B 实验或热调参数使用 **Remote Config**（`RemoteConfigInstaller`，模块 ID 为 `remote-config`）。即使 `configSource` 为 `none`，也可单独启用 Remote Config，且远程覆盖值不会修改已生成的本地表。拉取策略与类型化读取接口（`GetInt`、`GetFloat`、`GetBool`、`GetString`）见 [HCGF.Config 说明](../Packages/com.hcgf.framework/Runtime/Config/README.zh-CN.md)。
+
+## Unity 菜单与 CLI 命令
+
+在已初始化的主游戏工程中，**HCGF → Config** 提供三个菜单项（位于 `Assets/Editor/Config/ConfigManifestRefreshTool.cs`）：
+
+- **HCGF → Config → Export Configs** — 运行 `Sources/ConfigSource/export_configs.py`，随后执行 `--check --bindings` 校验并刷新 Unity 资产。
+- **HCGF → Config → Validate Configs** — 只读检查漂移，并校验 `Assets/Game/Data/ConfigManifest.asset` 上的每个 `TextAsset` 引用。
+- **HCGF → Config → Open Config Source** — 打开当前生效的 `JSON` 或 `Luban/Excels` 目录。
+
+在平台目标副本（存在 `.hcgf-profile.json`）中，仅 **Validate Configs** 可用。请在主游戏工程中修改并导出，再同步到目标副本。
+
+在命令行中运行（针对 `Samples/` 时追加 `--sample`）：
 
 ```sh
+# 输出当前生效的源目录（"JSON" 或 "Luban/Excels"）
 python3 Sources/ConfigSource/export_configs.py --source-dir
+
+# 导出生成的 C#、运行时 JSON 与 ConfigManifest.asset
+python3 Sources/ConfigSource/export_configs.py
+
+# 只读校验无漂移，并输出预期的 Unity 绑定清单
 python3 Sources/ConfigSource/export_configs.py --check --bindings
 ```
 
-已启用配置的游戏可使用 **HCGF → Config** 下的 **Open Config Source**、**Validate Configs** 和 **Export Configs**。校验会报告差异。导出会写文件，可能触发脚本重编译。等 Unity 完成后再打开 Boot。平台副本只开放校验，改表与导出请回到主工程。
+| 参数 | 行为 |
+|---|---|
+| *（无参数）* | 校验输入并写入生成文件；成功返回 `0`，错误返回 `2`。 |
+| `--check` | 仅校验并检测漂移，不写入文件；无漂移返回 `0`，存在漂移返回 `1`，错误返回 `2`。 |
+| `--source-dir` | 输出 `JSON` 或 `Luban/Excels`，不生成文件。与 `--check` 互斥。 |
+| `--bindings` | 在输出的 JSON 报告中包含预期的 `ConfigManifest` 字段名与资产路径。 |
+| `--sample` | 指向 `Samples/Sources/ConfigSource/` 与 `Samples/Assets/Game/`（当 `Samples/Sources/ConfigSource` 存在时可用）。 |
 
-## 新增一张 JSON 表
+Unity 优先调用环境变量 `HCGF_PYTHON`，未设置时依次使用 `/opt/homebrew/bin/python3`（若存在）或 `python3`。
 
-在 JSON 游戏副本中操作。在 `Sources/ConfigSource/JSON/schema.json` 的 `records` 数组末尾追加下列对象。保留 `version: 1` 和其他定义。
+## 使用 JSON 编写配置
 
-```json
-{"name":"StageRule","fields":[
-  {"name":"id","type":"string","default":""},
-  {"name":"maxMoves","type":"int","default":0}
-]}
-```
+JSON 源文件位于 `Sources/ConfigSource/JSON/`，包含 `schema.json`、每张表对应的 `.json` 文件，以及 `Localization/*.json` 本地化文件。
 
-向 `tables` 数组追加绑定。类型名、输出文件名、常量、地址和清单字段分别在各自范围内保持唯一。
+### 新增一张 JSON 表
 
-```json
-{"name":"StageRules","row":"StageRule","member":"stages",
- "file":"stages.json","key":"id","constant":"StagesLocation",
- "location":"Configs/Tables/stages","manifestField":"stagesJson"}
-```
-
-创建 `Sources/ConfigSource/JSON/stages.json`，根对象只含 `member` 指定的一个数组。
+1. 在 `Sources/ConfigSource/JSON/schema.json` 的 `records` 数组中追加行结构定义（保留 `"version": 1`）：
 
 ```json
-{"stages":[{"id":"tutorial","maxMoves":12}]}
+{
+  "name": "StageRule",
+  "fields": [
+    { "name": "id", "type": "string", "default": "" },
+    { "name": "maxMoves", "type": "int", "default": 0 }
+  ]
+}
 ```
 
-导出、校验并审查差异。输入不变时再次导出应无变化。
+2. 在 `schema.json` 的 `tables` 数组中追加表绑定。`name`、`file`、`constant`、`location` 和 `manifestField` 在各自命名空间内必须唯一：
+
+```json
+{
+  "name": "StageRules",
+  "row": "StageRule",
+  "member": "stages",
+  "file": "stages.json",
+  "key": "id",
+  "constant": "StagesLocation",
+  "location": "Configs/Tables/stages",
+  "manifestField": "stagesJson"
+}
+```
+
+3. 创建 `Sources/ConfigSource/JSON/stages.json`，根对象中只包含一个与 `member` 同名的数组：
+
+```json
+{
+  "stages": [
+    { "id": "tutorial", "maxMoves": 12 }
+  ]
+}
+```
+
+4. 导出并验证无漂移：
 
 ```sh
 python3 Sources/ConfigSource/export_configs.py
 python3 Sources/ConfigSource/export_configs.py --check --bindings
 ```
 
-在引用 `Game.Core` 与 `HCGF.Config` 的调用方中导入 `Game.Core.Configs`，注入 `HCGF.Config.IConfigService`，在启动完成后读取。测试有效行、缺失键和步数必须为正的业务规则。
+### Schema 规则
+
+- **字段类型：** 支持 `string`、`bool`、`int`、`long`、`float`、命名 `enums`（成员名到唯一 `int` 的映射）、无环嵌套 `records` 以及数组（`<type>[]`，默认值必须为空数组 `[]`）。嵌套 record 字段会自动生成 `new <Record>()`，不得指定 `default`。
+- **主键与外键引用：** `key` 必须是双端共享（`group: "both"`）的 `string`、`int` 或 `long` 字段，值必须唯一且非空。字段的 `ref` 指向另一张带主键的表，且类型必须完全一致；生成的表会实现 `IConfigReferenceValidator`，在 `ConfigService.LoadAllAsync` 期间校验跨表引用。
+- **客户端/服务端分离：** `group` 默认为 `"both"`，可选 `"client"` 或 `"server"`。在表定义上设置 `"server": true` 会向 `Sources/ConfigSource/Server/<file>` 导出服务端投影 JSON。客户端资产永远不会包含仅服务端字段。
+- **本地化：** 在 `localization.bindings` 中声明语言文件并存放于 `JSON/Localization/`。所有语言文件必须包含完全一致的唯一非空键集合及非空译文。源目录中不得存在多余的 `.json` 文件。
+
+## 使用 Excel 与 Luban 编写配置
+
+在 **HCGF → Create Game** 中选择 Excel，即可初始化 `Sources/ConfigSource/Luban/Excels/`。
+
+### 环境要求
+
+- 在 Unity 和命令行共用的同一个 Python 解释器中安装 `openpyxl==3.1.5`（用 `python3 -m pip show openpyxl` 检查）。
+- 安装 .NET 10 运行时（`net10.0`、`Microsoft.NETCore.App 10.0.0`）以运行内置的 Luban 编译器（`Sources/ConfigSource/Luban/Tools/Luban.dll`，受 `sha256.json` 校验）。可用 `dotnet --list-runtimes` 检查；若 `dotnet` 不在 `PATH` 中，请设置环境变量 `HCGF_DOTNET`。
+
+### 工作簿结构
+
+1. 在 `Luban/Excels/` 中保留三张定义表：`__tables__.xlsx`、`__beans__.xlsx` 和 `__enums__.xlsx`。同时维护原生 Luban 表页与 `#HCGF` 绑定表页、`#Languages` 以及 `#FieldOptions`（用于非默认值与 `ref` 引用声明）。
+2. 数据表放在 `Luban/Excels/Tables/`，本地化表放在 `Luban/Excels/Local/`。文件名必须符合 `<前缀>-<RowName>-<说明>.xlsx`（例如 `1-StageRule-Example.xlsx`）。
+3. 每张数据工作簿仅包含一个工作表，前四行 A 列依次为 `##var`、`##type`、`##group`（`c`、`s`、`c,s` 或留空）和 `##`（非空字段说明），随后为数据行（A 列必须留空）。每张 Excel 数据表必须声明 `key`。单元格只能存字面量，禁止公式或错误单元格；绝对值 `>= 10^15` 的 `long` 值需按文本格式存储。导出前务必保存并关闭工作簿。
+
+### 在 JSON 与 Excel 之间转换
+
+在已备份的已初始化游戏工程中执行：
+
+```sh
+python3 Sources/ConfigSource/prepare_excel.py --to excel
+# 或
+python3 Sources/ConfigSource/prepare_excel.py --to json
+```
+
+转换脚本会在临时目录执行完整的往返构建，确认表数据、译文以及生成的 `.cs`/`.asset`/`.meta` 契约完全一致后，才替换当前源目录。切勿在未初始化的框架宿主上执行格式转换。
+
+## 生成产物与运行时读取
+
+导出工具生成以下文件：
+
+| 输出路径 | 内容 |
+|---|---|
+| `Assets/Game/Core/Configs/Generated/GameConfigTables.cs` | 生成的枚举、记录 DTO（含 `Copy()`）以及表类（`Parse(TextAsset)`、`FindByKey`、`IConfigReferenceValidator`、`static partial void ValidateParsed`）。 |
+| `Assets/Game/Core/Configs/Generated/ConfigManifest.cs` | 地址常量、`TextAsset` 字段、`ResolveByLocation(string)`，以及（当 `Sources/ConfigSource/registration.enabled` 存在时）`Register(IConfigService, ILocalizationService)`。 |
+| `Assets/Game/Data/Configs/Tables/*.json` | 客户端投影后的运行时表 JSON。 |
+| `Assets/Game/Data/Configs/Localization/*.json` | 各语言的运行时本地化 JSON。 |
+| `Assets/Game/Data/ConfigManifest.asset` | 序列化的 `ConfigManifest` 资产，绑定所有生成的 `TextAsset` 并保留原有 `.meta` GUID。 |
+
+启动阶段，`GameConfigBootStep`（顺序 `BootOrder.Config - 1`）调用 `ConfigManifest.Register(_configs, _loc)`，随后 `LocalConfigBootStep`（顺序 `BootOrder.Config`）调用 `IConfigService.LoadAllAsync` 顺序加载、解析、校验跨表引用并原子发布全部配置表。
+
+Boot 完成后，在引用了 `Game.Core` 与 `HCGF.Config` 的程序集中注入 `HCGF.Config.IConfigService` 读取表数据：
 
 ```csharp
-var rule = configs.Get<StageRules>().FindByKey("tutorial");
+using Game.Core.Configs;
+using HCGF.Config;
+
+var rule = _configs.Get<StageRules>().FindByKey("tutorial");
 if (rule == null || rule.maxMoves <= 0)
     throw new System.InvalidOperationException("Invalid tutorial move limit");
 ```
 
-### 模式约束
+通过 `ILocalizationService` 读取本地化文本：
 
-- 字段类型支持 `string`、`bool`、`int`、`long`、`float`、具名枚举、无环记录和 `int[]` 等受支持数组。`enums` 将枚举名映射到成员与整数值。键使用两端共享的字符串、int 或 long。`ref` 指向有键的表，类型须与目标键一致。
-- `group` 默认为 `both`，可设为 `client` 或 `server`。在表定义启用 `"server": true` 后生成 `Sources/ConfigSource/Server/` 数据。服务端私有字段不得进入客户端资源。
-- `JSON/Localization/` 下的文件由 `localization.bindings` 声明。各语言键集合必须一致，键唯一且非空，译文非空。修改 `startup.ready` 或界面键时同步所有语言，并实际检查 UI 能解析。不要把备份 JSON 或工作簿混在源目录。
+```csharp
+string label = _localization.Get("startup.ready");
+```
 
-## Excel 与 Luban
+`LocalizationService` 优先查找 `CurrentLanguage`，未命中时回退至 `"en"`，最终返回原始 key。调用 `SetLanguage(code)` 会持久化语言选择并发布 `LanguageChangedEvent`。
 
-使用 Excel 时，在向导中选择 Excel。安装 `openpyxl==3.1.5` 和 .NET 10 运行时，使用仓库自带的 Luban 编译器。运行 `python3 -m pip show openpyxl` 和 `dotnet --list-runtimes` 检查已安装的版本。必要时，将 `HCGF_DOTNET` 设为 .NET 可执行文件的路径。Unity 和终端应使用同一个 Python 解释器。
+## 规则
 
-1. 保留 `Luban/Excels/` 下的 `__tables__.xlsx`、`__beans__.xlsx`、`__enums__.xlsx`。同步维护原生定义和 `#HCGF` 绑定行。语言映射、默认值与引用检查 `#Languages` 和 `#FieldOptions`。
-2. 在 `Tables/` 或 `Local/` 下复制相近工作簿。命名示例为 `1-StageRule-Example.xlsx`。单工作表按 `##var`、`##type`、`##group`、`##` 排列前四行，再填数据。分组为 `c`、`s` 或 `c,s`。每张 Excel 数据表都要有键。导出前保存并关闭工作簿。
-3. 工程具备转换脚本与依赖时，先备份游戏，再运行 `python3 Sources/ConfigSource/prepare_excel.py --to excel` 或 `--to json`。工具在临时目录比对数据、翻译和生成契约后替换当前输入。另行核对 `configSource` 与后续升级条件。不要为试表转换干净框架。
-
-## 核对完整链路
-
-导出器写入 `Assets/Game/Core/Configs/Generated/{GameConfigTables,ConfigManifest}.cs`、`Assets/Game/Data/Configs/{Tables,Localization}/` 和 `Assets/Game/Data/ConfigManifest.asset`。保留原有 .meta GUID。自定义查询放在 Generated 外的 partial 类。不要手改生成的 C#、JSON 或 YAML。
-
-核查 `GameConfigBootStep.Register` 和 Boot 的清单引用。启用表格时检查 `ResolveByLocation`，加载后调用 `IConfigService.Get<T>()`。启用多语言时重启并检查 `ILocalizationService.Get("startup.ready")`。只解析 `resolvedModules` 中已启用的服务。复杂表参考[示例源数据](../Samples/Sources/ConfigSource/JSON)。在干净框架运行 `python3 Tools/verification/verify_creation.py --case config-menu --case daily --case store --case modules`，检查菜单、单服务工程和增装。
+- **切勿手改生成文件**（`Assets/Game/Core/Configs/Generated/*`、`Assets/Game/Data/Configs/*`、`Assets/Game/Data/ConfigManifest.asset`），因为下次导出会覆盖改动或导致 `--check` 失败。自定义查询方法或 `ValidateParsed` 校验请写在 `Generated/` 目录之外的 `partial` 类中。
+- **始终保留生成脚本与资产的 `.meta` GUID**，避免破坏 `Boot.unity` 与 `ConfigManifest.asset` 的序列化引用。
+- **每次导出后运行 `--check --bindings`**，并等待 Unity 完成脚本重编译后再运行 `Boot.unity`。
+- **禁止在 `Sources/ConfigSource/JSON/` 或 `Luban/Excels/` 中放置备份或多余文件**，导出器遇到未声明的 `.json` 或 `.xlsx` 文件会直接失败。
+- **从干净的框架宿主验证端到端流程**：运行 `python3 Tools/verification/verify_creation.py --case config-menu --case daily --case store --case modules`（详见 [TESTING.zh-CN.md](TESTING.zh-CN.md)）。

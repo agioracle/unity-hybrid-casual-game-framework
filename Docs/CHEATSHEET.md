@@ -1,56 +1,99 @@
-# HCGF desk reference
+# Cheatsheet
 
 [简体中文](CHEATSHEET.zh-CN.md)
 
-Resolve game paths from the current Unity project. Run `Tools/verification` commands from the uninitialized framework root. Check [module selection](INTRODUCTION.md) before you inject optional services.
+One-page lookup for HCGF Unity menus, CLI commands, VContainer registrations, common service calls, and lifecycle signals. Resolve game paths from your initialized main game; run `Tools/verification/` scripts from the clean framework root.
 
-## Find the right entry
+## Unity menus
 
-| Task | Entry | What to check |
+| Menu | Workspace | Purpose / what to check |
 |---|---|---|
-| Initialize once | HCGF → Create Game | `game-profile.json`, `game-platforms.json` |
-| Add features | HCGF → Manage Modules | Preview changes, apply, run Boot and sync closed targets. |
-| Trace registrations | `Assets/Game/Bootstrap/GameLifetimeScope.cs` | `InstallFrameworkModules`, `ConfigureGame`, `SelectionInstaller.cs` in starters |
-| Start gameplay | `GameEntry.OnBootCompletedAsync` | Await the first window or state. |
-| Change data | HCGF → Config → Export Configs | Validate Configs, then Boot |
-| Update copies | HCGF → Sync to Target Platforms → Sync All | `.hcgf/last-sync.json` per target |
-| Check build inputs | HCGF → Validate Mini-Game Assets | Completed report and zero errors |
+| **HCGF → Create Game** | Clean host | Initialize the current project once; writes `game-profile.json` and `game-platforms.json`. |
+| **HCGF → Manage Modules** | Main game | Preview and add optional modules; verify Boot before syncing targets. |
+| **HCGF → Sync to Target Platforms** | Main game | Open the sync window (Sync All or per target) to update closed target copies; writes `.hcgf/last-sync.json`. |
+| **HCGF → Config → Export Configs** | Main game (tables) | Export tables and localization into runtime JSON, generated C#, and `ConfigManifest.asset`. |
+| **HCGF → Config → Validate Configs** | Main game (tables) | Run `--check` validation on exported configs and manifest bindings. |
+| **HCGF → Config → Open Config Source** | Main game (tables) | Open `Sources/ConfigSource/` in the OS file browser. |
+| **HCGF → Validate Mini-Game Assets** | Any project | Check texture size/Read-Write, audio compression, and mini-game build budgets; aim for zero errors. |
+| **HCGF → Apply \<Platform\> Profile** | Target copy | Reapply platform settings inside a synced target copy (`Android`, `iOS`, `WeChat`, `Douyin`). |
 
-## Register once, use through contracts
+## CLI commands
 
-The snippets use variables supplied by the caller. Register in the composition root, then inject services into the consumer.
+Run project tools from the project root; run verification scripts from the clean framework root. See [Modules](MODULES.md) and [Testing](TESTING.md) for full options.
+
+```sh
+# Initialize a disposable game copy or preview module resolution
+python3 Tools/create_game.py --preview --id com.demo.game --name "Demo" --config json --platform Android --module economy
+
+# Preview or apply additive module installs in an initialized main game
+python3 Tools/manage_modules.py --add economy
+python3 Tools/manage_modules.py --add economy --apply <preview-token>
+
+# Sync all selected platforms from the main game (close target Unity editors first)
+python3 Tools/sync_profiles.py
+
+# Preview upgrading a generated ad game to hybrid (simulated purchases)
+python3 Tools/upgrade_game.py <source-game-dir>
+
+# Validate exported configs in a game with tables
+python3 Sources/ConfigSource/export_configs.py --check
+
+# Framework verification (run from clean framework root)
+python3 -m unittest Tools.tests.test_host_skeleton -v
+python3 Tools/verification/verify_dependencies.py
+python3 Tools/verification/verify_sample.py
+python3 Tools/verification/verify_contracts.py --project <isolated-compiled-project>
+```
+
+## VContainer registrations
+
+Register services, models, states, windows, and `IGameEntry` inside `GameLifetimeScope.ConfigureGame(IContainerBuilder)` (in `Assets/Game/Bootstrap/GameLifetimeScope.cs`). Keep `InstallSelection(builder)` in generated starters and register exactly one `IGameEntry`.
 
 ```csharp
 builder.Register<GameEntry>(Lifetime.Singleton).As<IGameEntry>();
 builder.RegisterSaveable<PlayerModel>();
 builder.RegisterState<HomeState>();
-builder.RegisterWindow<InfoPresenter>(new UIWindowConfig("UI/Info", UILayer.Screen));
+builder.RegisterWindow<InfoPresenter>(new UIWindowConfig("UI/Info", UILayer.Screen)
+{
+    Fullscreen = true,
+    CacheOnClose = false,
+    CloseOnBack = true,
+});
 ```
+
+Annotate every DI-resolved parameterized constructor directly with `[UnityEngine.Scripting.Preserve]` or `[VContainer.Inject]` so IL2CPP stripping does not remove it.
+
+## Common service calls
 
 ```csharp
+// Open and close a typed window (use OpenAsync<TPresenter>(ct) for parameterless windows)
 await ui.OpenAsync<InfoPresenter, string>("Ready", ct);
 await ui.CloseAsync<InfoPresenter>(ct);
+
+// State transitions (use DeferStateChange inside EnterAsync / ExitAsync)
 await states.ChangeStateAsync<HomeState>(ct);
+states.DeferStateChange<HomeState>(ct);
 ```
 
-The example assumes a typed `InfoPresenter`, a mapped asset and a registered `HomeState`. Inside EnterAsync or ExitAsync use `states.DeferStateChange<HomeState>(ct)`. Keep one GameEntry.
+Check `game-profile.json` and active installers before injecting optional services:
 
-| Contract | Typical call | Lifetime or failure |
+| Contract | Typical call | Notes and failure handling |
 |---|---|---|
-| `IEventBus` | `Subscribe<T>(handler)`, `Publish(evt)` | Struct events. Dispose subscriptions with the listener. |
-| `IUIService` | `IsOpen<T>()`, `OpenAsync<T>(ct)` | Typed windows need the two-type overload. |
-| `IConfigService` | `Get<T>()` | Requires Game tables. Read after loading and handle missing keys. |
-| `ILocalizationService` | `Get(key)` | Check translation and glyph coverage. |
-| `IRemoteConfigService` | `GetInt(key, fallback)` | Select Remote Config separately. Registration alone performs no fetch. |
-| `IAssetService` | `LoadAsync<T>(location, ct)` | Dispose the lease after last use. |
-| `ISceneService` | `LoadSceneAsync(location, cancellationToken: ct)` | Check that the game registers a scene backend. |
-| `ISaveService` | `BeginBatch()` → `Edit(model)` on batch → `Commit(batch)` | Inspect Status, CommitId, CapacityExceeded. |
-| `ISaveService` | `ResetProgress(scope, epoch)` | Capture the current owner and committed epoch. Check the result before reporting success. |
-| `IPurchaseService` | `PurchaseAsync(productId, ct)`, `RecoverAsync(ct)` | Check `OperationResult`. Disabling new orders must leave recovery intact. |
-| `IHttpService` | `PostJsonAsync(path, json, cancellationToken: ct)` | Keep `allowRetry=false` for non-idempotent writes. |
+| `IEventBus` | `Subscribe<T>(handler)`, `Publish(evt)` | `T` must be a `struct`. Dispose the returned `IDisposable` with the listener. |
+| `IUIService` | `OpenAsync<T>(ct)`, `OpenAsync<T, TArgs>(args, ct)`, `CloseAsync<T>(ct)`, `IsOpen<T>()` | `IPresenter<TArgs>` requires the two-type overload (`HCGF007`). |
+| `IGameStateMachine` | `ChangeStateAsync<TState>(ct)`, `DeferStateChange<TState>(ct)` | Never call `ChangeStateAsync` inside `EnterAsync`/`ExitAsync` (`HCGF005`). |
+| `IConfigService` | `Get<T>()`, `TryGet<T>(out var table)` | Requires config tables (`json`/`excel`). Read after `LocalConfigBootStep` (order `200`). |
+| `ILocalizationService` | `Get(key)`, `Format(key, args)`, `SetLanguage(code)` | Publishes `LanguageChangedEvent`. Verify glyph coverage in fonts. |
+| `IRemoteConfigService` | `GetInt(key, defaultValue)`, `FetchAsync(ct)`, `ApplyOverrides(dict)` | Optional module. Registration alone performs no network fetch. |
+| `IAssetService` | `LoadAsync<T>(location, ct)`, `InstantiateAsync(location, parent, ct)` | Dispose every `AssetLease<T>` after last use. |
+| `ISceneService` | `LoadSceneAsync(location, mode, progress, ct)`, `UnloadSceneAsync(location)` | Requires a registered scene backend (e.g., YooAsset). |
+| `ISaveService` | `BeginBatch()` → `batch.Edit(model)` → `Commit(batch)` | Always inspect `SaveCommitResult` (`Status`, `CommitId`, `CapacityExceeded`) (`HCGF004`). |
+| `ISaveService` | `ResetProgress(scope, epoch)`, `RecoverPending()` | Capture current `SaveScope` and committed `epoch` before reset. |
+| `IPurchaseService` | `PurchaseAsync(productId, ct)`, `RecoverAsync(ct)` | Always inspect `OperationResult` (`HCGF004`). Setting `AcceptNewPurchases = false` keeps recovery active. |
+| `IHttpService` | `GetAsync(path, headers, allowRetry, ct)`, `PostJsonAsync(path, json, headers, allowRetry, ct)` | Keep `allowRetry: false` (default) on non-idempotent POST requests. |
 
-## Signals and decisions
+## Lifecycle signals and statuses
 
-- `BootProgressEvent` updates a progress bar. `GameEntryCompletedEvent` signals a returned game entry. `BootFailedEvent` identifies a failed step. [Boot order](ARCHITECTURE.md).
-- `Bindings` lasts until presenter disposal. `OpenBindings` ends on close. Capture `OpenToken` before the first await. Keep transaction recovery in the service. [Working example](FEATURE_COOKBOOK.md).
-- `Completed` shows success. `Unavailable` and `Rejected` surface the reason. `Cancelled` ends the awaiting interaction. `PendingRecovery` retains the receipt and blocks duplicate dispatch. Check owner and committed state before retry. [Recovery](TROUBLESHOOTING_AND_QA.md).
+- **Boot events:** `BootProgressEvent(Progress, Description)` updates loading UI (`1f, "Ready"` fires before `IGameEntry`). Wait for `GameEntryCompletedEvent` for full boot completion. `BootFailedEvent(Step, Exception)` reports a failed step or entry. See [Architecture](ARCHITECTURE.md).
+- **Presenter scopes:** Wire view inputs once in `OnBind()` with `Bindings`; wire model subscriptions in `OnOpenAsync` with `OpenBindings`; capture `OpenToken` before the first `await`. See [Feature Cookbook](FEATURE_COOKBOOK.md).
+- **`OperationStatus`:** `Completed` (apply presentation), `Rejected` / `Unavailable` (surface `Reason`, do not grant), `Cancelled` (stop awaiting cleanly), `PendingRecovery` (retain `Receipt`, block duplicate dispatch, recover via owning service). See [Architecture](ARCHITECTURE.md) and [Troubleshooting](TROUBLESHOOTING.md).

@@ -1,62 +1,87 @@
-# Test the backend protocol locally
+# Local Reference Backend (`Tools/reference_backend/`)
 
 [简体中文](README.zh-CN.md)
 
-Use Python's standard library and SQLite. The server binds only to loopback. Never expose it through a tunnel. Use a test database and test identities only. Never supply real credentials or payment details.
+Loopback-only HTTP + SQLite protocol reference server ([server.py](server.py)) for testing HCGF cloud save sync, guest-to-account migration, authoritative purchases, spending, refunds, and fault-injected crash recovery locally. Uses only the Python standard library and SQLite.
+
+## Run locally
 
 ```sh
-python3 Tools/reference_backend/server.py --db /private/tmp/hcgf-reference.sqlite --port 8765 --allow-test-login
+# Start the reference server on loopback (127.0.0.1)
+python3 Tools/reference_backend/server.py \
+  --db /private/tmp/hcgf-reference.sqlite \
+  --port 8765 \
+  --allow-test-login
+
+# Run all 34 Python unit & HTTP integration tests in another terminal
 python3 -m unittest discover -s Tools/reference_backend -p 'test_*.py' -v
 ```
 
-The first command starts the server and prints the bound address without tokens. Run the tests in another terminal. Restart with the same database to check sessions, receipts and import markers. SQLite commits cloud changes, source consumption and migration receipts together. The server does not expire or remove operation or source proofs.
+### CLI flags
 
-## Protocol v1
-
-Use JSON and POST for all changes. Except for test login, every request requires `Authorization: Bearer <token>`. Each token identifies one immutable game, platform and owner combination. The server rejects migration between platforms.
-
-| POST route | Request | Result |
+| Flag | Default | Purpose |
 |---|---|---|
-| `/v1/test/login` | `gameId`, `platformId`, `ownerId` and optional `guest` | Only `--allow-test-login` permits caller-supplied identities. Returns a test token and `scopeId`. |
-| `/v1/session/refresh` | Current session | Rotate only this token. Keep the owner scope. |
-| `/v1/session/logout` | Current session | Revoke only this session. |
-| `/v1/cloud` | `operationId`, `baseVersion`, `contentId`, `content` | `Applied` with a version, `Conflict` with remote content, or `Rejected`. |
-| `/v1/migration/import` | `migrationId`, `sourceToken`, `contentId`, `content` and optional `resolution: keep_remote` | An `Applied` receipt, `Conflict` or an existing `Aborted` marker. |
-| `/v1/migration/abort` | Original migration ID, source proof and content ID | Durable `Aborted` marker or original `Applied` receipt. |
-| `/v1/migration/query` | Original migration ID, source proof and content ID | Existing receipt or `NotFound`. A missing result cannot prove termination. |
+| `--db <path>` | Required | SQLite database file (WAL mode, `synchronous=FULL`). Restart with the same file to test durability across restarts. |
+| `--port <int>` | `8765` | Loopback TCP port (`0` picks an ephemeral port). Prints `{"address":["127.0.0.1",<port>],"referenceOnly":true}` on startup. |
+| `--allow-test-login` | Off | Enables `/v1/test/*` routes (caller-supplied test login, test purchase dispatch/query/cancel/refund, and test entitlement revocation). |
+| `--allow-test-faults` | Off | Enables `X-HCGF-Test-Fault` failure injection on supported authenticated POST routes. |
 
-GET `/v1/cloud` returns `exists`, `version`, `contentId` and `content` for the token owner. Cloud content uses `{epoch, entries}`. Each entry contains `moduleId`, `saveKey`, `schemaVersion`, `syncEligible` and `payload`. Sort fields as the framework does for SHA-256. Length prefixes count UTF-16 code units. Exclude local generations, format import proofs, host identity and recovery records from gameplay data.
+## Protocol v1 routes
 
-## Replay and conflict rules
+All mutations use `POST` with JSON bodies (max 1 MiB; cloud/migration `content` max 700 KiB). Every route except `/v1/test/login` requires `Authorization: Bearer <token>`, which binds an immutable `(gameId, platformId, ownerId)` scope.
 
-- Reuse the exact body with the same cloud operation ID. A retry returns the original version without increasing it. The server also remembers conflicts. Resolve a conflict with a new operation ID and an explicit remote base version. The server rejects older reset epochs.
-- SQLite serializes Import and Abort. Abort first creates a permanent marker even without a previous Import. Import first fixes the final Applied receipt. Changing the source, target or hash for one ID fails. A second migration ID or target cannot reuse the source.
-- The server preserves existing remote content by default. `keep_remote` discards guest data and consumes the source without merging balances. A production adapter must replace the test issuer and define how to admit old balances. A client HMAC cannot establish server authority.
+### Session, cloud save, and migration
 
-## Test purchases and spending
+| Method & Route | Request / Notes | Response |
+|---|---|---|
+| `POST /v1/test/login` | `{gameId, platformId, ownerId, guest?}` (requires `--allow-test-login`) | `{token, scopeId, guest}` |
+| `POST /v1/session/refresh` | Rotates the caller's token while preserving scope | `{token, scopeId, guest}` |
+| `POST /v1/session/logout` | Revokes only the caller's token | `{status: "LoggedOut"}` |
+| `GET /v1/cloud` | Reads current cloud document for the token scope | `{scopeId, exists, version, contentId?, content?}` |
+| `POST /v1/cloud` | `{operationId, baseVersion, contentId, content}` | `Applied` (`version`), `Conflict` (`current`), or `Rejected` (`stale_reset_epoch`) |
+| `POST /v1/migration/import` | `{migrationId, sourceToken, contentId, content, resolution?}` (`resolution: "keep_remote"` optional; same game & platform, guest → account only) | `Applied` receipt, `Conflict` (`remote`), or existing `Aborted` marker |
+| `POST /v1/migration/abort` | `{migrationId, sourceToken, contentId}` | Durable `Aborted` marker or original `Applied` receipt |
+| `POST /v1/migration/query` | `{migrationId, sourceToken, contentId}` | Existing receipt or `NotFound` (never proof of abort) |
 
-The test store requires `--allow-test-login` and an authenticated test account. The catalog maps `coins` to `test.coins.v1` and `no_ads` to `test.noads.v1` with entitlement `remove_ads`. Synthetic receipts cannot prove production purchases.
+Cloud `content` is `{epoch, entries}`, where each entry has `moduleId`, `saveKey`, `schemaVersion` (`>= 1`), `syncEligible` (`true`), `resetPolicy` (`0` or `1`), and `payload`. `contentId` is the UTF-16 length-prefixed SHA-256 sorted by `saveKey` (matching the framework).
 
-1. POST `{intent}` to `/v1/test/purchases/dispatch` or `/v1/test/purchases/query`. Check `Observed` or `Rejected` and the observation. An attempt cannot change owner or catalog mapping. Querying a missing attempt records a rejection that blocks a later charge.
-2. GET `/v1/purchases/pending` lists unconfirmed observations for this owner. POST `{observation}` to `/v1/purchases/verify` to get the original identity and product mapping.
-3. POST `{observation}` to `/v1/purchases/fulfill`. One transaction checks ownership, prevents duplicate grants, delivers the item and saves an immutable receipt. Read `transactionKey`, `ownerScope`, `revision`, `receiptId` and `snapshot`.
-4. After the server saves the grant, POST `{transactionId}` or `{observation}` to `/v1/purchases/confirm`.
+- Exact retries of the same `operationId` return the original response (including stored conflicts); changing the body returns `409 operation_id_reused`.
+- SQLite serializes `import` and `abort`: whichever commits first fixes the terminal state. Existing remote content is never overwritten or merged; `keep_remote` discards guest data and consumes the guest source once.
 
-POST `/v1/test/purchases/cancel` permanently cancels an unobserved intent. An observed charge remains recoverable. POST `{observation}` to `/v1/test/purchases/refund` for a fulfilled `no_ads` order. The server saves the refund receipt and updates the complete mirror. Another valid order keeps the entitlement. Replaying old grants or refunds cannot change current state. The endpoint rejects consumable refunds because no debt policy exists.
+### Purchases and authoritative mirror
 
-GET `/v1/authority` returns the complete mirror. POST `{operationId,baseRevision,action:"buy_life"}` to `/v1/authority/spend`. The server atomically deducts 10 coins and grants 1 life. The client cannot choose either quantity. Exact retries return the original result. Stale revisions return `Conflict`.
+Requires an authenticated non-guest account (`guest: false`). The fixed test catalog (`catalogVersion: 1`, `storeId: "reference"`, `environment: "test"`) maps `coins` → `test.coins.v1` (+100 coins) and `no_ads` → `test.noads.v1` (entitlement `remove_ads`).
 
-## Inject failures and check results
+| Method & Route | Purpose |
+|---|---|
+| `POST /v1/test/purchases/dispatch` | Records `{intent}` as `Observed` with a synthetic observation (`--allow-test-login`). |
+| `POST /v1/test/purchases/query` | Returns existing attempt state, or records a terminal `Rejected` marker for an absent intent so a late dispatch cannot charge it (`--allow-test-login`). |
+| `POST /v1/test/purchases/cancel` | Permanently cancels an unobserved intent; cannot erase an already `Observed` charge (`--allow-test-login`). |
+| `GET /v1/purchases/pending` | Lists unconfirmed `Observed` observations for the caller. |
+| `POST /v1/purchases/verify` | Verifies `{observation}` against the owner's observed attempt. |
+| `POST /v1/purchases/fulfill` | Atomically checks ownership, deduplicates by transaction key, updates the authoritative mirror, and persists a receipt. |
+| `POST /v1/purchases/confirm` | Marks an observed attempt confirmed by `{observation}` or `{transactionId}`; requires an existing grant (`409 grant_required_before_confirm`). |
+| `POST /v1/test/purchases/refund` | Refunds a fulfilled `no_ads` order and updates the mirror (retains `remove_ads` if another unrefunded paid order exists; rejects consumables; `--allow-test-login`). |
+| `GET /v1/authority` | Reads `{ownerScope, revision, snapshot}` (`{coins, lives, entitlements}`). |
+| `POST /v1/authority/spend` | `{operationId, baseRevision, action: "buy_life"}` — atomically deducts 10 coins and adds 1 life; exact retries return the original receipt, stale revisions return `Conflict`. |
+| `POST /v1/test/authority/revoke` | `{entitlementId: "remove_ads"}` — revokes `remove_ads` directly for mirror-sync tests (`--allow-test-login`). |
 
-Use `--allow-test-login --allow-test-faults` only in tests. Supported authenticated POST routes cover cloud, migration, dispatch, fulfillment, confirmation, spending and refunds. Supply `X-HCGF-Test-Fault-Id` and one of these fault settings.
+## Fault injection
 
-- `X-HCGF-Test-Fault: fail-before-commit` returns HTTP 503 before the business change.
-- `X-HCGF-Test-Fault: drop-after-commit` closes the socket after the SQLite commit. The HTTP response never reaches the client.
+Start with `--allow-test-login --allow-test-faults` and send `X-HCGF-Test-Fault-Id: <unique-id>` plus `X-HCGF-Test-Fault` on `/v1/cloud`, `/v1/migration/import`, `/v1/migration/abort`, `/v1/test/purchases/dispatch`, `/v1/purchases/fulfill`, `/v1/purchases/confirm`, `/v1/authority/spend`, or `/v1/test/purchases/refund`:
 
-Each owner, route, body and ID combination triggers the fault once. Markers survive restarts. Without the fault flag, these requests fail without changing business data.
+- `fail-before-commit`: returns HTTP `503` before any database write.
+- `drop-after-commit`: commits the SQLite transaction, then closes the socket without sending an HTTP response.
 
-Run `python3 -m unittest discover -s Tools/reference_backend -p 'test*.py' -v` for all 34 checks. The 10 HTTP tests use separate processes and temporary databases. They restart the server as needed and check durable results through HTTP.
+Each `(scope, method, path, body, fault-id)` tuple triggers once and persists in SQLite across restarts.
 
-`python3 Tools/verification/verify_cloud_protocol.py` enables both flags on a temporary server. The Editor adapter exercises UnityWebRequest, HTTP and SQLite on both isolated SDK projects. Each project passed 27 checks with simulated providers. Coverage includes account switching, cloud sync, migration, later purchases, lost responses, restart recovery, confirmation and spending conflicts. `AuthoritativeOperations` also covers complete mirrors, refunds and revocations.
+## Tests and Unity protocol verification
 
-Production authentication, store acceptance, channel refund policies and device behavior require separate checks. See the [release guide](../../Docs/PLATFORM_SDK_AND_RELEASE.md) and [QA guide](../../Docs/TROUBLESHOOTING_AND_QA.md).
+- **Python suite (34 tests):** [test_protocol.py](test_protocol.py) (15 tests), [test_purchases.py](test_purchases.py) (9 tests), and [test_http_service.py](test_http_service.py) (10 subprocess HTTP + restart tests).
+- **Unity end-to-end runner:** `python3 Tools/verification/verify_cloud_protocol.py` ([verify_cloud_protocol.py](../verification/verify_cloud_protocol.py)) launches a temporary server with both test flags and runs `HCGF.Tests.ReferenceProtocolValidation.Run` over real `UnityWebRequest` on both isolated mini-game SDK projects.
+
+## Rules
+
+- Never expose `server.py` outside loopback (`127.0.0.1`) or through a tunnel; `--allow-test-login` trusts caller-supplied identities.
+- Never supply real user credentials, tokens, or production payment receipts.
+- Passing local reference backend checks proves protocol behavior only, not production authentication, store verification, or channel compliance. See [PLATFORM_SDK_AND_RELEASE.md](../../Docs/PLATFORM_SDK_AND_RELEASE.md) and [TESTING.md](../../Docs/TESTING.md).

@@ -1,56 +1,99 @@
-# HCGF 开发速查
+# 速查表
 
 [English](CHEATSHEET.md)
 
-游戏路径以当前 Unity 工程为起点。请在未初始化的框架根目录执行 `Tools/verification` 下的回归命令。注入可选服务前，先核对[模块选择](INTRODUCTION.zh-CN.md)。
+一页速查 HCGF 的 Unity 菜单、CLI 命令、VContainer 注册、常用服务调用与生命周期信号。游戏内路径相对于当前已初始化的游戏主工程；`Tools/verification/` 验证脚本在未初始化的框架根目录执行。
 
-## 入口与文件
+## Unity 菜单
 
-| 任务 | 入口 | 核对项 |
+| 菜单路径 | 适用工作区 | 用途与检查项 |
 |---|---|---|
-| 一次性初始化 | HCGF → Create Game | `game-profile.json`、`game-platforms.json` |
-| 增装功能 | HCGF → Manage Modules | 预览变更，应用后运行 Boot，再同步已关闭的目标副本。 |
-| 追踪服务 | `Assets/Game/Bootstrap/GameLifetimeScope.cs` | `InstallFrameworkModules`、`ConfigureGame`，启动工程另查 `SelectionInstaller.cs` |
-| 启动玩法 | `GameEntry.OnBootCompletedAsync` | 等待首个窗口或状态。 |
-| 改数据 | HCGF → Config → Export Configs | Validate Configs 后重启 Boot |
-| 更新副本 | HCGF → Sync to Target Platforms → Sync All | `.hcgf/last-sync.json` 中各平台结果 |
-| 检查构建输入 | HCGF → Validate Mini-Game Assets | 完整报告且零错误 |
+| **HCGF → Create Game** | 干净宿主 | 一次性初始化当前工程；生成 `game-profile.json` 与 `game-platforms.json`。 |
+| **HCGF → Manage Modules** | 游戏主工程 | 预览并增量添加可选模块；应用后先验证 Boot 再同步目标平台。 |
+| **HCGF → Sync to Target Platforms** | 游戏主工程 | 打开同步窗口（Sync All 或按平台同步）更新已关闭的目标副本；写入 `.hcgf/last-sync.json`。 |
+| **HCGF → Config → Export Configs** | 游戏主工程（含配表） | 导出配表与多语言至运行时 JSON、生成 C# 代码及 `ConfigManifest.asset`。 |
+| **HCGF → Config → Validate Configs** | 游戏主工程（含配表） | 对导出的配置与 Manifest 绑定执行 `--check` 校验。 |
+| **HCGF → Config → Open Config Source** | 游戏主工程（含配表） | 在系统文件管理器中打开 `Sources/ConfigSource/`。 |
+| **HCGF → Validate Mini-Game Assets** | 任意工程 | 检查纹理尺寸/Read-Write、音频压缩与小游戏资源预算，确保 0 错误。 |
+| **HCGF → Apply \<Platform\> Profile** | 目标副本 | 在已同步的目标副本中重新应用对应平台设置（`Android`、`iOS`、`WeChat`、`Douyin`）。 |
 
-## 一次注册，通过接口使用
+## CLI 命令
 
-以下片段中的变量由调用方提供。注册写在装配入口，消费方通过构造函数获取接口。
+工程工具在游戏工程根目录运行；框架验证脚本在干净框架根目录运行。完整参数见[模块说明](MODULES.zh-CN.md)与[测试指南](TESTING.zh-CN.md)。
+
+```sh
+# 预览模块解析或初始化一次性游戏副本
+python3 Tools/create_game.py --preview --id com.demo.game --name "Demo" --config json --platform Android --module economy
+
+# 在已初始化的游戏主工程中预览或应用增量模块安装
+python3 Tools/manage_modules.py --add economy
+python3 Tools/manage_modules.py --add economy --apply <preview-token>
+
+# 从主工程同步全部已选平台（需先关闭目标平台的 Unity 编辑器）
+python3 Tools/sync_profiles.py
+
+# 预览将生成的广告游戏升级为混合变现（含模拟内购）
+python3 Tools/upgrade_game.py <source-game-dir>
+
+# 在含配表的游戏中校验导出配置
+python3 Sources/ConfigSource/export_configs.py --check
+
+# 框架验证（在干净框架根目录执行）
+python3 -m unittest Tools.tests.test_host_skeleton -v
+python3 Tools/verification/verify_dependencies.py
+python3 Tools/verification/verify_sample.py
+python3 Tools/verification/verify_contracts.py --project <isolated-compiled-project>
+```
+
+## VContainer 注册
+
+在 `Assets/Game/Bootstrap/GameLifetimeScope.cs` 的 `ConfigureGame(IContainerBuilder)` 中注册服务、模型、状态、窗口与 `IGameEntry`。启动模板中保留 `InstallSelection(builder)`，且全工程仅注册一个 `IGameEntry`。
 
 ```csharp
 builder.Register<GameEntry>(Lifetime.Singleton).As<IGameEntry>();
 builder.RegisterSaveable<PlayerModel>();
 builder.RegisterState<HomeState>();
-builder.RegisterWindow<InfoPresenter>(new UIWindowConfig("UI/Info", UILayer.Screen));
+builder.RegisterWindow<InfoPresenter>(new UIWindowConfig("UI/Info", UILayer.Screen)
+{
+    Fullscreen = true,
+    CacheOnClose = false,
+    CloseOnBack = true,
+});
 ```
+
+为每个由 DI 解析的带参构造函数直接标注 `[UnityEngine.Scripting.Preserve]` 或 `[VContainer.Inject]`，避免被 IL2CPP 裁剪。
+
+## 常用服务调用
 
 ```csharp
+// 打开与关闭带参窗口（无参窗口使用 OpenAsync<TPresenter>(ct)）
 await ui.OpenAsync<InfoPresenter, string>("Ready", ct);
 await ui.CloseAsync<InfoPresenter>(ct);
+
+// 状态切换（在 EnterAsync / ExitAsync 内必须使用 DeferStateChange）
 await states.ChangeStateAsync<HomeState>(ct);
+states.DeferStateChange<HomeState>(ct);
 ```
 
-示例假设已有接收字符串的 `InfoPresenter`、对应资源和已注册的 `HomeState`。在 EnterAsync、ExitAsync 内改用 `states.DeferStateChange<HomeState>(ct)`。保留一个 GameEntry。
+注入可选服务前请先确认 `game-profile.json` 与实际安装器：
 
-| 接口 | 常用调用 | 生命周期或失败处理 |
+| 契约接口 | 常用调用 | 注意事项与失败处理 |
 |---|---|---|
-| `IEventBus` | `Subscribe<T>(handler)`、`Publish(evt)` | 结构体事件，随监听器释放订阅。 |
-| `IUIService` | `IsOpen<T>()`、`OpenAsync<T>(ct)` | 有参窗口使用两个泛型参数的重载。 |
-| `IConfigService` | `Get<T>()` | 需要 Game tables。加载后读取，处理键缺失。 |
-| `ILocalizationService` | `Get(key)` | 校验翻译和字形覆盖。 |
-| `IRemoteConfigService` | `GetInt(key, fallback)` | 单独选择 Remote Config。默认注册不会发起请求。 |
-| `IAssetService` | `LoadAsync<T>(location, ct)` | 最后一次使用结束后释放租约。 |
-| `ISceneService` | `LoadSceneAsync(location, cancellationToken: ct)` | 检查场景服务是否已注册。 |
-| `ISaveService` | `BeginBatch()` → 草稿 `Edit(model)` → `Commit(batch)` | 检查 Status、CommitId、CapacityExceeded。 |
-| `ISaveService` | `ResetProgress(scope, epoch)` | 捕获当前存档主体和已提交的重置代次，检查结果后再提示成功。 |
-| `IPurchaseService` | `PurchaseAsync(productId, ct)`、`RecoverAsync(ct)` | 检查 `OperationResult`，停新购时保留恢复。 |
-| `IHttpService` | `PostJsonAsync(path, json, cancellationToken: ct)` | 非幂等写请求保持 `allowRetry=false`。 |
+| `IEventBus` | `Subscribe<T>(handler)`、`Publish(evt)` | `T` 必须为 `struct`。随监听者生命周期释放返回的 `IDisposable`。 |
+| `IUIService` | `OpenAsync<T>(ct)`、`OpenAsync<T, TArgs>(args, ct)`、`CloseAsync<T>(ct)`、`IsOpen<T>()` | `IPresenter<TArgs>` 必须使用双泛型重载（`HCGF007`）。 |
+| `IGameStateMachine` | `ChangeStateAsync<TState>(ct)`、`DeferStateChange<TState>(ct)` | 严禁在 `EnterAsync`/`ExitAsync` 内调用 `ChangeStateAsync`（`HCGF005`）。 |
+| `IConfigService` | `Get<T>()`、`TryGet<T>(out var table)` | 需启用配表（`json`/`excel`），在 `LocalConfigBootStep`（顺序 `200`）之后读取。 |
+| `ILocalizationService` | `Get(key)`、`Format(key, args)`、`SetLanguage(code)` | 切换语言会发布 `LanguageChangedEvent`，注意检查字体字形覆盖。 |
+| `IRemoteConfigService` | `GetInt(key, defaultValue)`、`FetchAsync(ct)`、`ApplyOverrides(dict)` | 可选模块。仅注册不会自动发起网络拉取。 |
+| `IAssetService` | `LoadAsync<T>(location, ct)`、`InstantiateAsync(location, parent, ct)` | 使用完毕后必须释放每个 `AssetLease<T>`。 |
+| `ISceneService` | `LoadSceneAsync(location, mode, progress, ct)`、`UnloadSceneAsync(location)` | 需要已注册的场景后端（如 YooAsset）。 |
+| `ISaveService` | `BeginBatch()` → `batch.Edit(model)` → `Commit(batch)` | 必须检查 `SaveCommitResult`（`Status`、`CommitId`、`CapacityExceeded`）（`HCGF004`）。 |
+| `ISaveService` | `ResetProgress(scope, epoch)`、`RecoverPending()` | 重置前须捕获当前 `SaveScope` 与已提交 `epoch`。 |
+| `IPurchaseService` | `PurchaseAsync(productId, ct)`、`RecoverAsync(ct)` | 必须检查 `OperationResult`（`HCGF004`）。`AcceptNewPurchases = false` 不影响恢复。 |
+| `IHttpService` | `GetAsync(path, headers, allowRetry, ct)`、`PostJsonAsync(path, json, headers, allowRetry, ct)` | 非幂等 POST 保持 `allowRetry: false`（默认值）。 |
 
-## 信号与决策
+## 生命周期信号与状态码
 
-- `BootProgressEvent` 更新进度，`GameEntryCompletedEvent` 表示游戏入口已返回，`BootFailedEvent` 标记失败阶段。见[启动顺序](ARCHITECTURE.zh-CN.md)。
-- `Bindings` 随 Presenter 释放，`OpenBindings` 随窗口关闭释放。首次等待前保存 `OpenToken`，交易恢复交给服务。见[功能示例](FEATURE_COOKBOOK.zh-CN.md)。
-- `Completed` 展示成功，`Unavailable` 和 `Rejected` 展示原因，`Cancelled` 结束当前等待，`PendingRecovery` 保留回执并阻止重复派发。重试前核对主体与已提交状态。见[恢复流程](TROUBLESHOOTING_AND_QA.zh-CN.md)。
+- **启动事件：** `BootProgressEvent(Progress, Description)` 驱动加载进度条（`1f, "Ready"` 早于 `IGameEntry` 触发）；完整启动就绪需等待 `GameEntryCompletedEvent`；步骤或入口失败时发布 `BootFailedEvent(Step, Exception)`。详见[架构设计](ARCHITECTURE.zh-CN.md)。
+- **Presenter 作用域：** 在 `OnBind()` 中用 `Bindings` 一次性绑定控件输入；在 `OnOpenAsync` 中用 `OpenBindings` 订阅模型；首个 `await` 前捕获 `OpenToken`。详见[功能实战](FEATURE_COOKBOOK.zh-CN.md)。
+- **`OperationStatus`：** `Completed`（展示成功）、`Rejected` / `Unavailable`（呈现 `Reason`，不发放）、`Cancelled`（正常结束等待）、`PendingRecovery`（保留 `Receipt`，阻止重复派发并交由所属服务恢复）。详见[架构设计](ARCHITECTURE.zh-CN.md)与[故障排查](TROUBLESHOOTING.zh-CN.md)。

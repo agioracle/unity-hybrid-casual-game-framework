@@ -2,34 +2,59 @@
 
 [简体中文](README.zh-CN.md)
 
-Use HCGF to build games for Android, iOS, WeChat Mini Games and Douyin Mini Games with Unity **2022.3.62f3**. Start with offline play. Add economy, live events, ads, purchases and cloud saves as needed. The repository contains an uninitialized Unity project and a separate playable example.
+HCGF is a modular Unity **2022.3.62f3** framework for hybrid-casual games targeting **Android**, **iOS**, **WeChat Mini Games**, and **Douyin Mini Games**.
+Start with an offline game and add tables, localization, economy, live ops, ads, in-app purchases, accounts, and cloud saves only when needed.
 
-See the [2.3 module plan](Docs/MODULES_23.md) for feature selection, incremental installation and tests.
+## Choose which project to open
 
-Before initialization, `Assets/Game` contains only the camera scene `Scenes/Boot.unity` and Unity metadata. Play shows no game UI yet. After creation and compilation, reopen Boot and press Play.
+This repository contains an **uninitialized framework host** at the root and a separate playable **reference game** in `Samples/`.
+Before initialization, `Assets/Game/` contains only the camera scene `Assets/Game/Scenes/Boot.unity` (pressing Play shows no game UI yet).
 
-## Choose the project before opening Unity
-
-| Goal | Open | First action |
+| Goal | What to open in Unity | First step |
 |---|---|---|
-| Explore the game | [Samples](Samples/README.md) | Load `Assets/Game/Scenes/Boot.unity` and press Play. Keep the parent checkout. |
-| Start a game | A fresh copy of the repository root | Choose **HCGF → Create Game** once. The wizard edits the current project. |
-| Improve HCGF | The uninitialized checkout | Run isolated checks. Keep the root free of game profiles and SDKs. |
+| **Play the reference game** | [Samples/](Samples/README.md) | Open `Assets/Game/Scenes/Boot.unity` and press Play. Keep the parent checkout intact. |
+| **Start a new game** | A **fresh copy** of this repository | Run `HCGF → Create Game` once (it initializes the current copy in place), wait for compile, reopen `Boot.unity`, and press Play. |
+| **Develop or test HCGF** | This uninitialized root | Keep the root free of `game-profile.json` and mini-game SDKs. Run isolated checks below. |
 
-Use Git LFS to check out the repository. Let Unity restore the package versions from the lock file. Install Python 3.9 or later to create a game or export tables. The default JSON workflow needs no Excel tools.
+## Prerequisites
 
-## Start here
+- **Unity:** `2022.3.62f3` (let Unity restore UPM packages from `Packages/packages-lock.json`).
+- **Git LFS:** Required when cloning the repository.
+- **Python 3.9+:** Required for game creation, module management, platform sync, and config export.
+- **Optional (Excel/Luban workflow only):** `openpyxl==3.1.5` and the .NET 10 runtime; the default JSON workflow needs neither.
 
-- [Quickstart](Docs/QUICKSTART.md) walks through creation, a visible text change, platform copies and upgrade previews. [Module selection](Docs/INTRODUCTION.md) explains what each selection actually installs.
-- In **Create Game → Features**, choose optional features. New games include Audio, HTTP, Utility AI and Rewind. Add remote configuration, accounts, cloud saves, purchases and debug tools as needed.
-- To add capabilities after initialization, open **HCGF → Manage Modules** in the main game. See [incremental installation](Docs/INTRODUCTION.md).
-- [Feature walkthrough](Docs/FEATURE_COOKBOOK.md) builds a score screen. Use [project layout](Docs/PROJECT_STRUCTURE.md), [configuration](Docs/CONFIG_PIPELINE.md) and [assets](Docs/ASSET_AND_YOOASSET_GUIDE.md) alongside it.
-- [Architecture](Docs/ARCHITECTURE.md) covers boot, state, persistence and commerce. Keep the [API quick reference](Docs/CHEATSHEET.md) handy.
-- [QA and recovery](Docs/TROUBLESHOOTING_AND_QA.md) defines regression evidence. [Platform delivery](Docs/PLATFORM_SDK_AND_RELEASE.md) lists the work required before distribution. Contributors and agents start with [AGENTS.md](AGENTS.md).
+## Documentation
 
-## Check the framework without creating a game
+### Getting started & project layout
 
-Run from the uninitialized root. The last command uses the macOS Unity Hub installation and a temporary copy. It retains logs under `IsolatedProjects/VerificationLogs/`.
+| Guide | Purpose |
+|---|---|
+| [Quickstart](Docs/QUICKSTART.md) | Run the sample, create a game (Editor wizard or CLI), edit a config value, add a target platform, and preview an ad-to-hybrid upgrade. |
+| [Project Structure](Docs/PROJECT_STRUCTURE.md) | Identify workspace types, understand directory layout, one-way assembly dependencies, and where each file belongs. |
+| [Modules & Upgrades](Docs/MODULES.md) | Full module catalog, automatic dependencies, `game-profile.json`, adding modules with `HCGF → Manage Modules`, and upgrading an ad game. |
+
+### Building features
+
+| Guide | Purpose |
+|---|---|
+| [Architecture](Docs/ARCHITECTURE.md) | Composition root, boot pipeline order, MVP UI lifecycle, atomic saves, commerce recovery, shutdown, and threading rules. |
+| [Feature Cookbook](Docs/FEATURE_COOKBOOK.md) | End-to-end walkthrough building a `Score` screen from domain service to prefab, registration, and PlayMode tests. |
+| [Config Pipeline](Docs/CONFIG_PIPELINE.md) | Authoring JSON or Excel/Luban tables and localization, exporting, validating bindings, and using Remote Config. |
+| [Assets & YooAsset](Docs/ASSET_AND_YOOASSET_GUIDE.md) | Asset backends, `AssetLease<T>`, object pools, scenes, migrating to YooAsset 2.3.x, and mini-game asset budgets. |
+| [Cheatsheet](Docs/CHEATSHEET.md) | One-page desk reference for Unity menus, CLI commands, DI registrations, and core service APIs. |
+
+### Delivery, QA & troubleshooting
+
+| Guide | Purpose |
+|---|---|
+| [Platform SDK & Release](Docs/PLATFORM_SDK_AND_RELEASE.md) | Target platform copies, per-target SDK setup, `FrameworkSettings` overrides, mini-game build settings, and release gates. |
+| [Testing & QA](Docs/TESTING.md) | Verification commands by change type, isolated Unity runners, CI workflows, contract diagnostics, and acceptance scenarios `S01`–`S70`. |
+| [Troubleshooting](Docs/TROUBLESHOOTING.md) | Symptom-to-fix lookup and recovery commands for interrupted creation, module installs, or platform syncs. |
+| [AGENTS.md](AGENTS.md) | Engineering rules and workflow routing for AI agents and framework contributors. |
+
+## Quick verification (clean checkout)
+
+Run from the uninitialized repository root. `verify_sample.py` runs Unity 2022.3.62f3 against a temporary copy and saves evidence under `IsolatedProjects/VerificationLogs/`.
 
 ```sh
 python3 Tools/verification/verify_dependencies.py
@@ -37,4 +62,5 @@ python3 Sources/ConfigSource/export_configs.py --sample --check
 python3 Tools/verification/verify_sample.py
 ```
 
-The sample uses local assets and simulated services. A public build requires its own platform credentials, provider implementations, save settings, resource delivery and device evidence. See [LICENSE](LICENSE) for repository terms.
+The sample uses local assets and simulated development services. Shipping a real game requires platform credentials, production service implementations, save/CDN configuration, and device verification (see [Platform SDK & Release](Docs/PLATFORM_SDK_AND_RELEASE.md)).
+Licensed under [LICENSE](LICENSE).

@@ -2,43 +2,65 @@
 
 [English](README.md)
 
-在游戏主工程的 **HCGF → Sync to Target Platforms** 窗口打开平台副本。副本启动时应用对应配置。微信和抖音 SDK 必须分别安装在不同工程中。
+框架包内置的 Unity 编辑器工具，提供 `FrameworkSettings` 自定义检视面板、平台构建配置切换、小游戏资源与 DI 规则校验，以及打包前守卫。
 
-## 平台设置
-
-- `PlatformBuildMenu` 切换原生构建目标并清除小游戏宏。Android 使用 IL2CPP 和 ARM64。Android 与 iOS 均采用 Medium 裁剪级别。
-- 小游戏使用单线程 WebGL，初始内存为 256 MB，裁剪级别为 High，异常支持设为 `ExplicitlyThrownExceptionsOnly`。编辑器检查 SDK 冲突并更新 `HCGF_*_SDK_INSTALLED` 宏。
-- **HCGF → Create Game** 会将游戏 ID 和项目专属的存档完整性校验盐写入 `Assets/Settings/` 下的两份预设。需要调整预设时，先在主工程中修改，再同步到平台副本。
-- Boot 默认引用 `FrameworkSettings_App.asset`。同步到微信或抖音时，同步工具会将平台副本中 Boot 的默认引用改为 `FrameworkSettings_MiniGame.asset`，保留自定义引用。
-
-## 查看 Framework Settings 面板
-
-在编辑模式下选中预设。打开面板、保存已启用的场景、更改构建场景列表或退出运行模式时，面板会自动检查 Boot。其他改动后可点击 **Refresh Boot status** 手动刷新。检查只读取服务注册情况，不启动游戏。
-
-| 工程 | 面板显示 |
+| | |
 |---|---|
-| 干净宿主 | 只读的初始配置和 Create Game 提示。此时还没有游戏启动作用域，隐藏刷新按钮。 |
-| 游戏主工程 | Boot 注册的资源加载后端、广告和内购服务。选中其他预设不会切换 Boot 引用。 |
-| Samples | 默认示例的 Boot 注册结果。检查会保留下一次沙盒试玩标记。 |
-| 平台副本 | 目标平台名称及只读配置。选中 Boot 引用的预设，可查看合并平台覆盖后的值。修改请回到主工程，保存后重新同步。 |
+| 程序集 | `HCGF.Editor`（命名空间 `HCGF.Editor`，仅 Editor） |
+| 依赖 | `HCGF.Core`、`HCGF.Assets`、`HCGF.Bootstrap`、`HCGF.Bootstrap.Preset`、`HCGF.Platform`、`HCGF.Save`、`HCGF.Session`、`HCGF.UI`、`VContainer` |
+| 接入方式 | 随 `com.hcgf.framework` 自动包含 |
 
-**registered** 表示 Boot 中已注册服务，SDK 是否就绪仍需运行验证。等待检查或无法检查时，**selected** 表示游戏档案中选择了该模块。检查失败时按照警告提示处理后刷新。**Show all modules** 仅展开可选字段，不会安装服务。
+## 模块组成
 
-在已初始化的主工程选中基础预设，即可按需在 `Assets/Settings/Platforms/` 下创建平台覆盖资产。保存后同步生效。勾选广告分组会同时替换默认 ID 和该类全部映射。必需的业务广告位在基础预设中声明。
+| 文件 / 类型 | 用途 |
+|---|---|
+| [FrameworkSettingsInspector.cs](FrameworkSettingsInspector.cs)（`FrameworkSettingsInspector`、`PlatformOverrideInspector`） | `FrameworkSettings` 与 `PlatformSettingsOverride` 的检视面板；在 Edit Mode 检查 Boot 注册，并创建分平台覆盖资源。 |
+| [PlatformBuildMenu.cs](PlatformBuildMenu.cs)（`PlatformBuildMenu`） | `[InitializeOnLoad]` SDK 宏同步器及平台配置切换方法（`SwitchToAndroidApp`、`SwitchToIosApp`、`SwitchToWeChatMiniGame`、`SwitchToDouyinMiniGame`、`CreatePresetSettings`）。 |
+| [MiniGameAssetValidator.cs](MiniGameAssetValidator.cs)（`MiniGameAssetValidator`、`HcgfBuildPreprocessor`） | 菜单 `HCGF → Validate Mini-Game Assets`、批处理入口 `ValidateProjectAssetsBatch` 及自动执行的 `IPreprocessBuildWithReport` 构建守卫。 |
+| [CompositionAudit.cs](CompositionAudit.cs) 与 [SettingsChecks.cs](SettingsChecks.cs) | 内部 Boot 作用域审查、`ProductionAdapterAttribute` 校验、存档标识校验、远程 YooAsset URL 校验及广告位校验。 |
+| [IosPackageBuildProcessor.cs](IosPackageBuildProcessor.cs)（`IosPackageBuildProcessor`） | iOS 导出后的 `[PostProcessBuild(100)]` 回调，将托管包目录 `Frameworks/com.hcgf.framework` 从 Xcode 工程中移除引用（Unity 2022 会将 `.framework` 后缀误判为原生插件）。 |
 
-各窗口通过 `SafeAreaFitter` 启用安全区适配。存档快照始终校验完整性。为兼容已有项目，保留 `applySafeArea`、`enableIntegrityInRelease` 和 `bannerAdUnitId` 的序列化字段，并在 Inspector 中隐藏。
+## Framework Settings 检视面板
 
-## 检查构建输入
+在 Edit Mode 中选中任意 `FrameworkSettings` 资源。面板会在打开、已启用场景保存、`EditorBuildSettings.scenes` 变更以及退出 Play Mode 返回 Edit Mode 时自动检查唯一启用的 Boot 场景（不启动游戏）。修改脚本或注册后点击 **Refresh Boot status** 手动刷新。
 
-运行 **HCGF → Validate Mini-Game Assets**。构建前检查 `MiniGameAssetValidator` 的报告。
+| 检测到的工作区 | 面板行为 |
+|---|---|
+| Framework host（干净宿主） | 只读显示初始默认值并提示使用 `HCGF → Create Game`；禁用 Boot 刷新。 |
+| Main game（主游戏工程） | 可编辑预设；显示 Boot 资产后端及 Ads/IAP 注册状态；存在 `game-platforms.json` 时提供在 `Assets/Settings/Platforms/` 下 **Create/Select \<Platform\> overrides** 按钮。 |
+| Samples（示例工程） | 可编辑预设；检查常规示例 Boot 注册，且不会消耗待启动的沙盒标记。 |
+| Platform copy（`.hcgf-profile.json`） | 只读；显示目标平台名称，选中 Boot 引用的预设时预览叠加 `PlatformSettingsOverride` 后的生效配置。请在主游戏工程修改后重新同步。 |
 
-创建游戏前，宿主只检查媒体、资源路径、构建场景和依赖注入规则。创建后再检查启动作用域、存档盐与商业化配置。所有构建都要求有效的启动作用域。
+- **registered** 表示 Boot 作用域已注册对应服务（不保证运行时 SDK 已就绪）；**selected** 表示 Boot 检查未完成或不可用时从 `game-profile.json` 读取的模块选择。
+- **Show all modules** 仅展开 YooAsset、Ads 和 IAP 字段，不会自动注册对应服务。
+- 在 `PlatformOverrideInspector` 中，未勾选的分组继承基础预设；勾选的分组会整组替换基础预设（包括空值）。
+- 旧序列化字段（`applySafeArea`、`enableIntegrityInRelease`、`bannerAdUnitId`）已在面板中隐藏；安全区需在视图上挂载 `SafeAreaFitter`，存档快照完整性校验始终启用。
 
-1. 检查纹理 `Read/Write`、`maxTextureSize > 2048` 和超过 2 秒的 PCM 音频。这些设置会触发警告。
-2. 移出 `Assets/**/Resources/` 中的项目资源。项目违规会触发错误，第三方 SDK 资源可能触发警告。
-3. 在 `EditorBuildSettings.scenes` 中只启用 Boot。不要添加 `Features/` 下的玩法场景。
-4. 逐一检查依赖注入使用的有参构造函数。直接在构造函数上标注 `[Inject]` 或 `[Preserve]`。扫描器检查状态、Presenter、存档模型、启动步骤、入口与命令处理器，也检查 `IInstaller` 和 `LifetimeScope` 实现中的 `Register*<T>()` 调用。
-5. 仅在 `*Installer`、`LifetimeScope` 或 `*ContainerBuilderExtensions` 的装配代码中使用 `IObjectResolver` 和 `IContainerBuilder`。
-6. 发布前替换 `SaveSettings.DefaultIntegritySalt`（`"hcgf-change-me-per-game"`）。开发构建中的警告在发布构建中可能升级为错误。
+## 平台构建配置与 SDK 宏
 
-`HcgfBuildPreprocessor` 实现 `IPreprocessBuildWithReport`。每次构建前都会执行检查，发现阻断性错误时抛出 `BuildFailedException`。
+- `PlatformBuildMenu` 在编辑器加载时执行 `SyncInstalledSdkDefines()`，根据检测到的 SDK 程序集（微信：`Wx`/`WxEditor`/`wx-runtime.dll`；抖音：`com.bytedance.ttsdk.ref`/`TTWebGL`/`TTLitJson`/`TTSDK`/`StarkSDK`/`ttsdk.dll`）在 WebGL 上维护 `HCGF_WECHAT_SDK_INSTALLED` 与 `HCGF_DOUYIN_SDK_INSTALLED`。
+- `SwitchToAndroidApp` 切换至 Android、IL2CPP、ARM64 和 `Medium` 裁剪；`SwitchToIosApp` 切换至 iOS 和 `Medium` 裁剪；两者都会清除小游戏宏。
+- `SwitchToWeChatMiniGame` 与 `SwitchToDouyinMiniGame` 切换至 WebGL，配置 `High` 裁剪、引擎代码裁剪、`ExplicitlyThrownExceptionsOnly`、关闭 WebGL 压缩、`256` MB 初始内存、`dataCaching = false`、单线程（`threadsSupport = false`），并写入 `HCGF_WECHAT_MINIGAME` 或 `HCGF_DOUYIN_MINIGAME`。
+
+## 构建与资源校验
+
+执行 `HCGF → Validate Mini-Game Assets`（或在批处理模式下调用 `MiniGameAssetValidator.ValidateProjectAssetsBatch`）。`HcgfBuildPreprocessor` 会在每次播放器构建前运行同一套检查，发现错误时抛出 `BuildFailedException` 中止构建。
+
+| 检查项 | 级别 | 规则说明 |
+|---|---|---|
+| 媒体资源 | Warning | 标记开启 `Read/Write` 或 `maxTextureSize > 2048` 的 Texture2D，以及时长超过 `2s` 的未压缩 PCM `AudioClip`。 |
+| `Resources/` 资源 | Error（第三方 SDK 路径为 Warning） | 禁止在 `Assets/**/Resources/` 下放置项目资源。 |
+| Build Settings 场景 | Error | 仅允许启用 `Assets/Game/Scenes/Boot.unity`；禁止将 `/Features/` 下的场景加入 Build Settings。 |
+| IL2CPP DI 构造函数 | Error | 要求 DI 角色类（`IExitableState`、`IPresenter`、`ISaveable`、`IBootStep`、`IGameEntry`、VContainer 入口点、命令处理器）及安装器/作用域中 `Register*<T>()` 目标的有参构造函数直接标注 `[VContainer.Inject]` 或 `[UnityEngine.Scripting.Preserve]`。 |
+| DI 边界 | Error | 禁止在 `IInstaller`、`LifetimeScope` 和 `*ContainerBuilderExtensions` 之外持有或注入 `IObjectResolver`、`IContainerBuilder`。 |
+| Boot 组合与发布门禁 | 开发版 Warning，发布版 Error | 要求唯一 Boot 作用域、可检查的 `SaveSettings`/`PlatformSettings` 实例、非默认 `SaveSettings.integritySalt`（`"hcgf-change-me-per-game"`）、非空 `gameId`、远程 YooAsset 使用非本地 HTTPS 地址、有效广告位配置，以及发布策略要求的 `ProductionAdapterAttribute`。 |
+
+## 规则
+
+- 切勿在同一个 Unity 工程中同时导入微信和抖音小游戏 SDK；两者的 WebGL 模板和 `.jslib` 插件冲突，`PlatformBuildMenu` 会报 SDK 冲突错误。
+- 始终通过 `RegisterInstance` 注册 `SaveSettings` 和 `PlatformSettings`，以便 `CompositionAudit` 在不执行运行时工厂的情况下检查发布配置。
+- 始终在主游戏工程中修改设置与平台覆盖资产，不要在同步出来的目标副本中直接编辑。
+
+## 测试
+
+- EditMode 测试：[FrameworkEditModeTests.cs](../Tests/Editor/FrameworkEditModeTests.cs) 与 [ModuleCompositionTests.cs](../Tests/Editor/ModuleCompositionTests.cs)。

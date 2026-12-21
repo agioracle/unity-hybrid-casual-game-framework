@@ -2,42 +2,81 @@
 
 [English](README.md)
 
-通过 `IAssetService` 管理资源，通过 `ISceneService` 管理场景。默认实现使用 YooAsset 2.3.x。
+提供与后端解耦的异步资源加载、引用计数租约（`AssetLease<T>`）、串行场景管理、`GameObject` 对象池、后台分包预下载与低内存防御。默认后端基于 YooAsset 2.3.x，业务代码不直接依赖 YooAsset 类型。
 
-## 选择后端
+| | |
+|---|---|
+| 程序集 | `HCGF.Assets`（命名空间 `HCGF.Assets`） |
+| 依赖 | `HCGF.Core`、`UniTask`、`VContainer`、`YooAsset` |
+| 安装方式 | `AssetsInstaller`（完整 YooAsset 栈）或 `AssetServicesInstaller`（仅辅助服务）；Create Game 必选模块 `assets`；`FrameworkLifetimeScope.InstallAssets` |
 
-`YooAssetService` 支持 `EditorSimulate`、从 StreamingAssets 加载的 `Offline`、通过 CDN 更新应用资源的 `Host` 和用于微信或抖音流式加载的 `Web`。为小游戏文件系统提供 `IYooInitParametersFactory` 时，重写 `FrameworkLifetimeScope.CreateYooParametersFactory()`。
+## 适用场景
 
-完整配置使用 `AssetsInstaller`。自定义后端先注册 `IAssetService`。需要场景管理时再注册 `ISceneService`。使用 `AssetServicesInstaller` 安装对象池、预加载和内存管理。运行 `python3 Tools/verification/verify_combinations.py --case custom-assets` 验证组合。
+所有运行时 Prefab、配置表、音频与场景都应通过 `HCGF.Assets` 加载。由于 WebGL 与小游戏只能异步流式加载分包，禁止使用同步 `Resources` 加载。
 
-## 管理资源生命周期
+## 配置与安装
 
-- `LoadAsync` 返回 `AssetLease<T>`。最后一次读取结束后再释放租约。局部读取可用 `using var lease = await _assets.LoadAsync<TextAsset>(loc);`。重复释放是安全的，释放后读取 `AssetLease.Asset` 会抛出异常。实例化的预制体通过 `AssetReleaseOnDestroy` 释放引用。
-- `IPreloadService` 及其实现 `PreloadService` 按标签下载资源包。战斗中调用 `Pause()`，回到大厅后调用 `Resume()`。
-- `IMemoryPressureService` 及其实现 `MemoryPressureService` 响应 `Application.lowMemory` 和 `MemoryWarningEvent`，包括来自 `WX.OnMemoryWarning` 的警告。释放缓存有助于降低 iOS 因内存不足终止进程的风险。
+`FrameworkLifetimeScope.InstallAssets(builder, cfg.assets)` 会自动安装整套服务：
 
-## 租用与归还对象
+1. 若 `RegisterCustomAssetBackend` 返回 `false`（默认），`AssetsInstaller` 注册 `IYooInitParametersFactory`、`YooAssetService`（`IAssetService`）和 `YooSceneService`（`ISceneService`，停机步骤 `hcgf.scenes`，顺序 `700`）。
+2. `AssetServicesInstaller` 注册 `AssetSettings`、`GameObjectPool`（`IGameObjectPool`，停机顺序 `800`）、`MemoryPressureService`（`IMemoryPressureService`）、`PreloadService`（`IPreloadService`，停机顺序 `850`）以及 `AssetsBootStep`（`BootOrder.Assets` = `100`）。
+3. `FrameworkLifetimeScope` 会自动将 `GameObjectPool.TrimInactive()`、`IAudioService.ReleaseSfxCache()` 和 `IPlatformService.TriggerGC` 接入低内存响应。
 
-`GameObjectPool` 以单例方式实现 `IGameObjectPool`。`PrewarmAsync` 的每帧预算为 2.5 ms。调用 `TrimInactive` 清理闲置实例。
+若需在原型或测试中替换自定义 `IAssetService`，可重写 `RegisterCustomAssetBackend` 返回 `true`，或在注册自定义 `IAssetService`（及可选 `ISceneService`）后直接安装 `AssetServicesInstaller`。
+
+`AssetSettings` 按运行平台解析 `AssetPlayMode`：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `editorPlayMode` | `EditorSimulate` | Unity Editor 下的 AssetDatabase 模拟模式，无需打 Bundle。 |
+| `appPlayMode` | `Offline` | `Offline`（随包 StreamingAssets）或 `Host`（内置包 + CDN 热更新）。 |
+| `webPlayMode` | `Web` | 面向 WebGL、微信与抖音小游戏的 CDN 流式加载模式。 |
+| `packageName` | `"DefaultPackage"` | YooAsset 资源包名称。 |
+| `downloadAllOnBootForApp` | `true` | `Host` 模式下启动时下载全部变更分包。 |
+| `bootDownloadTags` | `[]` | 启动阶段预下载的标签列表（小游戏应仅保留首屏资源）。 |
+
+微信或抖音小游戏需重写 `FrameworkLifetimeScope.CreateYooParametersFactory()`，返回使用 YooAsset MiniGame 文件系统的 `IYooInitParametersFactory`。详见[资源与 YooAsset 指南](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/ASSET_AND_YOOASSET_GUIDE.zh-CN.md)。
+
+## 用法
+
+| 类型 | 用途 |
+|---|---|
+| `IAssetService` / `YooAssetService` | 异步 `LoadAsync<T>`、`InstantiateAsync`、`IsLocationValid`、`GetDownloadBytes`、`DownloadAsync` 与 `UnloadUnusedAsync`。 |
+| `AssetLease<T>` | `LoadAsync<T>` 返回的引用计数 RAII 句柄，使用完毕后必须释放以归还资源引用。 |
+| `AssetReleaseOnDestroy` | `InstantiateAsync` 自动挂载的组件，在实例销毁时释放 Prefab 租约。 |
+| `ISceneService` / `YooSceneService` | 串行 `LoadSceneAsync`（`Single` / `Additive`）、`UnloadSceneAsync` 与 `ShutdownAsync`，并负责卸载未使用资源。 |
+| `IGameObjectPool` / `GameObjectPool` | Prefab 对象池，支持每帧 2.5 ms 预算的 `PrewarmAsync`、预热后同步 `TrySpawn`/`TryRent`、`TrimInactive` 与 `IPoolable` 回调。 |
+| `GameObjectRental` / `IGameObjectRentalOwner` | `RentAsync`/`TryRent` 返回的带代次（generation）值类型凭据，防止过期回调误还已被再次借出的实例。 |
+| `IPreloadService` / `PreloadService` | 后台按标签预下载分包（`EnqueueTags`、`Pause`、`Resume`）。 |
+| `IMemoryPressureService` / `IMemoryReleasable` | 监听 `Application.lowMemory` 与 `MemoryWarningEvent`，依次通知清理回调、卸载未使用资源并触发 GC。 |
 
 ```csharp
-// Prewarm gameplay VFX across frames (2.5ms budget)
-await _pool.PrewarmAsync("VFX/HitSpark", 24, ct);
+// 作用域内加载资源：即使抛异常也会释放租约
+using (var lease = await _assets.LoadAsync<TextAsset>("Config/levels", ct))
+{
+    Parse(lease.Asset.text);
+}
 
-// Pause background downloads during combat, resume in lobby
-_preload.Pause();
+// 按每帧 2.5 ms 预算分帧预热，使用带代次的 Rental 借还，并在战斗中暂停后台预下载
+await _pool.PrewarmAsync("VFX/HitSpark", 24, ct);
+var rental = await _pool.RentAsync("VFX/HitSpark", pos, Quaternion.identity, cancellationToken: ct);
+rental.TryReturn(); // 即使实例已被再次借出也不会误还
+
+_preload.Pause(); // 战斗中暂停；回到大厅后调用 _preload.Resume()
 ```
 
-延迟归还时保留 `RentAsync` 或 `TryRent` 返回的 `GameObjectRental`。当前代次只有首次 `TryReturn()` 成功。过期副本不能释放后续租用的实例。`Despawn` 无法识别过期回调，仅适用于本地同步归还。
+## 规则
 
-自定义池须实现 `IGameObjectRentalOwner`。在同一个原子操作中校验池、实例、活跃状态和代次。同一实例不能复用代次。存在活跃租用时 `Clear` 拒绝清空。归还到其他池会抛出异常。
+- 必须释放 `LoadAsync<T>` 返回的每个 `AssetLease<T>`，否则会钉住资源包导致内存泄漏。重复 `Dispose()` 安全，但释放后访问 `Asset` 会抛出 `ObjectDisposedException`。
+- 延迟或异步归还对象池实例时，必须使用 `RentAsync`/`TryRent` 并通过 `GameObjectRental.TryReturn()`（或 `Dispose()`）归还；仅在同步局部路径使用 `Despawn`，因为它无法识别过期回调。
+- 存在活跃实例时禁止调用 `Clear` 或 `ClearAll`（会抛出 `InvalidOperationException`），也禁止将实例归还给非所属对象池。
+- 禁止对高频池化实体执行 DI 注入；通过 `IPoolable` 或显式初始化方法重置状态。
+- 自定义 `IGameObjectRentalOwner` 必须原子校验所属池、活跃状态与代次，且同一实例绝不复用代次。
+- 禁止在未卸载前重复加载同一场景地址。`Additive` 加载被取消时会先完成加载并卸载再抛取消异常；`Single` 加载仅在启动前检查取消，开始后无法回滚已提交的场景切换。
+- 释放资源后端前必须等待 `ISceneService.ShutdownAsync()`（`AssetsInstaller` 会自动注册停机步骤；自定义场景服务需自行注册）。
 
-释放对象池时取消等待并拒绝新请求。池销毁自己管理的活跃与闲置实例后再释放预制体租约，迟到的租约也会释放。
+## 测试
 
-## 切换场景与关闭
-
-`YooSceneService` 串行执行场景切换，拒绝重复加载已持有的地址，并通过 `UnloadUnusedAsync()` 清理资源。
-
-- `Additive` 加载收到取消请求后，服务先等待加载结束并卸载场景，再报告取消。卸载失败时保留句柄以便重试。
-- `Single` 加载在开始前检查取消。一旦开始，服务返回实际结果。卸载最后一个活跃场景前须先准备替代场景。
-- 释放后端前等待 `ISceneService.ShutdownAsync()`。该调用阻止新加载并清理已持有的场景。卸载失败时重试。默认安装器会注册关闭步骤，自定义后端须自行注册。只调用同步 `Dispose` 不能保证清理完成。
+- [FrameworkEditModeTests.cs](../../Tests/Editor/FrameworkEditModeTests.cs)：对象池复用、`PreloadService` 重试与去重、`MemoryPressureService` 卸载与 GC 顺序。
+- [FrameworkReliabilityTests.cs](../../Tests/Editor/FrameworkReliabilityTests.cs)：场景串行化/取消/停机、`GameObjectRental` 代次保护、加载期间销毁或清空对象池。
+- [YooSceneLifecycleTests.cs](../../Tests/PlayMode/YooSceneLifecycleTests.cs)：PlayMode 下取消场景加载后的卸载、重载与停机。

@@ -2,43 +2,65 @@
 
 [简体中文](README.zh-CN.md)
 
-Use the game project's **HCGF → Sync to Target Platforms** window to open a target copy. The copy applies its profile on startup. Keep the WeChat and Douyin SDKs in separate projects.
+Package-level Unity Editor tooling for inspecting `FrameworkSettings`, switching platform build profiles, validating mini-game assets and DI rules, and guarding player builds.
 
-## Platform settings
-
-- `PlatformBuildMenu` selects the native target and clears mini-game symbols. Android uses IL2CPP and ARM64. Android and iOS use Medium stripping.
-- Mini-games use single-threaded WebGL, 256 MB of initial memory, High stripping and `ExplicitlyThrownExceptionsOnly`. The editor checks for SDK conflicts and updates `HCGF_*_SDK_INSTALLED` symbols.
-- **HCGF → Create Game** writes the game ID and a project-specific save integrity salt to both presets in `Assets/Settings/`. Edit them in the main project before syncing.
-- Boot uses `FrameworkSettings_App.asset` by default. When syncing to WeChat or Douyin, the sync tool replaces the default Boot reference with `FrameworkSettings_MiniGame.asset` in the target copy. It preserves custom references.
-
-## Read the Framework Settings Inspector
-
-Select a preset in Edit Mode. The Inspector checks Boot automatically when it opens, when the enabled scene is saved, when the build scene list changes and when you return to Edit Mode. Use **Refresh Boot status** after other changes. Inspection reads service registrations without starting the game.
-
-| Project | What you see |
+| | |
 |---|---|
-| Framework host | Read-only starter defaults and a Create Game hint. There is no game scope to refresh. |
-| Main game | The resource backend and registered ad and purchase services. Selecting a different preset does not change Boot. |
-| Samples | The regular sample Boot registrations. Inspection preserves the next sandbox launch. |
-| Platform copy | The target name and read-only settings. Select the preset referenced by Boot to see applied overrides. Edit the main project and sync again. |
+| Assembly | `HCGF.Editor` (namespace `HCGF.Editor`, Editor-only) |
+| Depends on | `HCGF.Core`, `HCGF.Assets`, `HCGF.Bootstrap`, `HCGF.Bootstrap.Preset`, `HCGF.Platform`, `HCGF.Save`, `HCGF.Session`, `HCGF.UI`, `VContainer` |
+| Installed by | Always included with `com.hcgf.framework` |
 
-**Registered** describes the Boot installer. It does not guarantee SDK readiness. **Selected** describes the game profile while inspection is pending or unavailable. If inspection fails, follow the warning and refresh. **Show all modules** exposes optional fields without adding services.
+## What it provides
 
-In an initialized main project select a base preset to create optional overrides under `Assets/Settings/Platforms/`. Save and sync to apply. Each enabled ad group replaces both its default ID and all mappings. Keep required business placements in the base preset.
+| File / Type | Purpose |
+|---|---|
+| [FrameworkSettingsInspector.cs](FrameworkSettingsInspector.cs) (`FrameworkSettingsInspector`, `PlatformOverrideInspector`) | Custom inspectors for `FrameworkSettings` and `PlatformSettingsOverride`; inspects Boot registrations in Edit Mode and creates per-platform override assets. |
+| [PlatformBuildMenu.cs](PlatformBuildMenu.cs) (`PlatformBuildMenu`) | `[InitializeOnLoad]` SDK define synchronizer and static profile switchers (`SwitchToAndroidApp`, `SwitchToIosApp`, `SwitchToWeChatMiniGame`, `SwitchToDouyinMiniGame`, `CreatePresetSettings`). |
+| [MiniGameAssetValidator.cs](MiniGameAssetValidator.cs) (`MiniGameAssetValidator`, `HcgfBuildPreprocessor`) | Menu item `HCGF → Validate Mini-Game Assets`, batch entry point `ValidateProjectAssetsBatch`, and automatic `IPreprocessBuildWithReport` build guardrail. |
+| [CompositionAudit.cs](CompositionAudit.cs) & [SettingsChecks.cs](SettingsChecks.cs) | Internal Boot scope inspection, `ProductionAdapterAttribute` checks, save identity checks, remote YooAsset URL checks, and ad placement validation. |
+| [IosPackageBuildProcessor.cs](IosPackageBuildProcessor.cs) (`IosPackageBuildProcessor`) | `[PostProcessBuild(100)]` hook on iOS that unlinks the exported managed `Frameworks/com.hcgf.framework` directory from the Xcode project (Unity 2022 treats `.framework` suffixes as native plugins). |
 
-Window authors opt in to safe areas with `SafeAreaFitter`. Snapshot integrity is mandatory. The legacy fields `applySafeArea`, `enableIntegrityInRelease` and `bannerAdUnitId` remain serialized for compatibility and are hidden in the Inspector.
+## Framework Settings Inspector
 
-## Check build inputs
+Select any `FrameworkSettings` asset in Edit Mode. The inspector automatically inspects the single enabled Boot scene (without starting Play Mode) when opened, when the enabled scene is saved, when `EditorBuildSettings.scenes` changes, or when returning to Edit Mode. Click **Refresh Boot status** after script or registration changes.
 
-Run **HCGF → Validate Mini-Game Assets**. Review the report from `MiniGameAssetValidator` before you build.
+| Workspace detected | Inspector behavior |
+|---|---|
+| Framework host | Read-only starter defaults with a `HCGF → Create Game` hint; Boot refresh disabled. |
+| Main game | Editable preset; displays Boot asset backend and registered Ads/IAP status; offers **Create/Select \<Platform\> overrides** under `Assets/Settings/Platforms/` when `game-platforms.json` exists. |
+| Samples | Editable preset; inspects normal sample Boot registrations without consuming a pending sandbox launch. |
+| Platform copy (`.hcgf-profile.json`) | Read-only; shows target name and previews the applied `PlatformSettingsOverride` when viewing the Boot preset. Edit in the main game and resync. |
 
-Before Create Game, the host checks media, resource paths, build scenes and DI rules. Initialized projects also check the boot scope, save salt and monetization settings. Every build requires a valid boot scope.
+- **registered** reflects what the Boot scope registers (not runtime SDK readiness). **selected** reflects `game-profile.json` while Boot inspection is pending or unavailable.
+- **Show all modules** reveals YooAsset, Ads, and IAP fields without registering their services.
+- In `PlatformOverrideInspector`, unchecked override groups inherit the base preset; checked groups replace the entire group, including empty values.
+- Legacy serialized fields (`applySafeArea`, `enableIntegrityInRelease`, `bannerAdUnitId`) are hidden in the Inspector; use `SafeAreaFitter` on views, and snapshot integrity is always active.
 
-1. Check texture `Read/Write`, `maxTextureSize > 2048` and PCM audio longer than 2 seconds. The validator reports warnings for these settings.
-2. Remove project assets from `Assets/**/Resources/`. Project violations cause errors. Third-party SDK resources can cause warnings.
-3. Enable only Boot in `EditorBuildSettings.scenes`. Do not include gameplay scenes from `Features/`.
-4. Check each parameterized constructor that dependency injection uses. Add `[Inject]` or `[Preserve]` directly to the constructor. The scanner checks states, presenters, save models, boot steps, entries and command handlers. It also inspects `Register*<T>()` calls in `IInstaller` and `LifetimeScope` implementations.
-5. Restrict `IObjectResolver` and `IContainerBuilder` to composition code in `*Installer`, `LifetimeScope` or `*ContainerBuilderExtensions`.
-6. Replace `SaveSettings.DefaultIntegritySalt` (`"hcgf-change-me-per-game"`) before release. A development warning can become a release error.
+## Platform build profiles and SDK defines
 
-`HcgfBuildPreprocessor` implements `IPreprocessBuildWithReport`. It runs before each build and throws `BuildFailedException` for blocking errors.
+- `PlatformBuildMenu` runs `SyncInstalledSdkDefines()` on editor load to maintain `HCGF_WECHAT_SDK_INSTALLED` and `HCGF_DOUYIN_SDK_INSTALLED` on WebGL based on detected SDK assemblies (`Wx`/`WxEditor`/`wx-runtime.dll` vs `com.bytedance.ttsdk.ref`/`TTWebGL`/`TTLitJson`/`TTSDK`/`StarkSDK`/`ttsdk.dll`).
+- `SwitchToAndroidApp` selects Android, IL2CPP, ARM64, and `Medium` stripping; `SwitchToIosApp` selects iOS and `Medium` stripping. Both clear mini-game defines.
+- `SwitchToWeChatMiniGame` and `SwitchToDouyinMiniGame` select WebGL with `High` stripping, engine code stripping, `ExplicitlyThrownExceptionsOnly`, uncompressed WebGL output, `256` MB memory, `dataCaching = false`, single-threaded (`threadsSupport = false`), and the matching `HCGF_WECHAT_MINIGAME` or `HCGF_DOUYIN_MINIGAME` define.
+
+## Build and asset validation
+
+Run `HCGF → Validate Mini-Game Assets` (or call `MiniGameAssetValidator.ValidateProjectAssetsBatch` in batchmode). `HcgfBuildPreprocessor` runs the same audit before every player build and throws `BuildFailedException` on errors.
+
+| Check | Severity | What it enforces |
+|---|---|---|
+| Media assets | Warning | Flags Texture2D `Read/Write`, `maxTextureSize > 2048`, and uncompressed PCM `AudioClip` longer than `2s`. |
+| `Resources/` assets | Error (Warning for third-party SDK paths) | Forbids project assets under `Assets/**/Resources/`. |
+| Build Settings scenes | Error | Requires only `Assets/Game/Scenes/Boot.unity` enabled; forbids scenes under `/Features/`. |
+| IL2CPP DI constructors | Error | Requires `[VContainer.Inject]` or `[UnityEngine.Scripting.Preserve]` directly on parameterized constructors of DI roles (`IExitableState`, `IPresenter`, `ISaveable`, `IBootStep`, `IGameEntry`, VContainer entry points, command handlers) and `Register*<T>()` targets in installers/scopes. |
+| DI boundary | Error | Forbids `IObjectResolver` and `IContainerBuilder` fields or constructor parameters outside `IInstaller`, `LifetimeScope`, or `*ContainerBuilderExtensions`. |
+| Boot composition & release gates | Warning in Dev, Error in Release | Requires one Boot scope, inspectable `SaveSettings`/`PlatformSettings` instances, non-default `SaveSettings.integritySalt` (`"hcgf-change-me-per-game"`), non-blank `gameId`, non-local HTTPS URLs for remote YooAsset, valid ad placements, and `ProductionAdapterAttribute` for online/ads/purchase adapters when required. |
+
+## Rules
+
+- Never import both WeChat and Douyin SDKs into the same Unity project; `PlatformBuildMenu` reports an SDK conflict because their WebGL templates and `.jslib` plugins collide.
+- Always register `SaveSettings` and `PlatformSettings` with `RegisterInstance` so `CompositionAudit` can inspect release configuration without executing runtime factories.
+- Edit settings and platform overrides in the main game, never in a synced target copy.
+
+## Tests
+
+- EditMode tests: [FrameworkEditModeTests.cs](../Tests/Editor/FrameworkEditModeTests.cs) and [ModuleCompositionTests.cs](../Tests/Editor/ModuleCompositionTests.cs).

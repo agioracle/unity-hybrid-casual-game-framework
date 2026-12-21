@@ -2,45 +2,85 @@
 
 [简体中文](README.zh-CN.md)
 
-`HCGF.Core.IPurchaseService` is the game interface for purchases. The processor requires no ads, UI or template kits. Ad-only games omit the processor. Supply production store verification and subscription renewal separately.
+Crash-recoverable, single-owner in-app purchase processor (`HCGF.Core.IPurchaseService`) and optional server-authoritative action pipeline (`AuthoritativeOperations`). Works independently of ads, UI, or template kits.
 
-Create Game adds Account for IAP. The generated store runs in the Editor and development builds. Each verified `test_credit` order adds one credit in the same `SaveBatch` as the order record. The `simulation.test_credit` model is excluded from ordinary cloud sync. Select Permanent entitlements for `remove_ads`. Test recovery even when sales are disabled. Replace development adapters before release.
+| | |
+|---|---|
+| Assembly | `HCGF.Purchases` (namespace `HCGF.Purchases`) |
+| Depends on | `HCGF.Core`, `HCGF.Save`, `UniTask`, `VContainer` |
+| Installed by | `PurchaseInstaller` (module ID `iap` in Create Game, requires `account`), optional `AuthoritativeOperationsInstaller` |
 
-## Prepare a purchase
+## When to use
 
-1. Install Session and Save. Register the game's `IPurchaseFulfillmentPlanner`. Install `PurchaseInstaller(catalog, channel, verifier, authority)`.
-2. Check the authenticated owner, the recoverable link between the channel and owner, and the historical product-to-SKU mapping. Check the planner and durable snapshot store before dispatch.
-3. Save the attempt and `Dispatching` state before calling the channel. `QueryAttemptAsync` must query the original attempt without creating another purchase. A missing attempt does not exclude a delayed charge. The reference channel atomically records a rejection to prevent a later charge.
+Install `HCGF.Purchases` for any game that sells consumables or permanent entitlements. Ad-only games omit this module.
 
-## Verify and fulfill
+## Setup
 
-Use trusted evidence to identify the original game, platform, store, environment, owner, attempt, product and version. A product ID, current login or legacy `IIapService` callback alone cannot establish ownership.
+1. Install Session, Save, and [`AccountSessionInstaller`](../Cloud/README.md).
+2. Register your game's `IPurchaseFulfillmentPlanner` in `ConfigureGame`.
+3. Install `new PurchaseInstaller(catalog, channel, verifier, authority).Install(builder)` — registers `PurchaseService` as `IPurchaseService` and `IPurchaseReadiness`, plus a `ShutdownStep` (order `1000`). Pass `authority` (`IPurchaseAuthority`) for products using `PurchaseFulfillmentMode.Authoritative`.
+4. Optionally install `new AuthoritativeOperationsInstaller(transport).Install(builder)` for server-authoritative paid spends and entitlement refreshes (`ShutdownStep` order `1010`).
 
-- For local fulfillment, first save an immutable link between the transaction and its owner. Commit the reward, logical entitlement and transaction ledger in one `SaveBatch`. Confirm the purchase with the channel only after that commit. Local reservations enforce uniqueness on one device only.
-- For cross-device authority, provide `IPurchaseAuthority`. The server binds the owner, prevents duplicate fulfillment and grants the purchase in one transaction. Apply the complete versioned mirror on the client. Never add a second local reward or replace a newer revision with an older receipt.
+### Development vs. production adapters
 
-An uncertain write, verification or confirmation returns `PendingRecovery`. Closing a window only ends its wait. The service retains accepted purchases. Recovery can process independent verified orders even if another order remains unresolved. A failed ledger write, owner change or inconsistent mapping stops the pass. Check the pending receipt even after partial delivery.
+- **Development simulation**: Selecting `iap` in Create Game generates `DevelopmentStoreInstaller` (`#if UNITY_EDITOR || DEVELOPMENT_BUILD`). It implements `IPurchaseCatalog`, `IPurchaseChannel`, `IPurchaseVerifier`, and `IPurchaseFulfillmentPlanner` locally (`StoreId = "simulation"`, `Environment = "development"`), granting `test_credit` into `TestCreditModel` (`SyncEligible => false`) and optionally `remove_ads` when `entitlements` is selected.
+- **Production**: Replace `DevelopmentStoreInstaller` with real store channel integration (StoreKit, Google Play, Midas, Douyin Pay), backend receipt verification (`IPurchaseVerifier`), and cross-device authority (`IPurchaseAuthority`) where needed. Remove `DevelopmentAdapterGuard` only after all development adapters are replaced.
 
-## Reserve storage before dispatch
+## Usage
 
-The default catalog reserves 64 KiB per pending attempt in the signed snapshot. A catalog can implement `IPurchaseStorageBudget` to specify a positive byte limit for each product. Measure the largest encoded increase. Include nested JSON escaping, receipts, the authority snapshot, both ledger entries, confirmation and model changes. Allow for channel changes. Adapter limits determine the accuracy of this estimate. The check covers one record, not total quota or free device space.
+| Type | Purpose |
+|---|---|
+| `PurchaseService` | Implements `HCGF.Core.IPurchaseService` (`PurchaseAsync`, `RecoverAsync`, `AcceptNewPurchases`) and `IPurchaseReadiness` (`NewPurchaseReadiness`, `RecoveryReadiness`). |
+| `OperationResult` / `OperationStatus` | Defined in `HCGF.Core`: `Completed`, `Rejected`, `PendingRecovery`, `Unavailable`, `Cancelled`, plus `Reason` and `Receipt`. |
+| `IPurchaseCatalog` / `IPurchaseStorageBudget` | Maps product IDs to `PurchaseProduct` (`FindCurrent`, `FindHistorical`). Optional `IPurchaseStorageBudget` overrides the default 64 KiB per-attempt snapshot reservation. |
+| `IPurchaseChannel` / `IPurchaseVerifier` | Store dispatch, attempt/pending queries, confirmation (`ConfirmAsync`), and trusted verification (`VerifyAsync`) returning `VerifiedPurchase`. |
+| `IPurchaseFulfillmentPlanner` | Synchronous detached `SaveBatch` edits: `PrepareLocal` for local products, `PrepareAuthoritativeMirror` for server-authoritative snapshots. |
+| `IPurchaseAuthority` / `PurchaseAuthorityReceipt` | Server-side atomic owner binding, deduplication, and grant returning a versioned mirror (`revision`, `snapshot`). |
+| `IPurchaseHistoryGuard` | Defined in `HCGF.Core`: blocks dispatch and replay while legacy commercial history is unreconciled (e.g. `MonetizationModel` legacy `processedTransactionIds`). |
+| `AuthoritativeOperations` | `ExecuteAsync`, `RecoverAsync`, `RefreshAsync`, and `GetResult(operationId)` over `IAuthoritativeTransport`, sharing one revision watermark with purchases. |
 
-The intent and reservation commit together. Insufficient capacity returns `Unavailable` with `purchase_capacity` before dispatch. Other writes must respect the remaining reservation across restarts. Fulfillment replaces the reservation with the verified attempt index, transaction evidence and granted state in one commit. `RecoverAsync` can retry an uncertain purchase write only for its original owner and coordinator.
+```csharp
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using HCGF.Core;
 
-## Reconcile authoritative actions
+public sealed class ShopPurchaseHelper
+{
+    private readonly IPurchaseService _purchases;
+    private readonly IPurchaseReadiness _readiness;
 
-`AuthoritativeOperationsInstaller` installs `AuthoritativeOperations` with `IAuthoritativeTransport` and the fulfillment planner. For consumables, the server must commit the cost, business effect and result together. The reference backend and client implement this protocol. Real channels still require acceptance.
+    public ShopPurchaseHelper(IPurchaseService purchases, IPurchaseReadiness readiness)
+    {
+        _purchases = purchases;
+        _readiness = readiness;
+    }
 
-1. `ExecuteAsync` saves the immutable operation ID and body before dispatch. Keep the ID from `OperationResult.Receipt` when the outcome is uncertain.
-2. Call `AuthoritativeOperations.RecoverAsync` to replay the intent. Read `GetResult(id)` afterward. Successful recovery means the queue drained. The business result can still be a rejection.
-3. `RefreshAsync` applies a complete newer mirror, including revocations. Purchases and other actions share one revision watermark. Replace the entire entitlement set in that batch with `MonetizationModel.PrepareReplaceEntitlements` when using the kit. Never apply the same receipt delta twice.
+    public async UniTask<OperationResult> BuyOrRecoverAsync(string productId, CancellationToken ct)
+    {
+        if (!_readiness.NewPurchaseReadiness.IsReady)
+            return await _purchases.RecoverAsync(ct);
 
-## Stop sales without losing evidence
+        var result = await _purchases.PurchaseAsync(productId, ct);
+        if (result.Status == OperationStatus.PendingRecovery)
+            return await _purchases.RecoverAsync(ct);
 
-`IPurchaseReadiness` reports separate states and reasons for new purchases and recovery. Set `AcceptNewPurchases` to false to stop sales. Keep historical catalogs and recovery available. Progress reset preserves the ledger and owner reservations. Never evict them by age or remove the module with unresolved transactions. Capacity exhaustion blocks further commits.
+        return result;
+    }
+}
+```
 
-Both paths check all registered `IPurchaseHistoryGuard` instances before channel access. The entitlement kit supplies a guard for legacy IDs. These IDs cannot prove the original owner or reconstruct discarded records.
+## Rules
 
-Choose the backend and store before mapping historical orders. Reconcile authenticated history before enabling new purchases for those players. Rebuild the supported ledger and mirror before retiring old markers in the same batch. Never remove markers to bypass the check.
+- Persist the `Dispatching` intent and storage reservation before calling `IPurchaseChannel.DispatchAsync`; insufficient snapshot space returns `Unavailable` (`purchase_capacity`) before any store call.
+- Commit reward, entitlement, and transaction ledger (`hcgf.purchase.transaction`) in one `SaveBatch` before calling `IPurchaseChannel.ConfirmAsync`. Inside `PrepareLocal` and `PrepareAuthoritativeMirror`, only edit the detached `SaveBatch`—never perform I/O, fire events, or confirm with the store.
+- Treat `OperationStatus.PendingRecovery` as unresolved. Recover under the original authenticated owner with `RecoverAsync` instead of repeating `PurchaseAsync`. Canceling a UI `CancellationToken` returns `PendingRecovery` (`ui_wait_cancelled`) while the service finishes the owned operation.
+- Keep `IPurchaseCatalog.FindHistorical` valid for all past catalog versions and keep `RecoverAsync` running even when sales are stopped (`AcceptNewPurchases = false`). Never evict the transaction ledger or owner reservations by age or progress reset.
+- Never remove or bypass an `IPurchaseHistoryGuard` (such as legacy transaction IDs in `MonetizationModel`); reconcile authenticated history first, then retire legacy markers in the same `SaveBatch`.
+- For `AuthoritativeOperations`, keep `OperationResult.Receipt` on uncertain outcomes, replay via `RecoverAsync`, inspect `GetResult(id)`, and use `RefreshAsync` to apply complete versioned mirrors (including revocations). Never apply a receipt delta twice.
 
-Public APIs follow the [frozen 1.x contract](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/ARCHITECTURE.md).
+## Tests
+
+- [PurchaseReliabilityTests.cs](../../Tests/Editor/PurchaseReliabilityTests.cs) — intent-before-dispatch, grant-before-confirm, write faults, owner-change fencing, UI cancellation, local owner reservation, 100+ order dedup across resets, and `AuthoritativeOperations` recovery.
+- [ReferencePurchaseProtocolValidation.cs](../../Tests/Editor/ReferencePurchaseProtocolValidation.cs) — end-to-end purchase and authoritative operation protocol checks against the reference backend.
+
+Public contracts follow the [frozen 1.x API contract](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/ARCHITECTURE.md).

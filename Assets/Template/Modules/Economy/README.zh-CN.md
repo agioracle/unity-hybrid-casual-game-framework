@@ -1,24 +1,78 @@
-# HCGF.Template.Economy
+# 经济套件（HCGF.Template.Economy）
 
 [English](README.md)
 
-`EconomyInstaller` 注册 `EconomySettings`、`InventoryModel`、`IEconomyService` 和 `ResourceRegenTicker`。经济套件不依赖其他套件。库存规则由游戏定义。
+基于字符串 ID 的持久化背包、原子组合扣费以及支持离线结算的资源恢复。游戏层可自由定义道具 ID、价格、掉落和界面，无需修改框架代码。
 
-## 读取余额与恢复时间
+| | |
+|---|---|
+| Assembly | `HCGF.Template.Economy`（命名空间 `HCGF.Template.Economy`） |
+| Depends on | [HCGF.Core](../../../../Packages/com.hcgf.framework/Runtime/Core/README.zh-CN.md)、[HCGF.Save](../../../../Packages/com.hcgf.framework/Runtime/Save/README.zh-CN.md)、UniTask、VContainer、R3.Unity |
+| Installed by | `EconomyInstaller` / **HCGF → Create Game** 中的模块 ID `economy` |
 
-`InventoryModel` 继承 `SaveableModel<InventorySaveDto>`。货币、消耗品、钥匙和碎片都用字符串 ID。除 `ItemIds.Coin`、`Gem`、`Energy`、`Ticket` 外，游戏可以添加自己的 ID，无需修改框架枚举。
+## 适用场景
 
-- `Observe(string itemId)` 返回 `ReadOnlyReactiveProperty<long>`，表示当前余额。
-- `ObserveSecondsToNextRegen(string itemId)` 返回 `ReadOnlyReactiveProperty<int>`，表示距下次恢复的秒数。
-- 为每条 `RegenRule` 设置 `defaultMax` 和 `regenSeconds`。通行证等动态上限使用 `EconomySettings.maxCapacityProvider`。
-- `ResourceRegenTicker` 每隔 1 秒调用一次 `InventoryModel.TickAllRegens()`，不受游戏时间缩放影响。`OfflineRegenClock` 处理离线时间和时钟回拨。
+当游戏需要持久化货币、体力、消耗品、碎片或钥匙，并需要响应式 HUD 绑定或定时恢复时使用本套件。若游戏没有持久化钱包或背包，可不安装。
 
-## 修改库存
+## 安装与配置
 
-1. 修改余额前校验整个资源组。拒绝空 ID、负数、值为 null 的资源组，以及合计或余额溢出。免费操作显式传入空数组。
-2. 本地变更可调用 `EconomyService` 的 `Grant`、`GrantBundle`、`TrySpend` 或 `TrySpendBundle`。最后一个方法先合并重复 ID，再一次性扣除。同步调用无法确认写入时会抛出异常。远端权威结果需另行核实。
-3. 检查 `GrantAsync` 和 `SpendAsync` 返回的类型化结果。本地操作可能立即完成。关联变更使用 `PrepareGrant` 或 `PrepareSpend`，将必要的任务进度写入同一批次。领域服务只提交一次。
+在 `GameLifetimeScope` 的 `ConfigureGame` 中注册 `EconomyInstaller`。它会注册 `EconomySettings`、`InventoryModel`（存档键 `tpl.economy.inventory`，schema 版本 `2`）、`IEconomyService`（`EconomyService`）和 `ResourceRegenTicker`（`ITickable`，每非缩放秒执行一次）。
 
-以 DTO 中的数据为准。服务应用全部变更后再更新 R3。增减资源后，界面和统计可订阅 `ItemChangedEvent(itemId, delta, balance, source)`。库存清空不会再次发放初始物品。
+```csharp
+new EconomyInstaller(new EconomySettings
+{
+    initialItems = new[]
+    {
+        new ItemStack(ItemIds.Coin, 100),
+        new ItemStack(ItemIds.Gem, 10),
+        new ItemStack(ItemIds.Energy, 30),
+    },
+    regenRules = new[]
+    {
+        new RegenRule { itemId = ItemIds.Energy, defaultMax = 30, regenSeconds = 300 },
+    },
+    // 可选：返回 > 0 以动态覆盖 defaultMax（例如 VIP 上限加成）。
+    maxCapacityProvider = itemId => 0L,
+}).Install(builder);
+```
 
-资源恢复通过 `Mutate` 递增版本并标记改动。提交和实际发生的恢复都会分配 DTO。最低配置设备上的性能仍需实测。
+## 用法
+
+| 类型 | 用途 |
+|---|---|
+| `ItemIds` | 常用字符串常量（`Coin`、`Gem`、`Energy`、`Ticket`）；游戏可自由使用任意非空字符串 ID。 |
+| `ItemStack` | 可序列化的 `(itemId, amount)` 结构，用于发放和扣费。 |
+| `RegenRule` | 单道具恢复规则，包含 `defaultMax` 和 `regenSeconds`。 |
+| `InventoryModel` | `SaveableModel<InventorySaveDto>`，提供 `Get`、`Observe`、`CanAfford`、`CanAffordBundle`、`GetMaxCapacity`、`ObserveSecondsToNextRegen` 和 `TickAllRegens`。 |
+| `IEconomyService` | 提供 `GrantAsync`、`SpendAsync`、`PrepareGrant`、`PrepareSpend` 及本地便捷方法 `Grant`、`GrantBundle`、`TrySpend`、`TrySpendBundle`。 |
+| `ItemChangedEvent` | 提交后通过 `IEventBus` 发布，包含 `ItemId`、`Delta`、`Balance` 和 `Source`。 |
+
+将关联变更放入同一个 `SaveBatch`，确保背包、任务进度和领取状态原子提交：
+
+```csharp
+var batch = _save.BeginBatch();
+if (!_economy.PrepareSpend(batch, new[] { new ItemStack(ItemIds.Coin, 50) }, "upgrade"))
+    return new OperationResult(OperationStatus.Rejected, "insufficient_balance");
+
+// 在同一批次中准备其他领域变更，然后统一提交一次。
+var result = _save.Commit(batch).ToOperationResult();
+```
+
+在 Presenter 的 `OnOpenAsync` 中使用 `OpenBindings` 订阅余额和恢复倒计时：
+
+```csharp
+_inventory.Observe(ItemIds.Energy).Subscribe(v => View.SetEnergy(v)).AddTo(OpenBindings);
+_inventory.ObserveSecondsToNextRegen(ItemIds.Energy).Subscribe(s => View.SetCountdown(s)).AddTo(OpenBindings);
+```
+
+## 规则
+
+- 免费操作必须传入显式空 `ItemStack[]`；`null` 数组、空 ID、负数数量和 `long` 溢出会抛出异常。
+- 凡是与领取、升级或任务进度联动的背包变更，必须在共享的 `SaveBatch` 中调用 `PrepareGrant` / `PrepareSpend`，禁止拆分成多次提交。
+- 切勿在远程权威交易中使用 `Grant`、`GrantBundle`、`TrySpend` 或 `TrySpendBundle`；它们仅供本地操作，且存储未确认 `Committed` 时会抛出 `InvalidOperationException`。
+- 禁止在 `ItemChangedEvent` 监听器中发放必需的玩法奖励；该事件仅用于界面表现、音效或埋点。
+- 通过 `InventoryModel.Get` 或 `Observe` 读取余额，不要直接修改 `InventorySaveDto`。
+
+## 测试
+
+EditMode 测试位于 `Assets/Template/Tests/Editor/TemplateEditModeTests.cs`（组合原子扣费、重复 ID 汇总、多资源动态恢复与重置保留）和 `Samples/Assets/Game/Tests/Editor/DomainCommitTests.cs`。

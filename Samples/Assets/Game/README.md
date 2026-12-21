@@ -1,30 +1,41 @@
-# Explore the reference game
+# Sample Game Code (`Samples/Assets/Game/`)
 
 [简体中文](README.zh-CN.md)
 
-This game combines the framework and all five feature kits. It uses prefab assets for the main screens. See [project layout](../../../Docs/PROJECT_STRUCTURE.md) for the boundaries between assemblies.
+Source layout of the HCGF reference game inside `Samples/`. See [Samples/README.md](../../README.md) to run or verify the project, and [PROJECT_STRUCTURE.md](../../../Docs/PROJECT_STRUCTURE.md) for assembly dependency rules.
 
-`ProgressionModel_ExplicitImportMigratesBestWinStreakAndSurvivesRestart` opts in to a one-time import in an isolated test. The next load reads the snapshot even after the unscoped source changes. Normal sample startup leaves this import disabled.
+## Directory and assembly layout
 
-## Run a round
+| Folder | Assembly | Responsibility |
+|---|---|---|
+| `Bootstrap/` | `Game.Bootstrap` | Composition root ([GameLifetimeScope.cs](Bootstrap/GameLifetimeScope.cs)), `GameEntry`, `GameFlowNavigator`, installers (`GameEconomyInstaller`, `GameFeatureInstaller`, `GameUIInstaller`), `GameConfigBootStep`, `SampleAssetService`, `StarterDiagnostics`, and Editor-only `Simulation/` sandbox installers (`DevelopmentAccountInstaller`, `DevelopmentStoreInstaller`). |
+| `Core/` | `Game.Core` | Cross-feature contracts ([GameContracts.cs](Core/Contracts/GameContracts.cs)), `GameConfigQueries.cs`, and exporter-generated config DTOs/manifest under `Core/Configs/Generated/`. |
+| `Features/` | `Game.Features`, `Game.Gameplay`, `Game.Gameplay.Simulation` | Vertical feature slices (each owning its `Scripts/` and `Prefabs/`). `Gameplay` is isolated in its own assembly; `Simulation` is a standalone opt-in assembly for `HCGF.UtilityAI` and `HCGF.Rewind`. |
+| `Data/` | — | `ConfigManifest.asset` and exported runtime JSON tables and localization files under `Data/Configs/`. |
+| `Art/` | — | Imported sample art assets (`Art/Fonts/DouyinSansBold.ttf`). |
+| `Scenes/` | — | `Boot.unity` (sole enabled build scene; contains only Main Camera and `GameLifetimeScope`). |
+| `Editor/` | `Game.Editor` | Sample-only Editor menus: `SandboxMenu.cs` (`HCGF → Samples → Play Local Account and Store`) and `StarterPrefabMenu.cs` (`HCGF → Starter → ...`). |
+| `Tests/` | `Game.Tests`, `Game.Tests.PlayMode`, `Game.Simulation.Tests` | EditMode tests (`Tests/Editor/`), PlayMode end-to-end & restart/sandbox tests (`Tests/PlayMode/`), and simulation tests (`Tests/PlayMode/Simulation/`). |
 
-1. Open the Samples project in Unity `2022.3.62f3`. Load `Assets/Game/Scenes/Boot.unity`. Only Boot should be active in Build Settings. Its root objects are Main Camera and `GameLifetimeScope`.
-2. Press **Play**. Visit the shop from Home. Start a level and continue to the result screen. Try English and Chinese, upgrades, daily check-in and quest badges.
-3. Check table-driven levels, pooled damage labels, combat undo, the triple reward from a rewarded ad and the GM overlay.
+## Features (`Features/<Name>`)
 
-## Locate a change
+| Feature | Assembly | Key types & prefabs | What it demonstrates |
+|---|---|---|---|
+| `Gameplay/` | `Game.Gameplay` (+ `Game.Gameplay.Simulation`) | `GameplayState`, `CombatSession`, `StrikeBossUndoableCommand`, `FloatingDamageText`, `GameplayHudPresenter`/`View`, `GameplayPausePopupPresenter`/`View`; `Simulation/`: `Forager`, `LocalHistory`, `RewindExample`; 3 prefabs | Table-driven boss combat, `CommandHistory` undo/redo, `ITimerService` skill cooldown, pooled floating damage labels, pause popup, and standalone UtilityAI + Rewind examples. |
+| `Home/` | `Game.Features` | `HomeState`, `HomePresenter`, `HomeView`; `HomeView.prefab` | Lobby screen, BGM playback, `IPopupQueue` resume, `IPreloadService` resume, energy admission preflight before entering gameplay, and navigation via `IGameFlowNavigator`. |
+| `Result/` | `Game.Features` | `ResultState`, `ResultPopupPresenter`, `ResultPopupView`; `ResultPopupView.prefab` | Typed `IPayloadState<LevelOutcomeArgs>`, atomic level settlement with `PendingRecovery` handling, rewarded-ad multiplier, and share reward. |
+| `HeroUpgrade/` | `Game.Features` | `HeroUpgradeModel`, `HeroUpgradeService` | `SaveableModel<HeroUpgradeDto>` implementing `IHeroCombatStats`, atomic `SaveBatch` coin/gem upgrade and breakthrough spends, and quest progress reporting. |
+| `Progression/` | `Game.Features` | `ProgressionModel`, `ProgressionService`, `ResultRewardService`, `SidebarRewardModel`, `GameLiveOpsCoordinator` | Schema-5 level admission tickets (`ILevelAdmission`, `ILevelAttemptSource`), idempotent run settlement (`hcgf-run/` prefix), atomic ad/share reward claims, red-dot coordination, and explicit legacy save migration. |
+| `LiveOps/` | `Game.Features` | `CheckInPopupPresenter`/`View`, `QuestPopupPresenter`/`View`; 2 prefabs | 7-day daily check-in and daily quest modals, `IPopupQueue` lobby scheduling, and `IFlyingRewardService` arrival animations. |
+| `Shop/` | `Game.Features` | `ShopService`, `ShopQuotes`, `ShopPopupPresenter`/`View`; `ShopPopupView.prefab` | Config-driven `ShopConfigTable` offers, quote staleness check (`PurchaseQuotedAsync`), atomic `SaveBatch` currency exchanges, and `remove_ads` purchase flow. |
+| `Settings/` | `Game.Features` | `SettingsPopupPresenter`/`View`; `SettingsPopupView.prefab` | `IAudioService` music/SFX toggles, `IHapticsService.Enabled`, language switching with declarative `LocalizedTextView`, and `CloseOnBack`. |
 
-- `Core/` contains `Game.Core` contracts such as `LevelOutcomeArgs`, `IHeroCombatStats`, `IHeroUpgradeService`, `IGameLiveOpsService` and `IGameFlowNavigator`. The exporter writes schemas to `Core/Configs/Generated/`.
-- `Features/Gameplay/` isolates `Game.Gameplay` from other screens. `CombatSession` manages combat. `StrikeBossUndoableCommand` supports undo and redo. `ITimerService` tracks skill cooldowns. Trace `GameplayState`, `GameplayHudView`, `GameplayHudPresenter`, `GameplayPausePopupView` and `GameplayPausePopupPresenter`.
-- `Game.Features` contains Home, Result, HeroUpgrade, Progression, Shop, Settings and LiveOps. These features communicate through `Game.Core` contracts and `IEventBus`. Examples include `LocalizedTextView`, bundle upgrades, save migration and `IPopupQueue` for seven-day check-in and quests.
-- `Bootstrap/` contains `Game.Bootstrap`. Start with `GameLifetimeScope`, `GameEntry` and `GameFlowNavigator`. `SampleAssetService` resolves serialized prefab references.
-- `Data/` contains `ConfigManifest.asset` and runtime data. `Art/` contains imported assets. Keep scripts and prefabs in `Features/<Name>/`. Add Levels or Scenes under Gameplay as needed. Use `Shared/Prefabs/` and `Shared/Scripts/` for reused assets and code.
-- `Editor/` contains prefab tools in `Game.Editor`. `Tests/` contains `Game.Tests` and `Game.Tests.PlayMode` for EditMode and PlayMode.
+## Level admission and settlement flow
 
-Before switching to `YooAssetService`, configure bundle addresses for shared and feature prefabs. Then remove the `RegisterCustomAssetBackend` override in `Bootstrap/GameLifetimeScope.cs`.
+1. `HomePresenter` preloads the HUD (`IGameplayPreflight`) and reserves an energy + admission ticket (`ILevelAdmission.Reserve`) in one save commit. A failed transition reuses the pending ticket; entering gameplay consumes it.
+2. `GameplayState` calls `ILevelAttemptSource.BeginAttempt()` once on entry to issue a run ID (`hcgf-run/<series>/<number>`).
+3. `ResultState` settles via `IProgressionService.CompleteLevelAsync(payload)`. `ProgressionModel` accepts only the active ticket or an identical replay of the latest result, and rejects abandoned, superseded, or pre-reset tickets.
 
-## Admit and settle one attempt
+## Switching from `SampleAssetService` to YooAsset
 
-Progression schema 5 adds an admission ticket. Older saves start without a pending ticket. Home preloads the HUD before it commits the energy cost and ticket together. A failed transition can reuse that ticket. Successful entry consumes it. Gameplay calls `ILevelAttemptSource.BeginAttempt()` once on entry.
-
-Progression commits the series and settled sequence with the reward. It accepts the active ticket or an identical replay of the latest result. It rejects abandoned, superseded and pre-reset tickets. Reserve the prefix `hcgf-run/`. External IDs require exact history for the current progress epoch. Prefer numbered tickets for long sessions. Migration retains the last ID from schema 3. It cannot reconstruct earlier IDs that the game never recorded.
+`GameLifetimeScope` overrides `RegisterCustomAssetBackend` to install `SampleAssetService` with serialized `starterPrefabs`. To switch a game to `YooAssetService`, collect all UI and gameplay prefabs into YooAsset bundles with matching addresses, then remove the `RegisterCustomAssetBackend` override. See [ASSET_AND_YOOASSET_GUIDE.md](../../../Docs/ASSET_AND_YOOASSET_GUIDE.md) and [ARCHITECTURE.md](../../../Docs/ARCHITECTURE.md).

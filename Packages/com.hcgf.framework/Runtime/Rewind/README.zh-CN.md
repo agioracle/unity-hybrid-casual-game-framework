@@ -2,9 +2,34 @@
 
 [English](README.md)
 
-在使用方的 asmdef 中引用 `HCGF.Rewind`。时间线用固定数组保存非托管帧类型的快照。采样、预览控制和恢复由游戏负责。
+固定容量的环形缓冲时间线，用于记录并无损回溯 `unmanaged` 玩法快照。纯 C# 实现，每帧零堆分配，不依赖 Unity 引擎。
 
-## 从第 2 步回到第 1 步
+| | |
+|---|---|
+| 程序集 | `HCGF.Rewind`（命名空间 `HCGF.Rewind`） |
+| 依赖 | 无（`noEngineReferences: true`） |
+| 接入方式 | 在业务程序集的 `.asmdef` 中引用 `HCGF.Rewind` |
+
+## 适用场景
+
+当玩法需要本地时间回溯（如回退移动、物理姿态或固定步长状态），且玩家在确认前需要拖动预览历史帧时使用 `HCGF.Rewind`。切勿用于回滚持久化存档、内购、广告奖励或任务领取记录。
+
+## 配置
+
+在玩法程序集的 `.asmdef` 的 `references` 中添加 `"HCGF.Rewind"`。缓冲容量按 `ceil(seconds / fixedStep) + 1` 计算（例如 50 Hz 下记录 5 秒需要 `251` 帧）。若固定步长发生变化，请重建时间线。
+
+## 用法
+
+| `RewindTimeline<TFrame>` 成员 | 用途 |
+|---|---|
+| `RewindTimeline(int capacity)` | 为 `where TFrame : unmanaged` 分配环形缓冲（`capacity >= 2`）。 |
+| `Capacity`、`Count`、`IsPreviewing`、`Offset`、`Branch` | 缓冲容量、已记录帧数、是否处于预览、距最新帧的回退步数（`0` 为最新）以及单调递增的分支计数。 |
+| `Reset(in TFrame initial)` | 结束预览，仅保留 `initial`（`Count = 1`、`Offset = 0`），并递增 `Branch`。 |
+| `Record(in TFrame frame)` | 追加快照，缓冲满时覆盖最旧帧；预览期间调用会抛出异常。 |
+| `Begin()` | 在未预览且 `Count >= 2` 时进入预览模式。 |
+| `Seek(int stepsBack)` | 将 `Offset` 设为 `min(stepsBack, Count - 1)` 并返回对应帧；未预览或 `stepsBack < 0` 时抛出异常。 |
+| `Cancel()` | 结束预览（`IsPreviewing = false`、`Offset = 0`），不修改已记录的历史。 |
+| `Commit(out TFrame frame)` | 若处于预览且 `Offset > 0`，丢弃后续帧、递增 `Branch`、退出预览并输出目标帧；否则取消预览并返回 `false`。 |
 
 ```csharp
 using HCGF.Rewind;
@@ -24,26 +49,23 @@ public static class PositionHistory
             track.Cancel();
             return 20;
         }
-        return track.Commit(out int position) ? position : 20;
+        return track.Commit(out int position) ? position : 20; // 返回 10
     }
 }
 ```
 
-示例返回 10。提交后保留 0 和 10，从 10 继续记录。取消则保留 20。若预览已改变场景，取消时还要单独恢复预览前的实际状态。
+## 规则
 
-## 时间线规则
+- 在每个固定步长的同一阶段调用 `Record`（包括静止帧），使 `stepsBack` 与时间线性对应。
+- 如果预览过程修改了场景变换或刚体状态，取消预览（`Cancel()`）时由业务侧自行恢复原始实时状态。
+- `IsPreviewing` 为 `true` 时阻止命令写入，并暂停相关 AI 和计时器。
+- 与 `CommandHistory` 联合处理耦合规则时，联合 `Commit` 后清空双方撤销/重做栈；普通 Undo/Redo 成功后对时间线调用 `Reset`。
+- 关卡结算前封存时间线；应用失焦、暂停或组件禁用时取消未完成的预览。
+- `Branch` 仅在单个实例内区分分支；跨关卡或对象池复用时需另外校验对象代次（generation）。
 
-1. 至少预留两个位置。`Reset` 结束预览，只保留传入的初始帧，并递增 `Branch`。
-2. 每个固定步长都在相同阶段调用 `Record`，空闲时也要记录。缓冲区满后覆盖最旧帧。预览期间记录会抛出异常。
-3. `Begin` 至少需要两帧，且当前没有预览。`Seek` 以最新帧为零点，接收绝对偏移量。超过范围时停在最旧帧。负偏移或在预览外调用会抛出异常。
-4. `Cancel` 只结束预览。偏移量为正时，`Commit` 返回选中的帧，丢弃后续帧并递增 `Branch`。否则结束预览，返回 false 并输出默认帧。
+## 测试
 
-预留 `ceil(seconds / fixedStep) + 1` 个位置。以 50 Hz 记录 5 秒需要 251 帧。每帧 64 字节时，每条轨道的数据占 16,064 字节。步长变化后重建时间线。分支编号只在同一实例内有效，切换关卡或复用池中对象时另行检查对象代次。
-
-## 命令与物理状态
-
-- 预览期间禁止写入命令，暂停相关 AI 和计时器。只回退位置时，必须确保位置不影响命令及其有效性，才能保留撤销和重做。若距离影响命中判定，应同时回退两者，或禁止跨过命中点。
-- 联合恢复成功后清空受影响的 `CommandHistory` 撤销栈和重做栈。普通撤销或重做成功后重置联合时间线。恢复期间，`LocalHistory.Seek` 返回所选帧但不移动游标。结算前封存时间线。存档、购买、广告奖励和任务奖励不参与回退。
-- 接管前记录位姿、线速度、角速度、插值设置、碰撞与运动学标志。检查落点。失焦、暂停或禁用时取消预览。开始通知抛出异常时，`RewindExample` 取消预览、恢复物理状态并继续抛出异常。取消也失败时，`AggregateException` 包含两个错误。
-
-参阅[实现](RewindTimeline.cs)和[测试](../../Tests/Rewind/RewindTests.cs)。在框架根目录运行 `python3 Tools/verification/verify_combinations.py --case rewind`。`LocalHistory` 和 `RewindExample` 位于 `Samples/Assets/Game/Features/Gameplay/Scripts/Simulation/`。
+- 实现代码：[RewindTimeline.cs](RewindTimeline.cs)
+- 单元测试：[RewindTests.cs](../../Tests/Rewind/RewindTests.cs)（覆盖无损预览、`Cancel`/`Commit`、环形覆盖、偏移钳制与零 GC 分配）。
+- 在仓库根目录执行 `python3 Tools/verification/verify_combinations.py --case rewind` 可验证独立编译。
+- 物理与 `CommandHistory` 联动示例见 `Samples/Assets/Game/Features/Gameplay/Scripts/Simulation/LocalHistory.cs` 和 `RewindExample.cs`。

@@ -2,38 +2,67 @@
 
 [简体中文](README.zh-CN.md)
 
-Use `IConfigService` for game tables, `IRemoteConfigService` for remote parameters and `ILocalizationService` for language selection.
+Provides read-only game table loading (`IConfigService`), key-based localization (`ILocalizationService`), and remote parameter overrides (`IRemoteConfigService`). Independent installers let a game include only the configuration services it uses.
 
-2.3 registers `TableInstaller` and `LocalizationInstaller` independently. Combined installers remain available. `HCGF.Config.Remote` implements storage, bulk overrides and typed conversion without Unity or local assets. Existing public contracts stay in `HCGF.Config`.
+| | |
+|---|---|
+| Assembly | `HCGF.Config` (namespace `HCGF.Config`) + `HCGF.Config.Remote` (pure C#, `noEngineReferences: true`) |
+| Depends on | `HCGF.Config.Remote`, `HCGF.Core`, `HCGF.Assets`, `UniTask`, `VContainer` |
+| Installed by | `TableInstaller` (`tables`), `LocalizationInstaller` (`localization`), `RemoteConfigInstaller` (`remote`), `LocalConfigInstaller`, or legacy `ConfigInstaller` (`FrameworkLifetimeScope.InstallConfiguration`) |
 
-## Registration and fetch policy
+## When to use
 
-- Register `RemoteConfigInstaller` once when remote configuration is selected. Registration performs no fetch. The built-in `FetchAsync` only sets `IsFetched` to true. It cannot confirm network success.
-- For optional refresh, fetch and validate values through game-owned transport before calling `ApplyOverrides`. On failure keep prior overrides or use lookup defaults. The built-in service has no persistent cache.
-- For manual composition requiring a fetch at boot, use `new RemoteConfigInstaller(provider, fetchOnBoot: true).Install(builder)` in place of the default remote installer. The caller owns provider lifetime and timeouts. The provider must honor cancellation. The separate `RemoteConfigBootStep` runs after local loading, retries under boot policy and blocks game entry on final failure.
-- The legacy `ConfigInstaller` and `ConfigBootStep` still register both services and await both operations concurrently. The full preset keeps this behavior. Override `InstallConfiguration` as in Samples to select independent installers without duplicate registration.
+Use `IConfigService` for authored JSON or Luban binary design tables, `ILocalizationService` for runtime language switching, and `IRemoteConfigService` for remote A/B parameters and feature flags. See [Config Pipeline](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/CONFIG_PIPELINE.md) for authoring and export workflows.
 
-## Register and load tables
+## Setup
 
-1. Register each type once. For an intentional override, call `ConfigService.Replace<T>` before loading starts. Loading freezes registration.
-2. `LocalConfigBootStep` loads registered `TextAsset` tables in sequence. `ConfigService` parses JSON or binary data with the supplied parsers and releases each `AssetLease<TextAsset>` immediately.
-3. Tables that implement `IConfigReferenceValidator` check references against the complete candidate set. Use the supplied lookup synchronously. Do not retain it or read the previous generation during validation.
-4. The service serializes loads and publishes the complete set in one operation. A failure preserves the last complete set. Return immutable tables or defensive copies, as the generated sample does. The framework does not clone arbitrary parser results through reflection.
+Choose the installers that match your game's composition:
 
-## Read remote values and translations
+| Installer | Module ID | Registers | Boot step |
+|---|---|---|---|
+| `TableInstaller` | `hcgf.tables` | `IConfigService` | `LocalConfigBootStep` (`BootOrder.Config` = `200`) |
+| `LocalizationInstaller` | `hcgf.localization` | `ILocalizationService` | None |
+| `LocalConfigInstaller` | `hcgf.config` | `IConfigService`, `ILocalizationService` | `LocalConfigBootStep` (`200`) |
+| `RemoteConfigInstaller(provider, fetchOnBoot)` | `hcgf.remote-config` | `IRemoteConfigService` | Optional `RemoteConfigBootStep` (`201`) when `fetchOnBoot: true` |
+| `ConfigInstaller` (compatibility preset) | `hcgf.config` | All three services | `ConfigBootStep` (`200`, awaits local load and remote fetch concurrently) |
 
-`RemoteConfigService` prepares all overrides together. Use `GetInt`, `GetFloat`, `GetBool` or `GetString` with a default. A nonfinite float returns the specified default.
+`FrameworkLifetimeScope.InstallConfiguration` defaults to `ConfigInstaller`. Override it to compose `LocalConfigInstaller` (or `TableInstaller` + `LocalizationInstaller`) and `RemoteConfigInstaller` independently without duplicate registration.
 
-`LocalizationService` uses a dictionary for `Get(key)` and `Format(key, args)`. It falls back to `"en"`. `SetLanguage(code)` saves the selection and publishes `LanguageChangedEvent`.
+Remote fetch policy:
+
+- `new RemoteConfigInstaller()` performs no network fetch. The built-in `RemoteConfigService.FetchAsync` only sets `IsFetched = true` and has no persistent cache.
+- For optional live refresh, fetch and validate values with your own transport and call `ApplyOverrides`. Keep prior overrides or lookup defaults on failure.
+- For a required boot fetch, install `new RemoteConfigInstaller(provider, fetchOnBoot: true)`. The caller owns provider lifetime and timeouts, and `RemoteConfigBootStep` runs after local tables, retries under boot policy, and blocks game entry on final failure.
+
+## Usage
+
+| Type | Purpose |
+|---|---|
+| `IConfigService` / `ConfigService` | Loads registered `TextAsset` tables sequentially, disposes each `AssetLease<TextAsset>` immediately, runs `IConfigReferenceValidator`, and publishes the whole batch atomically. |
+| `IConfigReferenceValidator` | Optional synchronous cross-table validation hook run against the staged batch before publication. |
+| `ILocalizationService` / `LocalizationService` | Dictionary lookup with `Get(key)` and `Format(key, args)` (invariant culture), `"en"` fallback, persistence (`hcgf.loc.lang`), and `LanguageChangedEvent`. |
+| `IRemoteConfigService` / `RemoteConfigService` | Typed lookups (`GetString`, `GetInt`, `GetFloat`, `GetBool`) with defaults over staged overrides (`RemoteValues` in `HCGF.Config.Remote`). |
 
 ```csharp
-// Register a JSON or Luban binary table in ConfigureGame()
+// Register a table in ConfigureGame()
 builder.RegisterConfig("Config/levels", asset => JsonUtility.FromJson<LevelTable>(asset.text));
 
-// Read a remote A/B parameter
-float cd = _remoteConfig.GetFloat("ads.interstitial_cd", 45f);
+// Read after boot
+var levels = _config.Get<LevelTable>();
+var cooldown = _remoteConfig.GetFloat("ads.interstitial_cd", 45f);
+var title = _localization.Format("ui.level_title", 3);
 ```
 
-## Remote parameters only
+## Rules
 
-Install `RemoteConfigInstaller` alone to skip local services. Run `python3 Tools/verification/verify_creation.py --case remote-only` to check the generated game. Use `python3 Tools/verification/verify_combinations.py --case iaa --case local-config` to check physical trimming in both directions. See [JSON and Excel](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/CONFIG_PIPELINE.md).
+- Register each config table type once before loading starts; loading freezes registration. Call `ConfigService.Replace<T>` only before the first load to override a registration intentionally.
+- Never call `LoadAllAsync` concurrently (throws `InvalidOperationException`). On failure or cancellation, the previous complete generation remains active and every loaded `AssetLease<TextAsset>` is released.
+- In `IConfigReferenceValidator.ValidateReferences(resolve)`, use `resolve` synchronously against the staged batch only; never retain the delegate or read the previous generation.
+- Return immutable table objects or defensive copies from parsers; `ConfigService` does not deep-clone parser outputs.
+- Always supply safe defaults to `IRemoteConfigService` getters. Non-finite floats (`NaN`, `Infinity`) return the default, and `ApplyOverrides` rejects blank keys without partially mutating existing values.
+- Never assume `RemoteConfigService.IsFetched == true` means a network fetch succeeded unless you supplied a real provider.
+
+## Tests
+
+- [ConfigBoundaryTests.cs](../../Tests/Editor/ConfigBoundaryTests.cs): local table independence from remote failures, remote-only setup without automatic fetch, atomic batch rollback and lease release, registration freeze, and remote validation/fallback.
+- [FrameworkEditModeTests.cs](../../Tests/Editor/FrameworkEditModeTests.cs): `RemoteConfigService` typed conversions and `LocalizationService` fallback and `LanguageChangedEvent`.

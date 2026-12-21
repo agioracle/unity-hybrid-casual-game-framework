@@ -1,83 +1,102 @@
-# From a clean checkout to the first playable change
+# Quickstart
 
 [简体中文](QUICKSTART.zh-CN.md)
 
-**To play the example**, open [Samples](../Samples/README.md) directly.
+Get from a clean HCGF checkout to a working game, verify a live data edit, run the generated PlayMode test, and sync a platform project. Written for Unity developers new to HCGF and coding agents initializing a game.
 
-In 2.3, **Local services** defaults to tables and localization. For ads alone choose Advertising. For a no-ads purchase add In-app purchases and Permanent entitlements. The upgrade command below selects both.
+To explore a complete reference game without creating a project, open [Samples](../Samples/README.md) directly in Unity **2022.3.62f3** and leave the framework root uninitialized.
 
-**To create a game**, use a separate copy of the framework. Initialization replaces starter files and removes unselected kits in that copy.
+## Key terms
 
-Before initialization, `Assets/Game` contains only the camera scene `Scenes/Boot.unity` and Unity metadata. Play shows no game UI yet. After creation and compilation, reopen Boot and press Play.
+- **Framework root**: an uninitialized checkout containing `Tools/creation/host-seed.json` and the creation wizard, with no `game-profile.json`. `Assets/Game` holds only a camera-only `Scenes/Boot.unity` and `.meta` files.
+- **Main game**: an initialized copy with `game-profile.json` (`platform: "Shared"`) and `game-platforms.json`. Edit all shared code, assets, and tables here.
+- **Target copy**: a per-platform Unity project under `IsolatedProjects/Profiles/<target>` marked by `.hcgf-profile.json`. Holds target-only SDKs and local build outputs.
+- **Kit**: an optional feature module under `Assets/Template/Modules/<Kit>`.
 
-## 1. Prepare the working copy
+## 1. Prepare a working copy
 
-1. Check out a fresh copy with Git LFS. Keep hidden files, `LICENSE`, Unity metadata, Packages, Sources and Tools. Exclude Library, Temp, logs and existing isolated projects. Save a clean revision before initialization.
-2. Install Unity **2022.3.62f3** and the build modules for your targets. For the simplest setup, use JSON and Python 3.9 or later. If Unity cannot find Python, set `HCGF_PYTHON` to the interpreter path before you start Unity. Only Excel users need the [Excel tools](CONFIG_PIPELINE.md).
-3. Open the folder that contains `Assets`, `Packages` and `ProjectSettings`. Wait for compilation to finish. If you find `.hcgf-profile.json`, return to the main game for shared edits. If you find `game-profile.json`, skip initialization.
+1. Copy or clone the framework into a separate directory with Git LFS enabled. Keep hidden files, `LICENSE`, Unity `.meta` files, `Packages/`, `Sources/`, and `Tools/`. Exclude `Library/`, `Temp/`, logs, and `IsolatedProjects/`.
+2. Install Unity **2022.3.62f3** and the build support modules for your target platforms.
+3. Install Python 3.9 or later (used by the creation, config, and sync tools). If Unity cannot find Python, set the `HCGF_PYTHON` environment variable to the interpreter path before starting Unity. Excel/Luban users also need `openpyxl==3.1.5` and `.NET 10` (`HCGF_DOTNET`); see [CONFIG_PIPELINE.md](CONFIG_PIPELINE.md).
+4. Commit a clean revision before initialization so you can inspect generated changes.
 
-## 2. Initialize once
+## 2. Create a game (initialize once)
 
-Choose **one** method. Both methods change the current copy.
+Initialization updates the current copy in place, replaces starter files, removes unselected kits from `Assets/Template/Modules/`, and caches verified kit sources under `Tools/creation/offline/`. Choose **one** method.
 
-### Unity Editor
+### Option A: Unity Editor wizard
 
-Open **HCGF → Create Game**.
+Open the copy in Unity, wait for compilation, and open **HCGF → Create Game**.
 
-1. **Project** — Set display name `Orbit` and a permanent lower-case save ID such as `com.studio.orbit`. Replace the example with your own ID. Leave targets unchecked for now. Click **Next**.
-2. **Features** — Keep JSON. Leave Remote Config unchecked for local tables alone. Expand **Included framework** to inspect built-ins. Select nothing extra for a basic game. For the later ad upgrade example, choose Advertising now. Check **Required by** under **Automatic dependencies** to see why each extra capability is included. Click **Preview**.
-3. **Review** — Check the output path, inferred modules, kits and simulation warnings. Click **Initialize project**. Wait for reimport. If inputs changed, preview again.
+1. **1 / 3    Project** — Set **Display name** (1–80 characters, e.g. `Orbit`) and **Game ID** (permanent lowercase save ID, e.g. `com.studio.orbit`). Leave **Target Platforms** unchecked for now or select targets to create immediately. Click **Next**.
+2. **2 / 3    Features** — Keep **Configuration** set to `JSON` and **Local services** set to `Tables And Localization`. Expand **Included framework** to inspect built-in modules. Check optional modules you need (see [MODULES.md](MODULES.md)); **Automatic dependencies** shows any extra modules required and why. Click **Preview**.
+3. **3 / 3    Review** — Check the output path, **Local services**, **Platform copies**, **Your selection**, **Automatic dependencies**, **Shared template folders**, and simulation warnings. Click **Initialize project** and wait for Unity to recompile.
 
-### Command line
+### Option B: Command line
 
-Close Unity. Run the first command from the **game copy root**. Check the plan before you run the second command. The second command calculates the plan again. For ads, append `--module ads` to both commands. For Android and WeChat copies, append `--platform Android --platform WeChat` to both commands.
+Close Unity first (the CLI refuses to run while `Temp/UnityLockfile` exists). Run from the game copy root:
 
 ```sh
 python3 Tools/create_game.py --id com.studio.orbit --name Orbit --config json --preview
 python3 Tools/create_game.py --id com.studio.orbit --name Orbit --config json
 ```
 
-### Check the result
+Append `--module <id>` for optional modules (for example `--module ads`) and `--platform <target>` (`Android`, `iOS`, `WeChat`, `Douyin`) to sync target copies immediately.
 
-Expect `game-profile.json` with `platform: Shared`, `game-platforms.json` and local backups under `.hcgf/`. Both settings presets receive the game ID and the same newly generated integrity salt. Retain the identity and salt across updates. If a target failed after creation, retry synchronization only.
+### What initialization writes
 
-Initialization trims kits required by Samples. Use the original uninitialized checkout for the reference game and full kit documentation. Pass the main game to the upgrade tool, never a platform copy.
+- `game-profile.json` (`platform: "Shared"`) and `game-platforms.json`.
+- Generated startup code, `SelectionInstaller.cs`, `StarterPlayTests.cs`, and exported config data (for `json` or `excel`).
+- `gameId` and a newly generated 64-character hex `integritySalt` in both `Assets/Settings/FrameworkSettings_App.asset` and `Assets/Settings/FrameworkSettings_MiniGame.asset`.
+- Backups of replaced host files under `.hcgf/` and verified kit sources under `Tools/creation/offline/`.
 
-## 3. Prove your game reads its own data
+## 3. Make your first visible change and run tests
 
-Open `Assets/Game/Scenes/Boot.unity` and press Play. With the default JSON settings, expect the product name and a translated ready message. Stop Play.
-
-The translation exercise below requires JSON and localization. **Localization Only** reads `startup.ready` directly. **Tables Only** and **None** display `Framework ready`. For a JSON game with tables only, add **Localization** in **Manage Modules** before testing translations. See [local services](INTRODUCTION.md).
-
-In JSON mode open `Sources/ConfigSource/JSON/Localization/loc_en.json` and `loc_zh.json`. Change the `value` of `startup.ready` in both files to a recognizable test string. Keep `settings.json` pointing to that key. Use **HCGF → Config → Export Configs**, then **Validate Configs**, or run the two commands below. Reopen Boot. The new text should appear after restart.
+1. Open `Assets/Game/Scenes/Boot.unity` and press **Play**. With JSON and Localization enabled, the startup view shows your product name and `Framework ready`. Stop Play.
+2. Edit `Sources/ConfigSource/JSON/Localization/loc_en.json` and `Sources/ConfigSource/JSON/Localization/loc_zh.json`. Change the `value` of `startup.ready` in both files (keep `Sources/ConfigSource/JSON/settings.json` pointing to `startup.ready`).
+3. Export and validate using **HCGF → Config → Export Configs** then **HCGF → Config → Validate Configs**, or run from the main game root:
 
 ```sh
 python3 Sources/ConfigSource/export_configs.py
 python3 Sources/ConfigSource/export_configs.py --check
 ```
 
-Run `StarterPlayTests.BootInteractAndReload` in the Unity Test Runner PlayMode tab. Check the visible text yourself as the default assertion checks the product name. Next build the [score screen](FEATURE_COOKBOOK.md).
+4. Reopen `Assets/Game/Scenes/Boot.unity` and press **Play**. Your updated text appears.
+5. Open **Window → General → Test Runner**, switch to the **PlayMode** tab, and run `StarterPlayTests.BootInteractAndReload`. It boots the scene twice, checks that `StartupView` displays `Application.productName`, resolves registered services, and verifies clean shutdown.
 
-## 4. Add a platform
+> Note: The translation edit above requires JSON (or Excel) with Localization enabled. `Tables Only` and `None` display `Framework ready` directly. To add Localization to a `Tables Only` game, use **HCGF → Manage Modules**.
 
-Close target editors. In the game main project choose **HCGF → Sync to Target Platforms**, select a target and click **Sync All**. Use **Open** on the successful row. Alternatively run the following from the main game.
+## 4. Add a target platform copy
+
+Close any open target Editor before syncing.
+
+### Unity Editor
+
+In the main game, open **HCGF → Sync to Target Platforms**, check a target (for example `Android`), and click **Sync All**. When the row succeeds, click **Open** (or **Reveal**).
+
+### Command line
+
+Run from the main game root:
 
 ```sh
 python3 Tools/sync_profiles.py --add Android
 python3 Tools/sync_profiles.py
 ```
 
-Inspect `IsolatedProjects/Profiles/Android` and `.hcgf/last-sync.json`. After a second sync with no changes, updated and removed counts should be zero. For SDKs see [platform delivery](PLATFORM_SDK_AND_RELEASE.md).
+Inspect `IsolatedProjects/Profiles/Android` and `.hcgf/last-sync.json`. Running a second sync with no edits reports `0 updated · 0 removed`. Opening the target copy automatically applies its Unity build target and platform settings.
 
-To add capabilities after initialization, open **HCGF → Manage Modules** in the main game. See [incremental installation](INTRODUCTION.md).
+## 5. Next steps
 
-## 5. Optional ad game upgrade
+- Build a complete feature (model, view, presenter, tests): [FEATURE_COOKBOOK.md](FEATURE_COOKBOOK.md).
+- Browse all modules, add modules later with **HCGF → Manage Modules**, or upgrade an ad-only game to hybrid: [MODULES.md](MODULES.md).
+- Understand workspaces, assemblies, and file placement: [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md).
+- Configure WeChat, Douyin, Android, or iOS SDKs and release gates: [PLATFORM_SDK_AND_RELEASE.md](PLATFORM_SDK_AND_RELEASE.md).
+- Recover an interrupted creation or sync: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
-Use the **uninitialized framework checkout of the same generator version** beside a closed game folder `Orbit` with ads and no account. The first command lists changes. The second writes a new sibling folder which must not exist. Omit `--cloud` on both for purchases without cloud progress.
+## Rules
 
-```sh
-python3 Tools/upgrade_game.py ../Orbit --cloud
-python3 Tools/upgrade_game.py ../Orbit --cloud --output ../OrbitHybrid
-```
-
-Review custom wiring conflicts manually. The copy includes the standard Unity inputs, Sources, profiles, Tools and selected root files. Carry over custom top-level material separately. Rebuild platform copies and check old saves, ownership and recovery before enabling purchases. [Recovery guide](TROUBLESHOOTING_AND_QA.md).
+- Always initialize a separate copy, never the framework checkout you use for `Samples/` or framework maintenance, because initialization removes unselected kits from `Assets/Template/Modules/`.
+- Never rerun `create_game.py` on an already initialized game; use **HCGF → Manage Modules** or `Tools/manage_modules.py` to add modules.
+- Preserve `gameId` and `integritySalt` across releases; changing them invalidates existing player saves.
+- Commit `Tools/creation/offline/` with your main game so **Manage Modules** can install additional kits offline.
+- Never edit shared game code inside `IsolatedProjects/Profiles/<target>`; edit in the main game and resync.

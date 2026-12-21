@@ -3,31 +3,56 @@ name: hcgf-feature-scaffold
 description: Build or extend an HCGF game feature, presenter, gameplay state or reward flow in an initialized game or Samples. Use for 新增玩法、界面、状态、任务或奖励 and tracing DI or UI wiring.
 ---
 
-# Deliver a vertical feature
+# Build or extend a vertical feature
 
-Read [project rules](../../../AGENTS.md) and [the score walkthrough](../../../Docs/FEATURE_COOKBOOK.md). Resolve paths relative to the active Unity project.
+Read [AGENTS.md](../../../AGENTS.md), [FEATURE_COOKBOOK.md](../../../Docs/FEATURE_COOKBOOK.md) and [ARCHITECTURE.md](../../../Docs/ARCHITECTURE.md). Resolve all paths relative to the active Unity project.
 
-## Choose the owner
+## When to use
 
-- Inspect `game-profile.json`, `.hcgf-profile.json`, asmdefs and GameLifetimeScope. Target copies receive shared edits through sync. For a demonstration use `Samples/Assets/Game`. Leave the uninitialized root unchanged unless the task explicitly changes the starter.
-- Name the user action, success state, rejection path and lifetime. Find a comparable feature in the same game. The generated game has Startup. The clean host keeps only the camera scene and metadata. Edit shared starter templates under `Tools/creation/templates/Game/`. The sample includes Home, Gameplay, Result, Shop, HeroUpgrade and LiveOps.
-- Game.Features includes Audio and HTTP services and references Utility AI and Rewind. Debug is optional even with accounts, cloud saves or purchases.
-- Local tables and Advertising do not enable Remote Config. Select `remote` independently for feature flags.
-- In 2.3, select toast and flying separately. Ads keep the reward ledger without a permanent grant writer. For a no-ads product select iap and entitlements. Only cloud adds synchronization. Keep the existing monetization save key and history guards. Generated stores provide test_credit in the Editor and development builds. The independent sample store demonstrates remove_ads.
-- Check actual service installation and readiness. A selected assembly can contain inactive services. For missing optional modules use **HCGF → Manage Modules** in the main game. Review conflicts and dependencies, verify Boot, then sync closed targets. Never rerun Create Game to add a feature.
+Use this procedure when adding a gameplay feature, UI screen/presenter, state machine state, saveable model, quest/check-in flow or reward grant in an initialized game or `Samples/`.
 
-## Make one path work end to end
+## Steps
 
-1. Place rules and data in `Assets/Game/Features/<Name>/Scripts/`. Extract only genuinely shared contracts into Game.Core. Check asmdef references in both directions before adding one. Use an existing domain service for routine actions. Avoid a second state machine for a popup.
-2. For persistence register a unique SaveKey, initialize after load, mutate DTOs and expose read-only projections. For a claim prepare the flag, cost, quest changes and reward in one SaveBatch with a stable claim ID. Inspect every commit. On PendingRecovery retain the original operation and recover before accepting a repeat.
-3. For a screen, derive a passive view from `ViewBase`. Attach the concrete component to a nested Canvas with CanvasGroup and GraphicRaycaster. Assign the serialized controls and keep them inside the safe area. Bind inputs in OnBind with Bindings and observations in OnOpenAsync with OpenBindings. Capture OpenToken before awaiting. Keep operations with observed commercial effects owned by the service.
-4. Check the asset path. The starter's LocalAssets has a specific startup guard. Add a reachable address and prefab reference as in the walkthrough. In Samples update the serialized catalog. For YooAsset check collector address and lease lifetime. Keep GUIDs paired.
-5. In the composition root register services, presenters or states before use. Annotate injected parameterized constructors directly for IL2CPP. Use typed window arguments. Schedule lifecycle transitions with DeferStateChange. Keep the existing entry and Boot scene unless replacing the flow deliberately.
+### 1. Identify workspace, modules and boundaries
 
-## Prove it
+1. Inspect `game-profile.json`, `.hcgf-profile.json`, `Packages/manifest.json`, asmdefs and `GameLifetimeScope.cs`:
+   - Edit shared code in the **initialized main game** (never in a synced target copy).
+   - For framework demonstrations, work in `Samples/Assets/Game`.
+   - Leave the clean host root untouched unless explicitly modifying starter templates under `Tools/creation/templates/Game/`.
+2. Check actual installers in `GameLifetimeScope` / `SelectionInstaller` before injecting optional services (see [MODULES.md](../../../Docs/MODULES.md)):
+   - `Game.Features` has `HCGF.Audio`, `HCGF.Network`, `HCGF.UtilityAI` and `HCGF.Rewind` available.
+   - `toast` and `flying`, `checkin` and `quests`, `tables` and `localization`, and `remote` are all independently selectable.
+   - `ads` provides the rewarded-ad ledger without `IEntitlementWriter`; permanent products like Remove Ads require `iap` (which requires `account`) plus `entitlements`. `debug` is always optional.
+   - To add a missing optional module in an initialized main game, use **HCGF → Manage Modules** (preview conflicts, verify Boot, then sync closed targets). Never rerun **HCGF → Create Game**.
+3. Define the user action, success state, rejection path and lifetime. Match existing patterns in the same project (`Startup` in generated games; `Home`, `Gameplay`, `Result`, `Shop`, `HeroUpgrade`, `LiveOps` in `Samples/`).
 
-Run focused EditMode tests for valid and invalid input. Exercise Boot, open, close, reopen, rapid repeat input and cancellation in PlayMode. If the first screen changes, update its assertion. Keep the second load and wait for shutdown to finish.
+### 2. Implement the vertical slice
 
-Use ResetProgress with the captured scope and epoch for progress resets. Leave SaveSettings.importUnscopedGuestSaves disabled for normal startup, snapshot schema upgrades and guest-to-account migration. For persistent changes, restart the game. Check the exact balance, owner and claim count. Test write failures and replay. Run asset validation.
+1. **Domain & assembly structure**: place feature logic in `Assets/Game/Features/<Name>/Scripts/` and prefabs in `Prefabs/`. Put only genuinely shared contracts in `Game.Core`. Check asmdef references in both directions to avoid cycles. Use direct service calls for routine actions; do not create a second state machine for a popup.
+2. **Persistence & atomic claims**: register each `SaveableModel<TData>` via `RegisterSaveable` with a unique `SaveKey` and expose read-only R3 projections. For coupled claims, costs, quest progress and rewards, prepare all mutations in one `SaveBatch` with a stable business claim ID and inspect `OperationResult` / `SaveCommitResult`. On `PendingRecovery`, retain the original operation and recover before accepting repeats.
+3. **Passive view & presenter**: derive views from `ViewBase` on a root with `Canvas`, `GraphicRaycaster` and `CanvasGroup` inside the safe area. Bind UI inputs once in `OnBind` (`Bindings`) and model subscriptions in `OnOpenAsync` (`OpenBindings`). Capture `OpenToken` before the first `await` and re-check before touching the view. Keep commercial settlement owned by the service, not the presenter.
+4. **Asset address & prefabs**: register the prefab address in the active loader (`LocalAssets` in starter games, serialized catalog in `Samples/`, or YooAsset collector address). Preserve `.meta` GUID pairs and release leases deterministically.
+5. **DI & lifecycle wiring**: register services, presenters and states in `ConfigureGame` (keep `Configure` sealed). Annotate every DI-resolved parameterized constructor directly with `[UnityEngine.Scripting.Preserve]` or `[VContainer.Inject]` for IL2CPP stripping. Use typed window arguments and `DeferStateChange` inside state entry/exit.
 
-For sample work run `python3 Tools/verification/verify_sample.py` from the clean repository. For starter changes review affected seed hashes and run `python3 Tools/verification/verify_creation.py --case host --case standard --case modules`. For in-place creation, run `python3 Tools/verification/verify_creation.py --release-zip /path/to/release.zip` on a trusted candidate ZIP. Check the archive hash and all seven cases, including the default game without a Modules folder. If public contracts change follow [QA](../../../Docs/TROUBLESHOOTING_AND_QA.md). Report the working project, registration and address, tests, manual prefab work still needed and unverified targets.
+### 3. Verify and run regressions
+
+1. Run focused EditMode tests covering valid actions, rejected actions, write failures and replay.
+2. Run PlayMode tests covering Boot, open/close/reopen, rapid repeat input, cancellation, persistence across restart and awaited shutdown.
+   - Use `ResetProgress` with the captured scope and epoch for progress resets.
+   - Keep `SaveSettings.importUnscopedGuestSaves` disabled for normal startup, schema upgrades and guest-to-account migration.
+3. Run **HCGF → Validate Mini-Game Assets** and fix any DI, address or release errors.
+4. Run framework runners when working in the clean framework repo (see [TESTING.md](../../../Docs/TESTING.md)):
+   ```sh
+   # Sample changes
+   python3 Tools/verification/verify_sample.py
+
+   # Starter template changes (also review affected hashes in Tools/creation/host-seed.json)
+   python3 Tools/verification/verify_creation.py --case host --case standard --case modules
+
+   # In-place creation check on a trusted candidate release ZIP (runs all archive cases)
+   python3 Tools/verification/verify_creation.py --release-zip /path/to/release.zip
+   ```
+
+## Evidence to report
+
+Report: active project, files and DI/address registrations changed, EditMode/PlayMode test counts and failures, asset validation result, any manual prefab wiring still needed, and unverified targets.

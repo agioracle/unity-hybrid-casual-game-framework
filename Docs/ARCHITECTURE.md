@@ -1,70 +1,132 @@
-# How the game starts, commits and stops
+# Architecture
 
 [简体中文](ARCHITECTURE.zh-CN.md)
 
-The composition root selects the services. Each feature receives the interfaces it needs through its constructor. See the [starter scope](../Tools/creation/templates/Game/Bootstrap/GameLifetimeScope.cs) for a minimal game. See the [sample scope](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) for navigation, simulations and kit registration.
+This guide explains how an HCGF game composes services, boots, handles player actions, persists data, recovers purchases, and shuts down. Read it before adding features, custom boot steps, save models, or commerce flows.
 
-The [2.3 module plan](MODULES_23.md) describes stages, compatibility and verification.
+## Composition root and DI
 
-## Composition and lifetime
+HCGF uses VContainer as its dependency injection (DI) container. A single root `LifetimeScope` lives in `Assets/Game/Scenes/Boot.unity` (the only enabled build scene) and persists across gameplay scenes via `DontDestroyOnLoad`.
 
-`MinimalFrameworkLifetimeScope` in `HCGF.Bootstrap` is the explicit composition option. `FrameworkLifetimeScope` and `FrameworkSettings` require the `HCGF.Bootstrap.Preset` assembly. The starter registers base services in `InstallFrameworkModules`. Its `ConfigureGame` override calls `InstallSelection` to register the resolved services. This includes Audio and HTTP even with an empty feature selection. Utility AI and Rewind require assembly references only. Do not infer availability from preset defaults. When trimming physically, remove preset-dependent editor, test and sample consumers too.
+Two base scopes are available:
 
-Override `ConfigureGame`. Register one `IGameEntry` and install the dependencies before you use each service. Use VContainer for root services, models, boot steps, states and presenters. Keep the builder and resolver in the composition root. For deferred creation, use a typed factory or registry.
-
-Apply `[UnityEngine.Scripting.Preserve]` or `[VContainer.Inject]` directly to each parameterized constructor that DI calls. If you annotate only the class, Unity can strip the constructor.
-
-## Boot sequence
-
-[BootPipeline](../Packages/com.hcgf.framework/Runtime/Bootstrap/BootPipeline.cs) validates step identity, description and positive finite weight, then executes in ascending Order. Ties keep registration order. Only installed steps participate.
-
-| Order | Responsibility |
-|---|---|
-| 0 | Initialize the platform. |
-| 1 | Run `AdsBootStep` and `SafeAreaBootStep` in registration order when present. |
-| 10 | Initialize the player session. |
-| 20 | `AccountBindingBootStep` restores the saved account binding when present. |
-| 100 | Initialize the selected asset backend. |
-| 199, 200 | In generated games `GameConfigBootStep` binds selected local services at 199. Only tables need `LocalConfigBootStep` at 200. None skips both steps. |
-| 201 | RemoteConfigBootStep runs only for an explicit required fetch. Retries apply to this step alone. |
-| 300 | SaveBootStep loads the active owner's snapshot. |
-| 400, 401 | In the local simulation, sign in to the test account at `BootOrder.Services` and recover test orders at the next step. |
-| 1000 | Use `BootOrder.Game` for game-specific steps. |
-
-Report incremental progress through the provided progress object. Make retries safe before enabling Retryable. `BootProgressEvent(1f, "Ready")` precedes the call to `IGameEntry.OnBootCompletedAsync`. Wait for `GameEntryCompletedEvent` or the actual window before asserting readiness. Inspect `BootFailedEvent` for the failing phase. Treat cancellation separately.
-
-## A player action crosses three boundaries
-
-1. **Input.** The View exposes controls. The Presenter binds permanent listeners once and creates subscriptions each time the window opens. It sends user actions to a domain service. Use game interfaces or registered states for navigation. During Enter or Exit, never wait for a transition behind the current one in the queue.
-2. **Decision.** Validate owner, loaded state, configuration and a stable operation ID. For ordinary local changes call `Mutate`. For linked changes use `ISaveService.BeginBatch()` and `batch.Edit(model)` to edit detached drafts. Prepare all costs, claims, quest progress and grants before a single `Commit(batch)`. Discard the draft on validation failure.
-3. **Observation.** Publish struct events and update read-only R3 projections after commitment. An animation or subscriber failure cannot undo a grant. Keep required grants out of listeners. Use direct service calls for ordinary actions, CommandHistory for actual undo and AsyncCommandQueue for serial presentation.
-
-## Durability and recovery
-
-Give each `SaveableModel<TData>` a globally unique non-empty SaveKey and a serializable DTO. Register through `RegisterSaveable<TModel>()`. DTOs own state. The default JsonUtility serializer needs supported fields and serializable nested types. Keep mutable collections private. Do not call legacy Load, Save or Reset on registered models.
-
-[SnapshotJournal](../Packages/com.hcgf.framework/Runtime/Save/SnapshotJournal.cs) uses A/B snapshots. Read the result of every save and operation. Preserve the commit ID when durability is uncertain.
-
-| SaveCommitStatus | OperationStatus | Decision |
+| Base scope | Assembly | When to use |
 |---|---|---|
-| Committed | Completed | Show the committed outcome once. |
-| NotCommitted | Rejected | Do not grant. Check CapacityExceeded, validation and storage. |
-| Indeterminate | PendingRecovery | Retain evidence, block duplicate dispatch and recover via the owning service. For local saves inspect `RecoveryRequired` and `RecoverPending()`. |
+| `FrameworkLifetimeScope` | `HCGF.Bootstrap.Preset` | Standard games. Loads a `FrameworkSettings` asset (with optional `PlatformSettingsOverride`) and installs default framework modules. |
+| `MinimalFrameworkLifetimeScope` | `HCGF.Bootstrap` | Minimal or physically trimmed builds. Installs only `CoreInstaller` and `BootPipeline`; the game explicitly registers every optional module. |
 
-Dirty saves run periodically and on pause/quit. Never rely on a last asynchronous OS callback. Keep unknown module records across removal and reinstall. Migrate schema, reset and sync policy explicitly. Pass the captured scope and epoch to `ResetProgress`. A progress reset must preserve purchase, migration and authority evidence.
+`MinimalFrameworkLifetimeScope.Configure(IContainerBuilder)` is `sealed` and runs in a fixed order:
 
-New save scopes ignore unscoped keys by default. For a verified one-time guest import, set `importUnscopedGuestSaves` in code on the active `SaveSettings` before the first load. This flag does not control snapshot schema upgrades or guest-to-account migration. See [import and reset](../Packages/com.hcgf.framework/Runtime/Save/README.md).
+1. Installs `CoreInstaller` and registers `BootConfiguration`.
+2. Calls `InstallFrameworkModules(builder)` (base framework services).
+3. Calls `ConfigureGame(builder)` (game-specific services, models, states, windows, and `IGameEntry`).
+4. Runs `builder.ValidateModules()` and verifies that an `IGameEntry` is registered.
+5. Registers `BootPipeline` as the VContainer `IAsyncStartable` entry point and adds the `"hcgf.boot"` shutdown step (order `1100`).
+
+In a generated starter (`Assets/Game/Bootstrap/GameLifetimeScope.cs`, created from `Tools/creation/templates/Game/Bootstrap/GameLifetimeScope.cs`), `InstallFrameworkModules` registers Platform, Session, Save, Assets, UI, and `SafeAreaBootStep`. `ConfigureGame` calls `InstallSelection(builder)` to install resolved modules from `game-profile.json`—including `AudioInstaller` and `NetworkInstaller`, which are always included even when no optional feature modules are selected. See the [sample scope](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) for a full game wiring kits, states, and simulations, and [Modules](MODULES.md) for the module catalog.
+
+### Composition rules
+
+- **Override `ConfigureGame`; keep `Configure` sealed.** Register exactly one `IGameEntry`.
+- **Keep `IContainerBuilder` and `IObjectResolver` inside the composition root.** Use typed factories or registries for deferred creation.
+- **Annotate every DI-resolved parameterized constructor** directly with `[UnityEngine.Scripting.Preserve]` or `[VContainer.Inject]`. Annotating only the class can allow IL2CPP stripping to remove the constructor.
+- **Do not assume preset defaults exist.** Check actual installers before injecting optional services. When physically trimming `HCGF.Bootstrap.Preset`, remove preset-dependent editor, test, and sample consumers too.
+
+## Boot pipeline
+
+[BootPipeline](../Packages/com.hcgf.framework/Runtime/Bootstrap/BootPipeline.cs) validates every registered `IBootStep` (non-empty `Description`, no duplicate instances, finite positive `Weight` without total overflow) and executes them sequentially in ascending `Order`. Steps with equal `Order` run in registration order. Only installed steps participate.
+
+| Order | Anchor | Step | Responsibility |
+|---:|---|---|---|
+| `0` | `BootOrder.Platform` | `PlatformBootStep` | Initializes the active `IPlatformService`. |
+| `1` | `BootOrder.Platform + 1` | `AdsBootStep`, `SafeAreaBootStep` | Initializes ads and binds platform safe area (in registration order when installed). |
+| `10` | `BootOrder.Platform + 10` | `SessionBootStep` | Initializes the player session (`IPlayerSession`). |
+| `20` | `BootOrder.Platform + 20` | `AccountBindingBootStep` | Restores saved account binding when account migration is installed. |
+| `100` | `BootOrder.Assets` | `AssetsBootStep` | Initializes the active `IAssetService` backend. |
+| `199` | `BootOrder.Config - 1` | `GameConfigBootStep` | Registers game tables into `IConfigService` and translations into `ILocalizationService` (generated games with tables/localization). |
+| `200` | `BootOrder.Config` | `LocalConfigBootStep` / `ConfigBootStep` | Loads registered local config tables. Skipped when config mode is `none`. |
+| `201` | `BootOrder.Config + 1` | `RemoteConfigBootStep` | Opt-in required remote config fetch (`Retryable = true`). |
+| `300` | `BootOrder.Save` | `SaveBootStep` | Loads the active owner's save snapshot. |
+| `400` | `BootOrder.Services` | `DevelopmentLogin` | Signs into the local test account (development simulation only). |
+| `401` | `BootOrder.Services + 1` | `StoreRecovery` | Recovers pending test orders (development simulation only). |
+| `1000` | `BootOrder.Game` | Game steps | Anchor for game-specific boot steps. |
+
+### Retries, progress and completion
+
+- Steps report incremental `0..1` progress through the supplied `IProgress<float>`, which `BootPipeline` maps into weighted `BootProgressEvent(progress, description)` publications.
+- Only steps with `Retryable == true` are retried, using linear backoff (`RetryDelaySeconds * attempt`) up to `BootSettings.MaxStepRetries` (defaults: `2` retries, `1f` second delay). Make a step idempotent before setting `Retryable = true`.
+- `BootProgressEvent(1f, "Ready")` is published **before** `IGameEntry.OnBootCompletedAsync(ct)` runs. Wait for `GameEntryCompletedEvent`—or the opened first window—before asserting the game is ready.
+- If a step exhausts retries or `IGameEntry` throws, `BootPipeline` publishes `BootFailedEvent(step, exception)` and rethrows. `OperationCanceledException` is rethrown directly without publishing `BootFailedEvent`.
+
+## Player action flow
+
+Every player action crosses four boundaries: **Input → Decision → Commit → Observation**.
+
+1. **Input (UI & states).** `ViewBase` is passive: it exposes UI controls and render methods, with no business logic or recursive DI injection into prefab children. `Presenter<TView>` (or `Presenter<TView, TArgs>` for typed arguments) binds view inputs once in `OnBind()` via `Bindings` (disposed with the presenter) and subscribes to model projections in `OnOpenAsync` via `OpenBindings` (cleared on close). Always capture `var token = OpenToken` before the first `await` and check it before touching `View`. For macro flow, use `IGameStateMachine` (`IState`, `IPayloadState<TPayload>`, `ITickableState`); inside `EnterAsync` or `ExitAsync`, call `DeferStateChange` instead of `ChangeStateAsync` to avoid self-deadlock.
+2. **Decision.** Domain services validate the active owner, loaded state, config, and a stable business operation ID. Use direct service calls for routine actions. Use `CommandHistory` only for reversible undo, `AsyncCommandQueue` for serialized presentation effects, and `ICommandBus` only when you need interceptors.
+3. **Commit.** Call `SaveableModel<TData>.Mutate` for ordinary single-model local changes. For linked changes (e.g., spending currency, marking a claim, updating quest progress, and granting a reward), open a synchronous detached draft with `ISaveService.BeginBatch()`, edit each model via `batch.Edit(model)`, and commit atomically with `ISaveService.Commit(batch)`. Never `await` or perform external side effects while preparing a batch; discard the batch on validation failure.
+4. **Observation.** Publish zero-allocation `struct` events via `IEventBus` and update read-only R3 projections **after** the commit succeeds. Keep mandatory grants out of event listeners—a subscriber or animation failure must never undo or drop a committed grant.
+
+## Persistence and commit results
+
+A **save scope** (`SaveScope`) uniquely namespaces storage by game ID, platform ID, and owner identity. [SnapshotJournal](../Packages/com.hcgf.framework/Runtime/Save/SnapshotJournal.cs) persists HMAC-signed A/B snapshots (`hcgf.snapshot.<storageId>.0` and `.1`) per scope.
+
+Each persistent model inherits `SaveableModel<TData>` (`TData : class, new()`):
+
+- Give it a globally unique, non-empty `SaveKey` and a `[Serializable]` DTO compatible with `JsonUtilitySerializer` (or your custom `ISerializer`). Keep mutable collections private.
+- Register it via `builder.RegisterSaveable<TModel>()` in the composition root. Never call legacy `Load`, `Save`, or `Reset` on registered models.
+- Configure `ModuleId` (default `"game"`), `SchemaVersion` (default `1`), `ResetPolicy` (default `SaveResetPolicy.Preserve`), and `SyncEligible` (default `true`).
+
+Always inspect every `SaveCommitResult` and `OperationResult`—never discard them:
+
+| `SaveCommitStatus` | `OperationStatus` | Required handling |
+|---|---|---|
+| `Committed` | `Completed` | Present the committed outcome once and proceed. |
+| `NotCommitted` | `Rejected` | Do not grant. Inspect `CapacityExceeded`, validation errors, and storage state. |
+| `Indeterminate` | `PendingRecovery` | Retain `CommitId` / `Receipt`, block duplicate dispatch, and recover through the owning service. For local saves, check `ISaveService.RecoveryRequired`, call `ISaveService.RecoverPending()`, or await `LocalSaveRecoveredEvent.WaitAsync(bus, commitId, ct)`. |
+| — | `Unavailable` | Service is not ready or is disabled (e.g., sales stopped); surface `Reason`. |
+| — | `Cancelled` | End the awaiting UI interaction without retrying or granting. |
+
+### Save lifecycle rules
+
+- Dirty models flush periodically (`SaveSettings.autoSaveInterval`, default `10f` seconds) and on `AppPauseEvent` / `AppQuitEvent`. Never rely on a final asynchronous OS callback to finish a critical write.
+- Unknown module records are preserved across module removal and reinstall. Change schema, reset policy, or sync policy only through explicit migration.
+- Pass the captured `SaveScope` and committed `epoch` to `ISaveService.ResetProgress(scope, epoch)`. Progress resets always preserve purchase ledgers, migration records, and authority evidence.
+- New save scopes ignore legacy unscoped keys by default. For a verified one-time guest import, set `SaveSettings.importUnscopedGuestSaves = true` in code before the first load. See [Save README](../Packages/com.hcgf.framework/Runtime/Save/README.md).
 
 ## Accounts, purchases and cloud progress
 
-Keep accounts and data separate for native apps, WeChat and Douyin. An ad-supported native game can use an offline guest account.
+- **Platform isolation.** Keep accounts and storage separate across native apps, WeChat, and Douyin. Native ad-supported (IAA) games may run with an offline guest; in-app purchases require linked platform account ownership and reconciliation.
+- **Account migration.** Freeze the source scope during import. Resolve destination conflicts explicitly rather than silently overwriting local or remote progress. Persist the server receipt before switching accounts. If an import or abort response is lost, query the server with the original identity.
+- **Purchases (`IPurchaseService`).** Record purchase intent before contacting the store. Verify transactions against the original owner, fulfill each transaction at most once, and confirm with the store only after durable proof is saved.
+- **Sales stop and recovery.** Setting `IPurchaseService.AcceptNewPurchases = false` stops new orders while keeping `RecoverAsync`, historical catalogs (`IPurchaseCatalog.FindHistorical`), and `IPurchaseHistoryGuard` checks active. Record rejections durably before advancing recovery. Never clear transaction IDs to bypass `IPurchaseHistoryGuard`. Closing a window ends presentation only—it never discards an observed ad reward or owned purchase.
+- **Cloud progress sync.** Set `SyncEligible = false` on commercial mirrors. Keep ordinary progress sync scoped and revisioned: stale acknowledgements must not clear newer local changes, CAS conflicts must preserve both sides, and lost responses reconcile by operation ID. See the [reference backend](../Tools/reference_backend/README.md).
 
-Before you enable purchases, link the account on that platform. Freeze the source during import. If the destination already has progress, resolve the conflict explicitly. Save the server receipt before you switch accounts. If the import or abort result remains unknown, query the server with the original identity.
+## Shutdown and threading
 
-Record the purchase intent before you contact the store. Verify the transaction against the original owner. Fulfill each transaction only once. Confirm the transaction only after you store durable proof.
+`IShutdownCoordinator` runs registered `ShutdownStep`s in two phases ordered by descending `Order` (e.g., `hcgf.boot` `1100` → `hcgf.ads` `1030` → `hcgf.authority` `1010` → `hcgf.purchases` / `hcgf.fsm` `1000` → `hcgf.account-session` `960` → `hcgf.popups` / `hcgf.account-migration` `950` → `hcgf.ui` / `hcgf.cloud` `900` → `hcgf.audio` `875` → `hcgf.preload` `850` → `hcgf.pool` `800` → `hcgf.scenes` `700` → `hcgf.save` `650` → `hcgf.session` `600`):
 
-Continue to recover pending orders after sales stop. Save each rejection before you process the next order. Never clear transaction IDs to bypass `IPurchaseHistoryGuard`. Closing the window ends only the presentation.
+1. **Stop:** calls `Stop()` on every step so no producer accepts new work.
+2. **Drain:** awaits `Drain()` in descending order. If a consumer fails to drain, lower-order dependencies stay alive for retry rather than being disposed underneath it.
 
-Use `SyncEligible = false` for commercial mirrors. Keep ordinary progress sync revisioned and scoped. A stale acknowledgement must not clear newer changes. Preserve both sides of a CAS conflict. Reconcile lost responses by operation ID. See [the local protocol](../Tools/reference_backend/README.md).
+Before destroying or replacing a root scope, await `scope.ShutdownAsync(ct)` and inspect any errors before disposing resources.
 
-Before unloading a scope, stop accepting work, await `ShutdownAsync()` and inspect failures before disposing resources. Keep UniTask work on the Unity PlayerLoop. The [frozen contract](../Tools/verification/contracts/api-baseline.json) is 1.0.0, separate from package 0.2.0. Preserve source consumers, adapter obligations and serialized identities. Verify changes using [QA](TROUBLESHOOTING_AND_QA.md).
+Keep all async work on the Unity PlayerLoop using `UniTask` and `CancellationToken`. Never spawn worker threads (`System.Threading.Thread`, `Task.Run`) or block the main thread (`.Wait()`, `.Result`, `.GetAwaiter().GetResult()`). Marshal external SDK callbacks to the main thread before touching Unity or framework state.
+
+## Frozen API contract and static rules
+
+Package `Packages/com.hcgf.framework` is version `0.2.0`, while its [frozen API baseline](../Tools/verification/contracts/api-baseline.json) is `version: 1` (`status: frozen`, contract `1.0.0`). Contract verification protects public/protected APIs, interface SPIs, fixed source consumers, and serialized identities independently of package version.
+
+[ContractCheck.cs](../Tools/verification/contracts/ContractCheck.cs) enforces seven Roslyn semantic rules during contract verification:
+
+| Rule | Scope | Enforced constraint |
+|---|---|---|
+| `HCGF001` | All checked assemblies | No `System.Threading.Thread`, `Task.Run`, `Task.Wait*`, `Task.Result`, or `*.GetAwaiter().GetResult()`. |
+| `HCGF002` | `Game.*`, `HCGF.Template.*` | No direct `YooAsset`, `WeChatWASM`, or `TTSDK` usage; go through HCGF contracts. |
+| `HCGF003` | `Game.*`, `HCGF.Template.*` | No direct `UnityEngine.PlayerPrefs`; use scoped `SaveableModel<TData>`. |
+| `HCGF004` | All checked assemblies | Never discard `OperationResult`, `SaveCommitResult`, or `UniTask` wrapping them (including `_ = ...` or `.Forget()`). |
+| `HCGF005` | All checked assemblies | Never call `IGameStateMachine.ChangeStateAsync` inside `EnterAsync` or `ExitAsync`; use `DeferStateChange`. |
+| `HCGF006` | `Game.*`, `HCGF.Template.*` | Never call legacy `HCGF.Platform.IIapService`; use `IPurchaseService`. |
+| `HCGF007` | All checked assemblies | Never open an `IPresenter<TArgs>` with single-type `OpenAsync<TPresenter>`; use `OpenAsync<TPresenter, TArgs>`. |
+
+See [Testing](TESTING.md) for how to run dependency, sample, and contract verification.

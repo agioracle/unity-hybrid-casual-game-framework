@@ -2,45 +2,85 @@
 
 [English](README.md)
 
-游戏通过 `HCGF.Core.IPurchaseService` 处理购买。处理器不依赖广告、界面或模板套件。纯广告游戏无需安装购买处理器。生产商店验证与订阅续期需要单独接入。
+支持崩溃恢复的单归属内购处理器（`HCGF.Core.IPurchaseService`）及可选的服务端权威操作管线（`AuthoritativeOperations`）。不依赖广告、UI 或模板套件。
 
-Create Game 选择内购会自动添加账号。生成的模拟商店可在编辑器和开发构建中运行。每笔通过验证的 `test_credit` 订单增加一个点数，点数和订单记录在同一个 `SaveBatch` 中提交。`simulation.test_credit` 模型不参与普通云同步。测试 `remove_ads` 还需勾选 Permanent entitlements。停售后仍需验证恢复，发布前替换开发适配器。
+| | |
+|---|---|
+| Assembly | `HCGF.Purchases`（命名空间 `HCGF.Purchases`） |
+| Depends on | `HCGF.Core`, `HCGF.Save`, `UniTask`, `VContainer` |
+| Installed by | `PurchaseInstaller`（Create Game 模块 ID `iap`，依赖 `account`），可选 `AuthoritativeOperationsInstaller` |
 
-## 准备购买
+## 适用场景
 
-1. 安装 Session 和 Save。注册游戏的 `IPurchaseFulfillmentPlanner`。安装 `PurchaseInstaller(catalog, channel, verifier, authority)`。
-2. 核对已认证主体、可恢复的渠道归属关系，以及商品与 SKU 的历史映射。派发前检查履约规划器和持久快照存储。
-3. 调用渠道前保存购买尝试及 `Dispatching` 状态。`QueryAttemptAsync` 必须查询原购买尝试，不得发起新购买。未查到记录仍可能出现延迟扣款。参考渠道通过原子写入拒绝标记来阻止后续扣款。
+任何销售消耗品或永久权益的游戏都应安装 `HCGF.Purchases`。纯广告游戏无需安装此模块。
 
-## 验单与履约
+## 配置与安装
 
-依据可信凭据核对原游戏、平台、商店、环境、主体、购买尝试、商品和版本。仅凭商品 ID、当前登录状态或旧 `IIapService` 回调无法证明归属。
+1. 先安装 Session、Save 与 [`AccountSessionInstaller`](../Cloud/README.zh-CN.md)。
+2. 在 `ConfigureGame` 中注册游戏自己的 `IPurchaseFulfillmentPlanner`。
+3. 安装 `new PurchaseInstaller(catalog, channel, verifier, authority).Install(builder)` — 将 `PurchaseService` 注册为 `IPurchaseService` 与 `IPurchaseReadiness`，并注册 `ShutdownStep`（顺序 `1000`）。当商品使用 `PurchaseFulfillmentMode.Authoritative` 时传入 `authority`（`IPurchaseAuthority`）。
+4. 如需服务端权威扣费或权益刷新，额外安装 `new AuthoritativeOperationsInstaller(transport).Install(builder)`（`ShutdownStep` 顺序 `1010`）。
 
-- 本地履约先持久保存不可变的交易归属关系。在同一个 `SaveBatch` 中提交奖励、逻辑权益与交易账本。提交成功后才能向渠道确认。本地预留记录只能保证单台设备内的唯一性。
-- 跨设备权威模式须提供 `IPurchaseAuthority`。服务器在同一事务内绑定主体、去重并发货。客户端应用完整且带版本的镜像。禁止再次在本地累加奖励，或用旧回执覆盖新版本。
+### 开发模拟与生产适配器
 
-写入、验单或确认结果不确定时返回 `PendingRecovery`。关窗只结束等待，服务保留已受理的购买。某笔订单尚未解决时，恢复流程仍可处理其他已验证的独立订单。账本写入失败、主体变化或映射不一致时停止本轮恢复。即使已部分发货，也要检查未决回执。
+- **开发模拟**：在 Create Game 勾选 `iap` 会生成 `DevelopmentStoreInstaller`（受 `#if UNITY_EDITOR || DEVELOPMENT_BUILD` 保护）。它在本地实现 `IPurchaseCatalog`、`IPurchaseChannel`、`IPurchaseVerifier` 与 `IPurchaseFulfillmentPlanner`（`StoreId = "simulation"`、`Environment = "development"`），将 `test_credit` 写入 `TestCreditModel`（`SyncEligible => false`）；若同时勾选 `entitlements`，也支持 `remove_ads`。
+- **生产环境**：发布前必须将 `DevelopmentStoreInstaller` 替换为真实商店渠道（StoreKit、Google Play、米大师、抖音支付）、后端票据校验（`IPurchaseVerifier`）及跨设备权威发奖（`IPurchaseAuthority`），并在全部替换完成后移除 `DevelopmentAdapterGuard`。
 
-## 派发前预留存储空间
+## 使用方法
 
-默认目录在签名快照中为每次未决购买预留 64 KiB。目录可实现 `IPurchaseStorageBudget`，为每个商品提供大于零的字节上限。测量编码后的最大增量，计入嵌套 JSON 转义、回执、权威快照、两条账本记录、确认与模型变化。为渠道变化预留余量。估算精度取决于适配器的限制。该检查只覆盖单条记录，不代表总配额或设备可用空间。
+| 类型 | 用途 |
+|---|---|
+| `PurchaseService` | 实现 `HCGF.Core.IPurchaseService`（`PurchaseAsync`、`RecoverAsync`、`AcceptNewPurchases`）与 `IPurchaseReadiness`（`NewPurchaseReadiness`、`RecoveryReadiness`）。 |
+| `OperationResult` / `OperationStatus` | 定义在 `HCGF.Core`：`Completed`、`Rejected`、`PendingRecovery`、`Unavailable`、`Cancelled`，附带 `Reason` 与 `Receipt`。 |
+| `IPurchaseCatalog` / `IPurchaseStorageBudget` | 映射商品到 `PurchaseProduct`（`FindCurrent`、`FindHistorical`）。可选的 `IPurchaseStorageBudget` 可覆盖默认 64 KiB 的单笔待处理快照预留额。 |
+| `IPurchaseChannel` / `IPurchaseVerifier` | 商店下单、单笔/待处理查询、订单确认（`ConfirmAsync`）及可信校验（`VerifyAsync` 返回 `VerifiedPurchase`）。 |
+| `IPurchaseFulfillmentPlanner` | 同步的离线 `SaveBatch` 草稿编辑：`PrepareLocal` 处理本地发奖，`PrepareAuthoritativeMirror` 应用服务端权威镜像。 |
+| `IPurchaseAuthority` / `PurchaseAuthorityReceipt` | 服务端原子绑定归属、去重并发奖，返回带版本号的完整镜像（`revision`、`snapshot`）。 |
+| `IPurchaseHistoryGuard` | 定义在 `HCGF.Core`：在历史商业数据未对账前拦截下单与重放（例如 `MonetizationModel` 中的旧版 `processedTransactionIds`）。 |
+| `AuthoritativeOperations` | 基于 `IAuthoritativeTransport` 的 `ExecuteAsync`、`RecoverAsync`、`RefreshAsync` 与 `GetResult(operationId)`，与内购共享同一权威版本水位。 |
 
-购买意图与预留量一起提交。容量不足时，派发前返回 `Unavailable`，原因为 `purchase_capacity`。重启后其他写入仍须保留剩余预留量。履约时一次性用已验证的尝试索引、交易凭据与发货状态替换预留记录。`RecoverAsync` 只能为原主体重试本协调器结果未知的购买写入。
+```csharp
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using HCGF.Core;
 
-## 核对权威操作
+public sealed class ShopPurchaseHelper
+{
+    private readonly IPurchaseService _purchases;
+    private readonly IPurchaseReadiness _readiness;
 
-`AuthoritativeOperationsInstaller` 使用 `IAuthoritativeTransport` 和履约规划器安装 `AuthoritativeOperations`。消耗品扣费、业务效果和结果必须由服务器在同一事务中提交。参考后端和客户端已实现该协议，真实渠道仍需验收。
+    public ShopPurchaseHelper(IPurchaseService purchases, IPurchaseReadiness readiness)
+    {
+        _purchases = purchases;
+        _readiness = readiness;
+    }
 
-1. `ExecuteAsync` 在派发前保存不可变的操作 ID 与请求体。结果未知时保留 `OperationResult.Receipt` 中的 ID。
-2. 调用 `AuthoritativeOperations.RecoverAsync` 重放操作意图，再读取 `GetResult(id)`。恢复成功只表示队列已处理完毕，业务结果仍可能是拒绝。
-3. `RefreshAsync` 应用更新的完整镜像，包括已撤销的权益。购买与其他业务操作共享同一版本水位。使用套件时在同一批次调用 `MonetizationModel.PrepareReplaceEntitlements` 替换全部权益。不得重复应用同一回执的增量。
+    public async UniTask<OperationResult> BuyOrRecoverAsync(string productId, CancellationToken ct)
+    {
+        if (!_readiness.NewPurchaseReadiness.IsReady)
+            return await _purchases.RecoverAsync(ct);
 
-## 停售时保留凭据
+        var result = await _purchases.PurchaseAsync(productId, ct);
+        if (result.Status == OperationStatus.PendingRecovery)
+            return await _purchases.RecoverAsync(ct);
 
-`IPurchaseReadiness` 分别报告新购和恢复的状态及原因。将 `AcceptNewPurchases` 设为 false 可停止新购。停售后保留历史目录与恢复能力。重置进度时保留账本与主体预留记录。不得按时间淘汰记录，也不得在交易未决时移除模块。容量耗尽会阻止后续提交。
+        return result;
+    }
+}
+```
 
-两条路径在访问渠道前都会检查全部已注册的 `IPurchaseHistoryGuard`。权益套件提供历史 ID 检查。旧 ID 不能证明原主体，也不能重建已淘汰记录。
+## 规则
 
-先确定后端与商店，再映射历史订单。为老玩家开放新购前，须完成经过认证的历史核对。在同一批次中先重建账本和镜像，再移除旧标记。不得清除标记来绕过检查。
+- 必须先持久化 `Dispatching` 意图与存储预留，再调用 `IPurchaseChannel.DispatchAsync`；快照剩余容量不足时会在调用商店前返回 `Unavailable`（`purchase_capacity`）。
+- 必须在同一 `SaveBatch` 中提交奖励、权益与交易账本（`hcgf.purchase.transaction`），之后才能调用 `IPurchaseChannel.ConfirmAsync`。在 `PrepareLocal` 与 `PrepareAuthoritativeMirror` 中只能修改 `SaveBatch` 草稿，严禁执行 I/O、派发事件或确认商店订单。
+- 将 `OperationStatus.PendingRecovery` 视为未决状态，必须在原已认证归属下调用 `RecoverAsync` 恢复，切勿重复调用 `PurchaseAsync`。取消 UI 的 `CancellationToken` 只会返回 `PendingRecovery`（`ui_wait_cancelled`），不会中止后台已接管的发奖流程。
+- 即使停售（`AcceptNewPurchases = false`），也必须保持 `IPurchaseCatalog.FindHistorical` 对所有历史版本有效并保持 `RecoverAsync` 可用。切勿按时间淘汰交易账本或归属预留，进度重置也不会清除它们。
+- 切勿删除或绕过 `IPurchaseHistoryGuard`（如 `MonetizationModel` 的旧交易 ID）；先完成已认证历史对账，再在同一 `SaveBatch` 中退役旧标记。
+- 使用 `AuthoritativeOperations` 时，遇到不确定结果应保留 `OperationResult.Receipt`，通过 `RecoverAsync` 重放并用 `GetResult(id)` 读取结果；使用 `RefreshAsync` 应用包含撤销在内的完整版本化镜像，绝不重复应用同一回执增量。
 
-公共 API 遵循[已冻结的 1.x 契约](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/ARCHITECTURE.zh-CN.md)。
+## 测试
+
+- [PurchaseReliabilityTests.cs](../../Tests/Editor/PurchaseReliabilityTests.cs) — 意图先于下单、发奖先于确认、写入故障、切号隔离、UI 取消、本地归属预留、跨重置 100+ 笔去重以及 `AuthoritativeOperations` 恢复。
+- [ReferencePurchaseProtocolValidation.cs](../../Tests/Editor/ReferencePurchaseProtocolValidation.cs) — 针对参考后端的内购与权威操作协议端到端校验。
+
+公开 API 遵循 [1.x 冻结契约](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/ARCHITECTURE.zh-CN.md)。

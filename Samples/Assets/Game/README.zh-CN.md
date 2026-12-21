@@ -1,30 +1,41 @@
-# 查看示例游戏的实现
+# 示例游戏代码结构（`Samples/Assets/Game/`）
 
 [English](README.md)
 
-示例游戏使用框架和全部 5 个功能套件。主要界面使用预制体。程序集边界见[项目目录规范](../../../Docs/PROJECT_STRUCTURE.zh-CN.md)。
+`Samples/` 参考游戏的源码组织说明。启动与验证步骤见 [Samples/README.zh-CN.md](../../README.zh-CN.md)，程序集依赖边界见 [PROJECT_STRUCTURE.zh-CN.md](../../../Docs/PROJECT_STRUCTURE.zh-CN.md)。
 
-隔离测试 `ProgressionModel_ExplicitImportMigratesBestWinStreakAndSurvivesRestart` 显式开启一次性导入，随后修改未划分玩家范围的源数据，确认重启后仍读取快照。正常运行示例时默认关闭该导入。
+## 目录与程序集布局
 
-## 体验一局游戏
+| 目录 | 程序集 | 职责 |
+|---|---|---|
+| `Bootstrap/` | `Game.Bootstrap` | 组合根（[GameLifetimeScope.cs](Bootstrap/GameLifetimeScope.cs)）、`GameEntry`、`GameFlowNavigator`、各安装器（`GameEconomyInstaller`、`GameFeatureInstaller`、`GameUIInstaller`）、`GameConfigBootStep`、`SampleAssetService`、`StarterDiagnostics`，以及仅限编辑器的 `Simulation/` 沙盒安装器（`DevelopmentAccountInstaller`、`DevelopmentStoreInstaller`）。 |
+| `Core/` | `Game.Core` | 跨功能契约（[GameContracts.cs](Core/Contracts/GameContracts.cs)）、`GameConfigQueries.cs`，以及导表生成的 `Core/Configs/Generated/` DTO 与清单。 |
+| `Features/` | `Game.Features`、`Game.Gameplay`、`Game.Gameplay.Simulation` | 垂直功能切片（各自持有 `Scripts/` 与 `Prefabs/`）。`Gameplay` 独立成程序集；`Simulation` 是按需引用的独立程序集，演示 `HCGF.UtilityAI` 与 `HCGF.Rewind`。 |
+| `Data/` | — | `ConfigManifest.asset` 及导出至 `Data/Configs/` 的运行时 JSON 配表与多语言文件。 |
+| `Art/` | — | 示例美术资源（`Art/Fonts/DouyinSansBold.ttf`）。 |
+| `Scenes/` | — | `Boot.unity`（Build Settings 中唯一启用的场景，仅包含 Main Camera 与 `GameLifetimeScope`）。 |
+| `Editor/` | `Game.Editor` | 示例专用编辑器菜单：`SandboxMenu.cs`（`HCGF → Samples → Play Local Account and Store`）与 `StarterPrefabMenu.cs`（`HCGF → Starter → ...`）。 |
+| `Tests/` | `Game.Tests`、`Game.Tests.PlayMode`、`Game.Simulation.Tests` | EditMode 测试（`Tests/Editor/`）、PlayMode 端到端与重启/沙盒测试（`Tests/PlayMode/`），以及模拟模块测试（`Tests/PlayMode/Simulation/`）。 |
 
-1. 用 Unity `2022.3.62f3` 打开 Samples 工程，加载 `Assets/Game/Scenes/Boot.unity`。Build Settings 只启用 Boot。场景根对象为 Main Camera 和 `GameLifetimeScope`。
-2. 点击 **Play**。从首页进入商店，再开始关卡并完成结算。检查中英文切换、升级、每日签到和任务角标。
-3. 检查配表驱动的关卡、对象池伤害飘字、战斗撤销、激励广告三倍奖励与 GM 调试面板。
+## 功能列表（`Features/<Name>`）
 
-## 确定修改位置
+| 功能目录 | 程序集 | 核心类型与预制体 | 展示内容 |
+|---|---|---|---|
+| `Gameplay/` | `Game.Gameplay`（+ `Game.Gameplay.Simulation`） | `GameplayState`、`CombatSession`、`StrikeBossUndoableCommand`、`FloatingDamageText`、`GameplayHudPresenter`/`View`、`GameplayPausePopupPresenter`/`View`；`Simulation/`：`Forager`、`LocalHistory`、`RewindExample`；3 个预制体 | 配表驱动的 Boss 战斗、`CommandHistory` 撤销/重做、`ITimerService` 技能冷却、对象池伤害飘字、暂停弹窗，以及独立的 UtilityAI 与 Rewind 示例。 |
+| `Home/` | `Game.Features` | `HomeState`、`HomePresenter`、`HomeView`；`HomeView.prefab` | 大厅界面、BGM 播放、恢复 `IPopupQueue` 与 `IPreloadService`、入局前预加载与体力票据预留，以及通过 `IGameFlowNavigator` 跳转。 |
+| `Result/` | `Game.Features` | `ResultState`、`ResultPopupPresenter`、`ResultPopupView`；`ResultPopupView.prefab` | 带载荷的 `IPayloadState<LevelOutcomeArgs>`、支持 `PendingRecovery` 等待的原子关卡结算、激励广告多倍奖励与分享奖励。 |
+| `HeroUpgrade/` | `Game.Features` | `HeroUpgradeModel`、`HeroUpgradeService` | 实现 `IHeroCombatStats` 的 `SaveableModel<HeroUpgradeDto>`、基于 `SaveBatch` 的金币/宝石原子升级与突破，以及任务进度上报。 |
+| `Progression/` | `Game.Features` | `ProgressionModel`、`ProgressionService`、`ResultRewardService`、`SidebarRewardModel`、`GameLiveOpsCoordinator` | Schema 5 入场票据（`ILevelAdmission`、`ILevelAttemptSource`）、幂等局结算（`hcgf-run/` 前缀）、原子广告/分享领奖、红点协调与显式旧存档迁移。 |
+| `LiveOps/` | `Game.Features` | `CheckInPopupPresenter`/`View`、`QuestPopupPresenter`/`View`；2 个预制体 | 7 日签到与每日任务弹窗、`IPopupQueue` 大厅弹窗排队，以及 `IFlyingRewardService` 飞入动效回调。 |
+| `Shop/` | `Game.Features` | `ShopService`、`ShopQuotes`、`ShopPopupPresenter`/`View`；`ShopPopupView.prefab` | 配表驱动的 `ShopConfigTable` 商品、报价防过期校验（`PurchaseQuotedAsync`）、`SaveBatch` 原子兑换与 `remove_ads` 购买流程。 |
+| `Settings/` | `Game.Features` | `SettingsPopupPresenter`/`View`；`SettingsPopupView.prefab` | `IAudioService` 音乐/音效开关、`IHapticsService.Enabled`、声明式 `LocalizedTextView` 多语言切换与 `CloseOnBack`。 |
 
-- `Core/` 存放 `Game.Core` 契约，包括 `LevelOutcomeArgs`、`IHeroCombatStats`、`IHeroUpgradeService`、`IGameLiveOpsService` 和 `IGameFlowNavigator`。导出器将配置类型写入 `Core/Configs/Generated/`。
-- `Features/Gameplay/` 将 `Game.Gameplay` 与局外界面隔离。`CombatSession` 管理战斗，`StrikeBossUndoableCommand` 支持撤销与重做，`ITimerService` 记录技能冷却。相关状态与界面见 `GameplayState`、`GameplayHudView`、`GameplayHudPresenter`、`GameplayPausePopupView` 和 `GameplayPausePopupPresenter`。
-- `Game.Features` 包含 Home、Result、HeroUpgrade、Progression、Shop、Settings 和 LiveOps。功能间通过 `Game.Core` 契约与 `IEventBus` 通信。示例包括 `LocalizedTextView`、组合突破、存档迁移，以及由 `IPopupQueue` 调度的七日签到与任务弹窗。
-- `Bootstrap/` 对应 `Game.Bootstrap`。先查看 `GameLifetimeScope`、`GameEntry` 和 `GameFlowNavigator`。`SampleAssetService` 解析序列化预制体引用。
-- `Data/` 存放 `ConfigManifest.asset` 和运行时数据。`Art/` 存放导入的资源。脚本与预制体放在 `Features/<Name>/` 下。按需在 Gameplay 中增加 Levels 或 Scenes。复用资源与代码分别放在 `Shared/Prefabs/` 和 `Shared/Scripts/`。
-- `Editor/` 的 `Game.Editor` 提供预制体工具。`Tests/` 中的 `Game.Tests` 和 `Game.Tests.PlayMode` 分别运行 EditMode 与 PlayMode 测试。
+## 关卡入场与结算流程
 
-切换到 `YooAssetService` 前，先配置共享和功能预制体的资源包地址，再移除 `Bootstrap/GameLifetimeScope.cs` 中的 `RegisterCustomAssetBackend` 重写。
+1. `HomePresenter` 先通过 `IGameplayPreflight` 预加载 HUD，再通过 `ILevelAdmission.Reserve` 在单次存档提交中扣除体力并生成入场票据。若切场景失败会复用该票据；成功进入玩法后消耗票据。
+2. `GameplayState` 在进入时调用一次 `ILevelAttemptSource.BeginAttempt()`，签发当次局 ID（`hcgf-run/<series>/<number>`）。
+3. `ResultState` 调用 `IProgressionService.CompleteLevelAsync(payload)` 结算。`ProgressionModel` 仅接受当前有效票据或最新结果的完全重放，拒绝废弃、被替代或重置前的票据。
 
-## 对局入场与结算
+## 从 `SampleAssetService` 切换至 YooAsset
 
-进度数据版本 5 新增入场券，旧存档迁移后没有待用券。首页预加载 HUD 后，在同一批次扣除体力并生成入场券。切换失败可复用原券，进入成功后核销。进入玩法时只调用一次 `ILevelAttemptSource.BeginAttempt()`。
-
-进度模型将序列、结算编号和奖励一起提交。只接受当前对局凭据或与最近结果完全一致的重放。已放弃、被替代或重置前的凭据均不能结算。`hcgf-run/` 为保留前缀。外部 ID 在当前进度代次内须逐条保存，长时间运行时优先使用编号凭据。迁移保留版本 3 的最后一个 ID，无法还原此前未记录的 ID。
+`GameLifetimeScope` 重写了 `RegisterCustomAssetBackend`，使用序列化的 `starterPrefabs` 装配 `SampleAssetService`。切换到 `YooAssetService` 时，先将所有 UI 与玩法预制体按相同地址配置到 YooAsset 资源包，再移除 `RegisterCustomAssetBackend` 重写即可。详见 [ASSET_AND_YOOASSET_GUIDE.zh-CN.md](../../../Docs/ASSET_AND_YOOASSET_GUIDE.zh-CN.md) 与 [ARCHITECTURE.zh-CN.md](../../../Docs/ARCHITECTURE.zh-CN.md)。

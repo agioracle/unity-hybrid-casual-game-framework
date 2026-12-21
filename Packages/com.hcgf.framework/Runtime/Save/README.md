@@ -2,52 +2,95 @@
 
 [简体中文](README.zh-CN.md)
 
-`SaveInstaller` installs a snapshot service for each save scope. The journal alternates between two independent records, A and B. Each write requires a reliable completion result from the host.
+Save provides crash-safe, scope-isolated snapshot persistence for `SaveableModel<TData>` models using an HMAC-signed A/B journal (`SnapshotJournal`), atomic multi-model batches (`SaveBatch`), deterministic failure recovery, and reset epochs.
 
-## Prepare storage and models
+| | |
+|---|---|
+| Assembly | `HCGF.Save` (namespace `HCGF.Save`) |
+| Depends on | `HCGF.Core`, `UniTask`, `VContainer`; requires `IPlayerSession`, `ISaveSnapshotStore`, `IKeyValueStorage`, `IEventBus` |
+| Installed by | `SaveInstaller(SaveSettings)` (module ID `hcgf.save`; installed automatically by `FrameworkLifetimeScope`) |
 
-1. Register `IPlayerSession`. Initialize the identity before the save step. Mini-games require an `ISaveSnapshotStore` that isolates records and confirms persistence. Native players and the Editor use separate files under `Application.persistentDataPath/hcgf-snapshots` by default. Override both key-value and snapshot storage in tests.
-2. Register each `SaveableModel<TData>` with `RegisterSaveable<T>()`. Specify a stable `ModuleId`, a unique `SaveKey`, a `SchemaVersion` and a reset policy. The default policy is `Preserve`. A model can belong to only one service.
-3. Keep the data transfer object (DTO) authoritative. The default `JsonUtility` codec rejects dictionaries, nested collections, property-only DTOs and other known lossy formats at registration. A custom `ISerializer` must preserve data across serialization and deserialization.
+## When to use
 
-`LoadAll()` preserves dirty data on repeated calls in the same session. Late registration loads only the added model. The snapshot retains entries for absent modules. Recover corrupt storage or unsupported schemas before use. Never substitute default data for a failed load.
+Use `HCGF.Save` for all persistent player models (progression, inventory, settings, monetization state, recovery records). It replaces direct `PlayerPrefs` writes with confirmed A/B snapshots suitable for native apps and mini-game synchronous storage bridges.
 
-## Change a model
+## Setup
 
-- Use `Mutate(data => ...)` for ordinary changes. The framework clones and validates a draft, installs it, advances the revision and marks it dirty. Keep `MarkDirty()` for legacy callers only. Check `CanMutate` before deferrable changes such as regeneration or a daily reset.
-- Mutation requires registration, a completed load and the current session. It fails during a commit, unresolved recovery or after shutdown. Registered models cannot bypass snapshots with `Load`, `Save` or `Reset`.
-- `Validate` checks data. `Migrate` may change only its input DTO. It must not mark data dirty or publish events. Save the upgraded schema before exposing the model, including during late registration.
-- `OnBeforeSave` operates on a detached DTO during capture for compatibility. Do not publish events, call the network or mutate services there. `OnLoaded` publishes projections after all transaction data is available. A successful write acknowledges only the captured revision.
+`SaveInstaller` installs `SaveSettings`, `JsonUtilitySerializer` (`ISerializer`), `FileSnapshotStore` (under `Application.persistentDataPath/hcgf-snapshots`, default `850 * 1024` bytes per record, on non-WebGL or Editor when no `ISaveSnapshotStore` is registered), `SaveService` (`ISaveService`), `NullCloudSaveSync`, `SaveBootStep` (`Order = BootOrder.Save`), and `ShutdownStep("hcgf.save", 650, ...)`.
 
-## Commit related changes
+1. On WebGL / mini-game targets, register a platform `ISaveSnapshotStore` whose `Capabilities` report `IndependentRecords == true` and `ConfirmsPersistence == true`.
+2. Set a unique `SaveSettings.integritySalt` in `FrameworkSettings` before launch (never ship `"hcgf-change-me-per-game"`). Set `autoSaveInterval` in seconds (default `10f`; `0` disables periodic autosave).
+3. Register each persistent model in `ConfigureGame`:
 
-1. Call `BeginBatch()` in the domain service. Use `batch.Edit(model)` for each related change, including required rewards. Prepare drafts synchronously without changing live models. Never keep a mutable batch across an await.
-2. Call `Commit(batch)` once. The service rejects stale, foreign or reused drafts. It merges dirty models before applying the draft to one complete snapshot. `SaveBatch.Edit` captures each model once. Submission checks the revision and the serialized draft without recapturing superseded data.
-3. Inspect the commit ID and status. `Committed` confirms the write. `NotCommitted` means the candidate did not commit. `Indeterminate` blocks new commits. `RecoverPending()` retries the same bytes with the same ID. Never repeat a reward increment to recover.
-4. Use `SaveBatch.NotifyAfterCommit` only for optional presentation or analytics. Notification failures cannot reverse a confirmed commit. `CommittedSnapshot` returns a detached copy.
+```csharp
+builder.RegisterSaveable<PlayerProgressModel>();
+```
 
-## Recover local writes
+## Usage
 
-`SaveDirty()` and `SaveAll()` use the same writer. Both throw if storage cannot confirm persistence. Autosave logs a failed attempt and continues. The service uses internal indexes for keys, versions and write protection.
+| Type | Purpose |
+|---|---|
+| `SaveableModel<TData>` | Base class for persistent models. Override `SaveKey`, optional `ModuleId` (`"game"`), `SchemaVersion` (`1`), `ResetPolicy` (`Preserve`), `SyncEligible` (`true`), `Validate`, `Migrate`, `OnLoaded`, `OnBeforeSave`. |
+| `ISaveService` / `SaveService` | Loads, saves, and coordinates snapshots (`LoadAll`, `SaveDirty`, `SaveAll`, `BeginBatch`, `Commit`, `RecoverPending`, `ResetProgress`, `DeferLocalCommit`, `CommittedSnapshot`). |
+| `SaveBatch` | Synchronous detached draft for atomic multi-model edits (`Edit<T>`, `NotifyAfterCommit`). |
+| `SaveCommitResult` | Outcome of a commit: `Status` (`Committed`, `NotCommitted`, `Indeterminate`), `CommitId`, `CapacityExceeded`, and `ToOperationResult()`. |
+| `SnapshotJournal` | Two-slot A/B storage journal (`hcgf.snapshot.<storageId>.0` / `.1`) with HMAC signing and `reservationBytes` capacity checks. |
+| `LocalSaveRecoveredEvent` | Published when an `Indeterminate` local write is confirmed; await with `LocalSaveRecoveredEvent.WaitAsync(bus, commitId, ct)`. |
+| `FileSnapshotStore` / `IntegritySerializer` | Default file-per-record snapshot store and HMAC-SHA256 serializer decorator. |
 
-For uncertain local batches, resets or saves, the session retries after 1, 2, 4, 8, 16 and 30 seconds. It then retries every 30 seconds. Disabling periodic autosave does not stop recovery. A scope stop or identity change ends these retries.
+### Routine change vs atomic batch
 
-For local `PendingRecovery` with a commit ID, immediately call `await LocalSaveRecoveredEvent.WaitAsync(bus, result.Receipt, token)`. Cancellation ends observation only. Events do not replay. Read the model again when the window reopens. Account, cloud and purchase coordinators handle their own writes. Corruption and installation failures require separate recovery. Local confirmation cannot prove remote fulfillment.
+Use `Mutate(data => ...)` for single-model updates. Use `BeginBatch()` + `batch.Edit(model)` + `Commit(batch)` when related changes (such as spending currency and granting an item) must commit together:
 
-## Import and reset
+```csharp
+// Single-model mutation inside a SaveableModel<PlayerData>
+public void AddScore(int delta)
+{
+    if (!CanMutate) return;
+    Mutate(d => d.score += delta);
+}
 
-1. New saves ignore unscoped keys by default. Only for a verified one-time migration, set `SaveSettings.importUnscopedGuestSaves = true` in code before the first guest load. The flag is not serialized and never enables account imports. Migration reads the primary and `.bak` keys without modifying them. If the primary is missing, empty or corrupt, the importer can use a valid backup.
-2. The importer saves a signed `Prepared` record with a fixed candidate. It writes the candidate before recording the permanent `Committed` marker. This marker prevents a second import after reset. Never restore a binary that writes the old format.
-3. Require recovery for ambiguous keys, changed sources, unreadable records or a completed import without a valid snapshot.
+// Atomic multi-model batch inside a domain service
+var batch = _save.BeginBatch();
+var wallet = batch.Edit(_walletModel);
+var progress = batch.Edit(_progressModel);
+wallet.coins += 100;
+progress.clearedLevel++;
+batch.NotifyAfterCommit(() => _bus.Publish(new LevelClearedEvent(progress.clearedLevel)));
 
-`ResetProgress(scope, epoch)` advances the reset epoch. It preserves paid and mixed wallets, deduplication records, import markers, unknown modules and protected data. A record with `blocksReset` prevents any reset write. `DeleteAll()` is an obsolete alias for progress reset. It does not delete accounts or cloud data. A valid empty inventory never triggers another initial grant.
+var result = _save.Commit(batch);
+if (result.Status == SaveCommitStatus.Indeterminate)
+{
+    // Do not repeat the reward; wait for automatic local recovery or call _save.RecoverPending().
+    await LocalSaveRecoveredEvent.WaitAsync(_bus, result.CommitId, ct);
+}
+```
 
-## Capacity, cloud and shutdown
+### Commit statuses, recovery, and deferred local commits
 
-`reservationBytes` reserves space for a protected record. The journal counts unused reservations against each signed candidate. Older records default to zero. An oversized candidate sets `SaveCommitResult.CapacityExceeded` before writing or installing state. Other storage errors remain possible.
+- `Committed`: snapshot is durable, drafted models are installed, dirty flags for captured revisions are cleared, and `NotifyAfterCommit` callbacks run.
+- `NotCommitted`: snapshot was not written (for example, `CapacityExceeded == true` when serialized bytes plus unused `ProtectedSaveRecord.reservationBytes` exceed `MaxRecordBytes`). Live models remain unchanged.
+- `Indeterminate`: persistence outcome is unknown. New commits are blocked (`RecoveryRequired == true`) until `RecoverPending()` confirms the exact same bytes and `CommitId`. For local batches, resets, and saves, `SaveService` retries automatically after 1, 2, 4, 8, 16, and 30 s (then every 30 s) even if periodic autosave is disabled, publishing `LocalSaveRecoveredEvent` on confirmation.
+- `SaveService.DeferLocalCommit(Func<SaveBatch, bool> prepare)`: capture before an async provider call (such as a rewarded ad) so settlement builds a fresh batch for the original owner, journal, and epoch — including during orderly shutdown drain. Returns `OperationResult`; a definite rejection allows retry, while `PendingRecovery` requires retrying the original commit.
 
-Use the [snapshot coordinator](../Cloud/README.md) and transactional domain services. The framework rejects `ICloudSaveSync` adapters that change raw key-value data before initialization or network access. `NullCloudSaveSync` remains valid. Local files cannot protect against uninstall, device loss or manual rollback. Consistent paid balances across devices require a transactional server. See [release requirements](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/PLATFORM_SDK_AND_RELEASE.md).
+### Reset epochs and legacy guest import
 
-For delayed work that must settle during shutdown, call `SaveService.DeferLocalCommit(prepare)` before starting the work. Retain the function until settlement. Call it on success and inspect `OperationResult`. It creates a fresh batch for the original owner, journal and epoch. A definite rejection permits another attempt. An uncertain write requires an identical retry.
+- `ResetProgress(scope, epoch)` increments the snapshot `epoch` and resets only models with `SaveResetPolicy.ResetProgress`. Models with `SaveResetPolicy.Preserve` (default), unknown module entries, import markers, and protected records are kept. Any record with `blocksReset == true` prevents reset. `DeleteAll()` is an obsolete alias for `ResetProgress` and never deletes accounts, orders, or cloud data.
+- `SaveSettings.importUnscopedGuestSaves` (non-serialized, default `false`): set in code before the first guest load only for a verified one-time migration from legacy unscoped `IKeyValueStorage` keys (`SaveKey` and `SaveKey.bak`). The importer writes a signed `Prepared` watermark (`hcgf.format-import.<storageId>`) before committing slot `0`, then marks it `Committed` permanently so resets never reimport legacy keys. Account scopes never import unscoped keys.
 
-The function cannot replace cloud entries or change coordination metadata. Completed shutdown invalidates unused functions. This optional API leaves `ISaveService` unchanged. Shutdown blocks new work and saves pending state. Unresolved recovery prevents a successful shutdown. `Dispose` always cancels work and ends subscriptions.
+## Rules
+
+- **Keep DTOs `JsonUtility`-compatible.** The default codec validates schemas at registration and rejects dictionaries, nested arrays/lists, property-only DTOs, `decimal`, `DateTime`, `UnityEngine.Object`, and `[SerializeReference]` fields. Install a custom `ISerializer` if you need other types.
+- **Never call `Load`, `Save`, or `Reset` on a registered model.** Registered models throw if you bypass `ISaveService`.
+- **Never hold a `SaveBatch` across an `await`.** Prepare drafts synchronously without side effects, and call `Commit(batch)` once. Never repeat an economic increment after `Indeterminate`; recover the pending candidate instead.
+- **Never change `SyncEligible` or `ResetPolicy` without bumping `SchemaVersion`.** Loading rejects policy drift without a schema migration. `Migrate(data)` may only transform its input DTO.
+- **Never replace a corrupt or unreadable save with defaults.** Resolve corruption or unsupported schema versions through explicit recovery.
+- **Do not use legacy `ICloudSaveSync` adapters.** `SaveService` rejects any non-`NullCloudSaveSync` implementation because raw key-value cloud writes break snapshot integrity. Use [HCGF.Cloud](../Cloud/README.md) instead.
+- **Do not rely on local snapshots alone for cross-device paid balances.** Local files cannot prevent uninstall or device rollback; use an authoritative server. See [Platform SDK and Release](https://github.com/agioracle/unity-hybrid-casual-game-framework/blob/main/Docs/PLATFORM_SDK_AND_RELEASE.md).
+
+## Tests
+
+- [SaveBatchTests.cs](../../Tests/Editor/SaveBatchTests.cs) — atomic batches, `DeferLocalCommit`, `Indeterminate` recovery, `LocalSaveRecoveredEvent`, `NotifyAfterCommit`.
+- [SaveServiceSnapshotTests.cs](../../Tests/Editor/SaveServiceSnapshotTests.cs) — `SaveableModel` schema checks, `Mutate`, late registration, reset epochs, shutdown drain.
+- [SnapshotJournalTests.cs](../../Tests/Editor/SnapshotJournalTests.cs) — A/B slot alternation, corruption handling, and `reservationBytes` capacity budgeting.
+- [FormatImportTests.cs](../../Tests/Editor/FormatImportTests.cs) — one-way legacy guest import, `.bak` fallback, and permanent watermark.

@@ -2,18 +2,93 @@
 
 [简体中文](README.zh-CN.md)
 
-Use these interfaces in game code for the Editor, Android, iOS, WebGL, WeChat and Douyin. The platform installer selects the implementation. Check the active provider before testing a channel.
+Platform service interfaces, default Editor/App implementations, ad orchestration, and the mini-game synchronous storage bridge for HCGF. Game code depends on these interfaces instead of calling platform SDKs directly.
 
-## Choose an interface
+| | |
+|---|---|
+| Assembly | `HCGF.Platform` (namespace `HCGF.Platform`) |
+| Depends on | `HCGF.Core`, `UniTask`, `VContainer` |
+| Installed by | `PlatformInstaller` (always included; module ID `platform` in Create Game), optional `AdsInstaller` (module ID `ads`) |
 
-- `IPlatformService` handles lifecycle events, `GetSafeArea()`, `LoginAsync`, `ShareAsync`, `TriggerGC()`, frame rate and screen wake locks.
-- `IAdsService` exposes ads to the game. `AdsService` manages audio interruptions, interstitial cooldown and analytics. `IAdProvider` separates providers such as `MockAdProvider` from SDK integrations such as MAX, WX or TT.
-- `IIapService` abstracts purchase and restore callbacks for stores such as StoreKit, Google Play, Midas and Douyin Pay. Use `IPurchaseService` for verified fulfillment. A callback alone cannot prove ownership.
-- `IHapticsService` provides `Light`, `Medium`, `Heavy`, `Success`, `Warning` and `Failure` feedback. `IAnalyticsService` records events and user properties.
-- `IGameRecorderService` records gameplay on Douyin. Other default implementations do nothing. `ISidebarService` supports sidebar revisits and shortcuts.
+## When to use
 
-## Configure ad placements
+Use `HCGF.Platform` in every HCGF game to access host lifecycle, safe area, login, sharing, haptics, analytics, ads, gameplay recording, sidebar revisits, and key-value storage across Editor, Android, iOS, WebGL, WeChat, and Douyin.
 
-Set `rewardedPlacements` and `interstitialPlacements` in `PlatformSettings` to override the default unit IDs for specific placements. Other placements use the default IDs.
+## Setup
 
-After dispatch, canceling the observer does not release the rewarded slot. The slot stays busy until the host reports a final result. Use `PlatformSettings.mockRewardedResult` and `mockAdDelaySeconds` to test development outcomes.
+`FrameworkLifetimeScope` installs `PlatformInstaller(PlatformSettings, installAds)` automatically. `PlatformInstaller` registers:
+
+- `PlayerPrefsStorage` (`IKeyValueStorage`) and `AppPlatformService` (`IPlatformService`)
+- `DefaultHapticsService` (`IHapticsService`) and `DebugAnalyticsService` (`IAnalyticsService`)
+- `NullGameRecorderService` (`IGameRecorderService`) and `NullSidebarService` (`ISidebarService`)
+- `PlatformBootStep` (`BootOrder.Platform`)
+
+When `installAds` is `true`, `PlatformInstaller` also runs `AdsInstaller`, which registers `MockAdProvider` (`IAdProvider`), `AdsService` (`IAdsService`, `IAdsReadiness`), `AdsBootStep` (`BootOrder.Platform + 1`), and a shutdown drain step (order `1030`).
+
+On WeChat and Douyin WebGL builds, [`WeChatPlatformInstaller`](../Platform.WeChat/README.md) or [`DouyinPlatformInstaller`](../Platform.Douyin/README.md) overrides these bindings and registers `MiniGameSnapshotStore` (850 KiB per-record limit), which calls `MiniGameSyncStorage` (`Plugins/HcgfSyncStorage.jslib`) directly so saves bypass SDK write-behind caches.
+
+### Development vs. production adapters
+
+| Type | Role | Production requirement |
+|---|---|---|
+| `MockAdProvider` | Simulates rewarded/interstitial ads using `PlatformSettings.mockAdDelaySeconds` and `mockRewardedResult`. | Replace with a real `IAdProvider` (e.g. MAX, AdMob, `WeChatAdProvider`, `DouyinAdProvider`). |
+| `MockIapService` | Simulates `IIapService` purchases in Editor/Development builds. | Do not ship; use [`HCGF.Purchases`](../Purchases/README.md) with a real store channel, or `NullIapService` for ad-only builds. |
+| `AppPlatformService.LoginAsync` | Generates a local anonymous GUID in `IKeyValueStorage`. | Exchange real platform auth codes on your backend via [`HCGF.Cloud`](../Cloud/README.md). |
+| `DebugAnalyticsService` | Logs events via `Log.Info` in Editor/Development builds. | Replace with a production `IAnalyticsService` sink. |
+
+`PlatformSettings.releaseAdsPolicy` and `releaseIapPolicy` default to `ReleaseMockPolicy.FailClosedInRelease`: mocks run in Editor and Development builds, but return `NotReady` / failure in Release builds. Switch to `ReleaseMockPolicy.RequireProductionAdapter` before commercial launch so build validation rejects unreplaced mocks.
+
+## Usage
+
+| Type | Purpose |
+|---|---|
+| `IPlatformService` | `Kind`, `IsMiniGame`, `GetSafeArea()`, `InitializeAsync`, `LoginAsync`, `ShareAsync`, `TriggerGC()`, frame rate, and wake lock. |
+| `IAdsService` / `AdsService` | Game-facing ad facade: publishes `AudioInterruptEvent`, enforces `interstitialCooldownSeconds`, tracks analytics, and exposes `IAdsReadiness`. |
+| `IAdProvider` | Platform-specific ad SDK adapter behind `AdsService`. |
+| `IIapService` | Low-level store purchase/restore callback interface. Use `HCGF.Core.IPurchaseService` in [`HCGF.Purchases`](../Purchases/README.md) for verified fulfillment. |
+| `IHapticsService` | Tactile feedback (`Light`, `Medium`, `Heavy`, `Success`, `Warning`, `Failure`) with persisted `Enabled` toggle. |
+| `IAnalyticsService` | Event and user-property telemetry sink. |
+| `IGameRecorderService` | Gameplay video recording and sharing (active on Douyin; no-op elsewhere). |
+| `ISidebarService` | Mini-game sidebar revisit detection and navigation (active on Douyin; no-op elsewhere). |
+| `MiniGameSyncStorage` / `MiniGameSnapshotStore` | Direct synchronous `wx`/`tt` storage bridge (`HcgfSyncStorage.jslib`) and `ISaveSnapshotStore` for mini-game WebGL builds. |
+| `PlatformSettings` | Frame rate, wake lock, release mock policies, interstitial cooldown, default ad unit IDs, and per-placement overrides (`rewardedPlacements`, `interstitialPlacements`). |
+
+```csharp
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using HCGF.Core;
+using HCGF.Platform;
+
+public sealed class RewardedAdHelper
+{
+    private readonly IAdsService _ads;
+    private readonly IAdsReadiness _readiness;
+
+    public RewardedAdHelper(IAdsService ads, IAdsReadiness readiness)
+    {
+        _ads = ads;
+        _readiness = readiness;
+    }
+
+    public async UniTask<bool> TryWatchAsync(string placement, CancellationToken ct)
+    {
+        if (!_readiness.GetRewardedReadiness(placement).IsReady)
+            return false;
+
+        var result = await _ads.ShowRewardedAsync(placement, ct);
+        return result == AdResult.Rewarded;
+    }
+}
+```
+
+## Rules
+
+- Never call `WeChatWASM`, `TTSDK`, or native ad/IAP SDKs directly from gameplay code; always go through `HCGF.Platform` interfaces.
+- Configure placement-specific unit IDs in `PlatformSettings.rewardedPlacements` / `interstitialPlacements` and list mandatory placements in `requiredRewardedPlacements` / `requiredInterstitialPlacements`.
+- Never assume canceling a UI `CancellationToken` frees an active rewarded ad slot: `AdsService` keeps the slot busy until the host finishes so a late callback cannot complete a second impression.
+- Never grant paid items directly from an `IIapService` callback alone; callbacks do not prove ownership or survive crashes without [`HCGF.Purchases`](../Purchases/README.md).
+- Test `AdResult.Dismissed` and `AdResult.NotReady` flows in Editor/Development builds by setting `PlatformSettings.mockRewardedResult`.
+
+## Tests
+
+- [AdsReliabilityTests.cs](../../Tests/Editor/AdsReliabilityTests.cs) — verifies rewarded slot isolation after observer cancellation, readiness states during init failure and shutdown, `mockRewardedResult` outcomes, and resilience when audio/analytics listeners throw.

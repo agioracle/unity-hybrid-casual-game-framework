@@ -1,12 +1,12 @@
-# Build a score screen in a new game
+# Feature cookbook: build a score screen
 
 [简体中文](FEATURE_COOKBOOK.zh-CN.md)
 
-Build a score screen in an **initialized main game**. You can use a game with or without tables. The score starts at zero and increases by one per tap. It survives window closure and resets when the game scope ends. This exercise needs no economy, store or network services.
+This walkthrough builds a complete score screen in an **initialized main game** (with or without config tables). The score starts at `0`, increments by `1` per tap, survives closing and reopening the window, and resets when the game scope ends. No economy, store, or network modules are required.
 
-Create the next three files in `Assets/Game/Features/Score/Scripts/` under `Game.Features`. Keep that assembly's references to `HCGF.UI`, `UniTask`, `R3.Unity` and `UnityEngine.UI`. The contract runner compiles these three blocks together.
+Create the first three scripts under `Assets/Game/Features/Score/Scripts/` inside the `Game.Features` assembly (keep its references to `HCGF.UI`, `UniTask`, `R3.Unity`, and `UnityEngine.UI`). `Tools/verification/verify_contracts.py` compiles the first three C# blocks below together against `Game.Features`.
 
-## 1. SessionScore.cs
+## 1. Domain service (`SessionScore.cs`)
 
 ```csharp
 namespace Game.Features.Score
@@ -19,9 +19,9 @@ namespace Game.Features.Score
 }
 ```
 
-The service owns the rule. Test two calls producing 2 and an independent instance starting at 0 without constructing any GameObjects.
+Keep rules in plain C# services so they can be unit-tested without GameObjects (e.g., verify two `AddPoint()` calls yield `2` and a fresh instance starts at `0`).
 
-## 2. ScoreView.cs
+## 2. Passive view (`ScoreView.cs`)
 
 ```csharp
 using HCGF.UI;
@@ -41,7 +41,9 @@ namespace Game.Features.Score
 }
 ```
 
-## 3. ScorePresenter.cs
+`ScoreView` holds serialized UI references and a render method only—no DI injection and no game logic.
+
+## 3. Presenter (`ScorePresenter.cs`)
 
 ```csharp
 using System.Threading;
@@ -78,13 +80,20 @@ namespace Game.Features.Score
 }
 ```
 
-Bind inputs once. If multiple writers can change the score, expose a read-only R3 projection and subscribe in `OnOpenAsync` with `AddTo(OpenBindings)`. Capture `var token = OpenToken` before awaiting UI work. Test it again before rendering to prevent an old request updating a reopened window.
+Key presenter rules:
 
-## 4. Connect a prefab to the local loader
+- Bind view inputs once in `OnBind()` with `AddTo(Bindings)` (disposed with the presenter).
+- If external writers can also change the score, expose a read-only R3 `ReadOnlyReactiveProperty<int>` on the model/service and subscribe in `OnOpenAsync` with `AddTo(OpenBindings)` (cleared on close).
+- Before awaiting async work inside a handler, capture `var token = OpenToken` and recheck `token.IsCancellationRequested` before touching `View` so a stale request never updates a reopened window.
 
-1. Create `Assets/Game/Features/Score/Prefabs/Score.prefab` with a full-stretch RectTransform, Canvas, GraphicRaycaster, CanvasGroup and ScoreView on its root. Put a Text and Button inside a SafeAreaFitter child. Assign the font, both fields and a raycastable button graphic. Use the existing UI root and EventSystem.
-2. In `GameLifetimeScope` add `[SerializeField] private GameObject scorePrefab;`. In Boot assign the prefab to that field. Keep the existing startup factory and table resolver.
-3. In `LocalAssets` add the following method. In `RegisterCustomAssetBackend` append `.WithScore(scorePrefab)` to the existing `new LocalAssets(...)` expression. The Boot scene owns this serialized asset. Dispose only the generated startup object.
+## 4. Create the prefab and wire `LocalAssets`
+
+1. Create `Assets/Game/Features/Score/Prefabs/Score.prefab`:
+   - Root object: full-stretch `RectTransform`, `Canvas`, `GraphicRaycaster`, `CanvasGroup`, and `ScoreView`.
+   - Child object: `SafeAreaFitter` containing a `Text` and a `Button` with a raycastable graphic.
+   - Assign the font and wire `valueLabel` and `addButton` on `ScoreView`. Reuse the framework's `UIRoot` and `EventSystem`.
+2. In `Assets/Game/Bootstrap/GameLifetimeScope.cs`, add `[SerializeField] private GameObject scorePrefab;` and assign `Score.prefab` in `Assets/Game/Scenes/Boot.unity`. Keep the existing startup factory and table resolver.
+3. In `Assets/Game/Bootstrap/LocalAssets.cs`, add `WithScore`:
 
 ```csharp
 public LocalAssets WithScore(GameObject prefab)
@@ -95,7 +104,8 @@ public LocalAssets WithScore(GameObject prefab)
 }
 ```
 
-4. In `LocalAssets.LoadAsync<T>` insert this branch **after the cancellation check and before the startup-only guard**. The existing `IsLocationValid` already queries `_prefabs`. A registry entry by itself cannot load a prefab.
+4. In `GameLifetimeScope.RegisterCustomAssetBackend`, append `.WithScore(scorePrefab)` to the existing `new LocalAssets(...)` expression. The Boot scene owns the serialized prefab, so `LocalAssets.Dispose()` continues to destroy only `_generated`.
+5. In `LocalAssets.LoadAsync<T>`, insert the following branch **after `ct.ThrowIfCancellationRequested()` and before the `_screen`-only guard** (`IsLocationValid` already checks `_prefabs`):
 
 ```csharp
 if (IsInitialized && !_disposed && location == "UI/Score" &&
@@ -103,9 +113,10 @@ if (IsInitialized && !_disposed && location == "UI/Score" &&
     return UniTask.FromResult(new AssetLease<T>(score as T, Borrowed.Instance));
 ```
 
-## 5. Register, open and test the score screen
+## 5. Register, open and verify
 
-Import `Game.Features.Score` in the scope and entry. In `ConfigureGame` keep `InstallSelection(builder)` and the existing entry registration. Add these lines before resolving any windows.
+1. Import `Game.Features.Score` in `Assets/Game/Bootstrap/GameLifetimeScope.cs` and `Assets/Game/Bootstrap/GameEntry.cs`.
+2. In `GameLifetimeScope.ConfigureGame`, keep `InstallSelection(builder)` and the `IGameEntry` registration, and add:
 
 ```csharp
 builder.Register<SessionScore>(Lifetime.Singleton);
@@ -113,11 +124,15 @@ builder.RegisterWindow<ScorePresenter>(new UIWindowConfig("UI/Score", UILayer.Sc
     { Fullscreen = true, CloseOnBack = false });
 ```
 
-For a dedicated first screen, replace the startup open call in `GameEntry.OnBootCompletedAsync` with `await _ui.OpenAsync<ScorePresenter>(ct);`. Remove the unused StartupMessage dependency when retiring that screen. Keep exactly one `IGameEntry`. For a screen requiring arguments use `Presenter<TView,TArgs>` and `OpenAsync<TPresenter,TArgs>(args, ct)`.
+3. To make the score screen the first screen, replace the `OpenAsync` call in `GameEntry.OnBootCompletedAsync` with `await _ui.OpenAsync<ScorePresenter>(ct);` and remove the unused `StartupMessage` parameter. Keep exactly one `IGameEntry`. (For screens requiring arguments, inherit `Presenter<TView, TArgs>` and open via `OpenAsync<TPresenter, TArgs>(args, ct)`.)
+4. Update `Assets/Game/Tests/PlayMode/StarterPlayTests.cs` in your game copy (keep the two Boot loads and awaited `ShutdownAsync()`):
+   - Wait for `ui.IsOpen<ScorePresenter>()`, locate `ScoreView`, assert `0`, invoke `AddButton.onClick` twice, and assert `2`.
+   - Close and reopen `ScorePresenter` through `IUIService`, tap once, and assert `3`.
+   - On the second Boot load, assert `0`.
+   - Add negative tests for an unassigned `scorePrefab` and a mismatched `ViewBase` type.
+5. Run **HCGF → Validate Mini-Game Assets** and fix any errors.
 
-Update `Assets/Game/Tests/PlayMode/StarterPlayTests.cs` in the game copy. Keep the two Boot loads and awaited shutdown. Wait for `IsOpen<ScorePresenter>()`, find ScoreView, assert 0, invoke the button twice, assert 2. Close and reopen via IUIService, tap once and expect 3. On the second boot expect 0. Test an unassigned prefab and a wrong View type separately. Run the asset validator on the built configuration.
+## 6. Extending further
 
-## 6. Extend only when the rule changes
-
-- For a saved high score, register a `SaveableModel<T>` via `RegisterSaveable`, give it a unique SaveKey and update the DTO through `Mutate` after load. For a claimed prize, prepare the claim, progress and reward in the same batch. See [persistence](ARCHITECTURE.md).
-- For a full game, follow [the sample composition](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) and [result presentation](../Samples/Assets/Game/Features/Result/Scripts/ResultPopupPresenter.cs). Move navigation contracts into Game.Core. Other features observe committed outcomes through struct events.
+- **Persist a high score:** Register a `SaveableModel<TData>` via `builder.RegisterSaveable<TModel>()` with a unique `SaveKey`, and update it via `Mutate` after load. For linked claims/rewards, edit all affected models inside one `ISaveService.BeginBatch()` / `Commit(batch)` transaction. See [Architecture](ARCHITECTURE.md).
+- **Scale to a multi-screen game:** Follow the [sample composition root](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) and [result popup presenter](../Samples/Assets/Game/Features/Result/Scripts/ResultPopupPresenter.cs). Place shared navigation interfaces in `Game.Core` and observe committed outcomes across features via `IEventBus` struct events.

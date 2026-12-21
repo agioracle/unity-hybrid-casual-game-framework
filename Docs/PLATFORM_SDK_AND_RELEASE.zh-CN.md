@@ -1,81 +1,144 @@
-# 平台接入与交付
+# 平台 SDK 配置与发布指南
 
 [English](PLATFORM_SDK_AND_RELEASE.md)
 
-记录游戏、目标平台、构建配置和已安装的功能。发布前，必须在目标配置下逐项验证所选功能，并保留验证结果。分别记录框架回归、开发者工具交互、真机测试和渠道审核的结果。
+本文档说明如何将主游戏同步到隔离的平台目标副本、安装各平台 SDK、配置 `FrameworkSettings` 覆盖资产、设置小游戏 WebGL 参数、替换开发期模拟实现，以及按证据等级完成发布门禁核验。
 
-## A. 准备游戏目标工程
+## 目标副本与同步流程
 
-1. 关闭目标副本，在已初始化的游戏主工程执行 **HCGF → Sync to Target Platforms → Sync All**。逐项查看 `.hcgf/last-sync.json`。打开成功的 `IsolatedProjects/Profiles/{Android,iOS,WeChat,Douyin}` 副本。首次打开等待平台配置生效并完成重编译。
-2. 核对 Boot 引用匹配的 `Assets/Settings/FrameworkSettings_App.asset` 或 `FrameworkSettings_MiniGame.asset`。检查游戏 ID、项目存档盐、环境地址和实际适配器。同步会覆盖或删除受管文件，共享改动在主工程完成。
-3. 每个平台副本只安装对应的 SDK。发布凭证保存在仓库外。新副本可复用同平台工程中的 SDK。即使工程使用了备用服务，Unity 也能打开它。分析测试结果前，先检查实际运行的适配器。
+HCGF 将**主游戏工程**（含 `game-profile.json`，不含任何平台 SDK）与位于 `IsolatedProjects/Profiles/{Android,iOS,WeChat,Douyin}` 的各平台**目标副本**（含 `.hcgf-profile.json` 标记）分离。目标副本用于隔离平台 SDK，避免微信与抖音 SDK 在同一个 Unity 工程中发生冲突。
 
-| 目标 | 检查项 | 验收路径 |
+1. 在主游戏工程中打开 **HCGF → Sync to Target Platforms**，勾选目标平台并点击 **Sync All**（或在命令行运行 `python3 Tools/sync_profiles.py --add WeChat`）。执行前请先关闭所有目标平台的 Unity Editor；若存在 `Temp/UnityLockfile`，同步会拒绝执行。
+2. 在 `.hcgf/last-sync.json` 或同步窗口中查看每个目标的结果（`verified`、`updated`、`removed` 及备份路径）。
+3. 使用 Unity 2022.3.62f3 打开 `IsolatedProjects/Profiles/<Target>`。首次打开时，`PlatformSyncWindow.ApplyOnOpen()` 会自动应用对应平台的构建配置与宏定义，请等待重编译完成。
+4. 共享代码、场景、配置表和设置**只在主游戏工程中修改**，修改后再次运行 **Sync All**。同步会覆盖或删除目标副本中的托管共享文件，同时保留目标本地的 SDK 文件。
+
+若同步过程意外中断，请关闭 Unity 并运行 `python3 Tools/sync_profiles.py --recover <Target>` 恢复（详见 [TROUBLESHOOTING.zh-CN.md](TROUBLESHOOTING.zh-CN.md)）。
+
+## 各平台 SDK 配置
+
+每个平台 SDK **只能**安装在对应的目标副本中，严禁在同一 Unity 工程内同时安装微信和抖音 SDK。
+
+| 目标平台 | 所需 Unity 模块与 SDK | 自动配置与包依赖说明 | 真机验收路径 |
+|---|---|---|---|
+| **Android** | Android Build Support | IL2CPP、ARM64、Medium 代码裁剪，清除小游戏宏。 | 安装正式 APK/AAB，测试覆盖旧版本升级、切后台与恢复。 |
+| **iOS** | iOS Build Support、Xcode | Medium 代码裁剪；若 `iOSTargetOSVersionString` 低于 `15.0` 则自动升至 `15.0`。`IosPackageBuildProcessor` 会在 Xcode 工程中移除 `com.hcgf.framework` 的原生 Frameworks 误链接。 | 在 Xcode 编译 arm64，核对签名并装机测试；启用内购时验证 StoreKit 沙箱。 |
+| **WeChat** | WebGL Build Support、`Assets/WX-WASM-SDK-V2`（`Wx.asmdef` / `wx-runtime.dll`）、`Assets/WebGLTemplates` | 单线程 WebGL、High 裁剪、`HCGF_WECHAT_MINIGAME`。同步时自动将默认 Boot 改绑为 `FrameworkSettings_MiniGame.asset`。 | 确认 SDK 已识别，导出小游戏并在微信开发者工具及真机测试。 |
+| **Douyin** | WebGL Build Support、`Packages/com.bytedance.starksdk`（`TTSDK.asmdef` / `com.bytedance.ttsdk.ref` / `ttsdk.dll`）、本地 `Assets/Editor/StarkBuilderSetting.asset` | 单线程 WebGL、High 裁剪、`HCGF_DOUYIN_MINIGAME`。自动注入 `com.unity.nuget.newtonsoft-json` `3.2.1`；TTSDK 6.2.0 及以上不再复制独立的 `com.bytedance.starksdk.unitytools`。同步时将默认 Boot 改绑为 `FrameworkSettings_MiniGame.asset`。 | 确认 SDK 识别与本地 Stark 配置，导出并在抖音开发者工具及真机测试。 |
+
+同步微信或抖音时，若 `IsolatedProjects/WeChatMiniGame` 或 `IsolatedProjects/DouyinMiniGame` 存在可用的 SDK 供体工程，`Tools/sync_profiles.py` 会自动将 SDK 输入复制到新的目标副本中。请将 `StarkBuilderSetting.asset` 及其 `.meta` 保留在抖音副本本地，`Assets/Editor.meta` 由主工程提供。
+
+### 编译宏定义
+
+由 [PlatformBuildMenu.cs](../Packages/com.hcgf.framework/Editor/PlatformBuildMenu.cs) 自动维护：
+
+- **目标宏：** `HCGF_WECHAT_MINIGAME` 或 `HCGF_DOUYIN_MINIGAME`（切换小游戏配置时设置在 WebGL 上；切换 Android/iOS 时清除）。
+- **SDK 检测宏：** 当检测到 `Wx` / `wx-runtime.dll` 或 `TTSDK` / `com.bytedance.ttsdk.ref` / `ttsdk.dll` 程序集时，WebGL 上的 `HCGF_WECHAT_SDK_INSTALLED` 与 `HCGF_DOUYIN_SDK_INSTALLED` 会自动同步。切勿手动强加这些宏；若未检测到，应排查 SDK 导入状态。SDK 未安装前 Unity 仍可使用回退服务打开工程，解读测试结果前请确认实际生效的适配器。
+
+### 小游戏 WebGL 与裁剪配置
+
+切换到微信或抖音配置时，会自动应用以下 WebGL `PlayerSettings`：
+
+| 配置项 | 取值 | 原因 |
 |---|---|---|
-| Android | Android Build Support、IL2CPP、包名、签名 | 安装候选包、覆盖升级、切后台与恢复。 |
-| iOS | iOS Build Support、Xcode，生成工程部署目标 15.0 以上 | 编译 arm64，核对签名、设备安装和必要的商店沙箱。 |
-| 微信 | WebGL、`Assets/WX-WASM-SDK-V2`、`Wx.asmdef` | 核对微信配置和 SDK 检测，导出后在微信开发者工具打开。 |
-| 抖音 | WebGL、`Packages/com.bytedance.starksdk`、`TTSDK.asmdef` | 核对抖音配置、本地 Stark 设置和 SDK 检测，在抖音开发者工具检查产物。 |
+| Managed Stripping Level | `High` | 控制首包在 4 MB 预算内。 |
+| Strip Engine Code | `true` | 移除未使用的引擎模块。 |
+| WebGL Exception Support | `ExplicitlyThrownExceptionsOnly` | 避免 `UniTask` / `try-catch` 触发 Emscripten 中止，同时控制包体开销。 |
+| WebGL Compression Format | `Disabled` | 由微信/抖音导出工具自行压缩。 |
+| WebGL Memory Size | `256`（MB） | 基线初始堆内存。 |
+| WebGL Data Caching | `false` | 由小游戏文件系统外部管理缓存。 |
+| WebGL Threads Support | `false` | 小游戏为单线程运行，所有回调必须回到 Unity PlayerLoop。 |
 
-[平台代码](../Packages/com.hcgf.framework/Editor/PlatformBuildMenu.cs) 选择 `HCGF_WECHAT_MINIGAME` 或 `HCGF_DOUYIN_MINIGAME`，对应 `HCGF_WECHAT_SDK_INSTALLED` 或 `HCGF_DOUYIN_SDK_INSTALLED` 来自 SDK 检测。缺程序集时查明原因，勿强行添加宏。抖音副本使用 `Newtonsoft.Json` 3.2.1。复制器对 TTSDK 6.2.0 及以后版本省去单独的 UnityTools 包。`StarkBuilderSetting.asset` 及 .meta 只在抖音工程保留。父目录的 `Assets/Editor.meta` 由主工程同步。若与未托管的本地文件冲突，同步会停止。
+由于 Managed Stripping 为 `High`，所有由 DI 解析的带参构造函数都必须直接在构造函数上标注 `[VContainer.Inject]` 或 `[UnityEngine.Scripting.Preserve]`（仅标注在类上不足以保留带参构造函数）。
 
-小游戏使用 High 级别的托管代码裁剪，启用引擎裁剪和单线程 WebGL。异常支持设为 `ExplicitlyThrownExceptionsOnly`，初始内存为 256 MB。构建时关闭 Unity 压缩和数据缓存。Unity 回调在 PlayerLoop 上执行。
+## FrameworkSettings 预设与平台覆盖资产
 
-使用转换后的包测试。检查前后台切换、胶囊安全区、存储配额和用户拒绝授权时的行为。测试弱网、低内存和进程终止的情况。
+生成的游戏在 `Assets/Settings/` 下包含两套预设：
+- `FrameworkSettings_App.asset`（`Boot.unity` 默认引用，供 Android 与 iOS 使用）
+- `FrameworkSettings_MiniGame.asset`（同步微信/抖音时自动绑定到默认 `Boot.unity`，若 `Boot.unity` 使用了自定义引用则会保留）
 
-### 在主工程配置平台差异
+Inspector 在 Edit Mode 下会自动检查 `Boot.unity` 的服务注册（不进入 Play Mode）；手动修改场景或安装器后可点击 **Refresh Boot status** 刷新。关于 **registered** 与 **selected** 的区别以及 **Show all modules**，详见 [HCGF.Editor 说明](../Packages/com.hcgf.framework/Editor/README.zh-CN.md)。
 
-1. 在已初始化的主工程中，Android 和 iOS 选择 `Assets/Settings/FrameworkSettings_App.asset`，微信和抖音选择 `FrameworkSettings_MiniGame.asset`。编辑模式下 Inspector 自动检查 Boot，点击 **Refresh Boot status** 可重新检查。在平台副本中，选中 Boot 引用的预设可查看实际生效的只读配置。模块选择与服务注册的区别见 [Inspector 指南](../Packages/com.hcgf.framework/Editor/README.zh-CN.md)。**Show all modules** 可查看未启用模块的配置，勾选后不会安装模块。
-2. 点击 **Create WeChat overrides** 或对应平台按钮，在主工程保存 `Assets/Settings/Platforms/<目标平台>.asset` 及 Unity 元数据。帧率为 0 时沿用预设值。未勾选的分组继承预设，勾选后整组替换，留空即可清除继承值。API 地址、CDN 地址、激励视频、插屏分别控制。
-3. 例如，在 MiniGame 预设的 **Required Rewarded Placements** 中加入 `revive`。分别在微信和抖音覆盖资产中勾选 **Override Rewarded**，将 `revive` 映射到各自的广告单元 ID。默认 ID 也可满足必需广告位。已安装广告服务并声明必需广告位或启用 `RequireProductionAdapter` 时，发布检查要求 ID 有效、映射完整、同类广告位不重复。只填 Banner ID 无法通过。仍需分别在真机验证广告就绪状态。
-4. 保存并执行 **Sync All**。同步工具将对应覆盖资产绑定到目标场景的标准启动作用域。Boot 在私有副本上合并配置，主场景、基础预设、游戏 ID 和存档盐保持不变。在 Unity 中删除覆盖资产后再次同步即可恢复继承。如果 Boot 已引用自定义预设，同步工具会保留引用，遇到覆盖绑定冲突时需先处理冲突。
+### 配置平台覆盖资产
 
-已有项目升级时，一起更新框架包、配套创建与同步工具，以及 `Assets/Editor/Platforms/SettingsProfile.cs` 和对应元数据。合并本地改动，保留原来的两份预设、GUID、游戏档案和存档盐。没有覆盖资产时继续使用原配置。不要重新执行 Create Game。标准会话的游戏 ID 必须与 `game-profile.json` 一致。变更身份前需安排存档迁移。SDK 专属文件仍由平台副本维护。
+如需在不复制整套预设的前提下按平台区分接口地址或广告位 ID：
 
-## B. 验证框架的 SDK 接入
+1. 在主游戏工程中选中 `FrameworkSettings_App.asset`（Android/iOS）或 `FrameworkSettings_MiniGame.asset`（微信/抖音）。
+2. 点击 **Create `<Target>` overrides**，在 `Assets/Settings/Platforms/<Target>.asset` 创建 `PlatformSettingsOverride` 资产。
+3. 配置覆盖字段：
+   - `targetFrameRate`：`0` 表示继承基础预设，正数则覆盖。
+   - 四个独立开关分组：**Override Api**（`baseUrl`）、**Override Cdn**（`hostServer`、`fallbackHostServer`）、**Override Rewarded**（`rewardedAdUnitId`、`rewardedPlacements`）、**Override Interstitial**（`interstitialAdUnitId`、`interstitialPlacements`）。未勾选的分组继承预设；勾选后整组覆盖（包括空值）。
+4. 在基础预设中声明业务必需广告位（`requiredRewardedPlacements`、`requiredInterstitialPlacements`），在各目标覆盖资产中映射到对应平台的广告位 ID。
+5. 保存并运行 **Sync All**。同步会将覆盖资产绑定到目标副本的默认 `Boot.unity` 作用域上；运行时仅应用到私有拷贝，不修改主工程的 `gameId` 或 `save.integritySalt`。如需恢复继承，在主工程中删除该覆盖资产并重新同步即可。
 
-使用未初始化的框架和 macOS Unity Hub 编辑器。专用 SDK 工程分别为 `IsolatedProjects/WeChatMiniGame`、`IsolatedProjects/DouyinMiniGame`。先关闭工程，各自准备对应 SDK、`Assets/MiniGameVerification/Editor` 专项测试和导出器。[导出器源码](../Tools/verification/platforms/exporters) 位于运行代码之外。禁止在同一 Unity 工程装入双 SDK。
+## 替换开发期模拟实现
 
-日常示例验证使用临时副本。可加 `--sdk-root /path/to/parent` 指向包含 `IsolatedProjects` 的目录。小游戏加 `--export` 验证临时导出，加 `--keep-project` 留下副本。iOS 路径导出并编译无签名 Release 应用。
+检查 `game-profile.json` 中的 `simulations` 以及是否存在 `Assets/Editor/Validation/DevelopmentAdapterGuard.cs`。只要仍有开发期模拟项启用，`DevelopmentAdapterGuard`（`callbackOrder = -1000`）就会在任何非 Development 构建中抛出 `BuildFailedException` 中止打包。
+
+发布前请按顺序完成：
+1. 将所有 mock/开发期提供方（广告、内购渠道/校验器/权威端、账号认证器、云存档传输、账号迁移传输）替换为在目标平台上标注了 `[ProductionAdapter]` 的正式实现。
+2. 确认 `game-profile.json` 中所有开发期提供方均已替换后，再移除 `DevelopmentAdapterGuard.cs`。
+3. 将默认的 `save.integritySalt`（`"hcgf-change-me-per-game"`）替换为项目专属的非空密钥，并确认 `gameId` 与 `game-profile.json` 一致。
+4. 面向商店或小游戏平台发布时，将 `releaseAdsPolicy` 与 `releaseIapPolicy` 设为 `RequireProductionAdapter`（`AllowMockInRelease` 会产生警告，严禁对外发布）。
+5. 运行 **HCGF → Validate Mini-Game Assets**。`HcgfBuildPreprocessor` 在每次打包前都会运行同一套检查，并在 Release 构建中拦截默认盐值、非 HTTPS 的正式 CDN 地址、不完整的广告位映射（仅配置 Banner ID 无法通过）以及非生产环境的变现/联网适配器。
+
+## 框架 SDK 集成验证（框架维护者）
+
+在 macOS 上未初始化的框架仓库中，日常示例与创建回归请使用临时隔离副本（若 `IsolatedProjects` 在其他路径，追加 `--sdk-root <dir>`；需临时导出小游戏加 `--export`；需保留工作区加 `--keep-project`）：
 
 ```sh
 python3 Tools/verification/verify_sample.py --target wechat
 python3 Tools/verification/verify_sample.py --target douyin
 python3 Tools/verification/verify_sample.py --target ios
-python3 Tools/verification/verify_creation.py --case generated
-python3 Tools/verification/verify_creation.py --case workflow
-python3 Tools/verification/verify_creation.py --case ios
+python3 Tools/verification/verify_creation.py --case generated --case workflow --case ios
 ```
 
-长期保留的验证工程需先审查同步计划。从框架根目录执行，每次评审使用独立计划文件。
-
-以下命令默认处理两个平台。只验证一个平台时，给 `check`、`plan-sync`、`test`、`validate` 和 `export` 都加上 `--target wechat` 或 `--target douyin`。`apply-sync` 按保存的计划选择目标，不能通过命令行参数缩小计划范围。
+针对持久化的隔离 SDK 验证工程（`IsolatedProjects/WeChatMiniGame` 与 `IsolatedProjects/DouyinMiniGame`，已预装对应 SDK、`Assets/MiniGameVerification/Editor` 测试以及 [Tools/verification/platforms/exporters](../Tools/verification/platforms/exporters)），请使用 [Tools/verification/platforms/minigames.py](../Tools/verification/platforms/minigames.py) 的审阅式同步流程。可在 `check`、`plan-sync`、`test`、`validate`、`export` 中加 `--target wechat` 或 `--target douyin` 指定单平台（`apply-sync` 始终以计划文件内记录的目标为准）：
 
 ```sh
 runner=Tools/verification/platforms/minigames.py
 python3 "$runner" check
 python3 "$runner" plan-sync --plan /tmp/hcgf-review.json
-```
-
-核对目标、路径和前后摘要。after 为 null 表示将删除该文件。框架包和套件来自根目录，游戏、设置和 link.xml 来自 Samples。需保留现有两份框架预设时，在生成计划时加 `--keep-settings`。候选 CI 比较不带该选项的默认计划，需单独解决差异。
-
-只应用审查并获准的原计划。输入变化后重新评审。测试及资产检查通过后，`export --fresh` 隔离构建输入，并在新导出报告目录保留产物。开发者工具打开报告记录的输出路径。
-
-```sh
+# 核对 target、path 与前后哈希（after 为 null 表示删除该文件）。
+# 仅在需要保留现有隔离预设时对 plan-sync 追加 --keep-settings。
 python3 "$runner" apply-sync --plan /tmp/hcgf-review.json
 python3 "$runner" test
 python3 "$runner" validate
 python3 "$runner" export --fresh
 ```
 
-## C. 发布判定
+`export --fresh` 会将干净的构建输入复制到临时工作区，并把导出的小游戏产物保存在新的证据目录下，可直接导入微信或抖音开发者工具验收。
 
-- 审查 `game-profile.json` 的 simulations 和[构建检查](../Packages/com.hcgf.framework/Editor/MiniGameAssetValidator.cs)。替换所有实际使用的模拟服务和测试 ID 后，才可移除 DevelopmentAdapterGuard。验证非开发包确实使用目标适配器。默认或空存档盐不可发布。
-- 广告需验证真实广告位、就绪状态、取消和重复回调。离线纯广告游戏无需支付后端。接入商店时须在对应沙箱验证账号归属、验单履约、延迟批准、恢复、重试、确认、退款与撤销。自动续订订阅需要单独设计。
-- 在线功能对真实后端验证平台登录码交换、凭证刷新、平台内跨设备冲突、游客导入、切号和响应丢失。历史余额进入权威经济系统之前必须制定接纳规则。
+## 发布门禁清单与证据等级
 
-### 需实测的候选预算
+汇报发布就绪度时必须明确区分证据等级——低等级验证不能替代高等级验证：
 
-在最低支持机型上，小游戏目标主包小于 4 MB，冷启动首屏小于 3 秒。用 64 KiB 代表样本和 256 KiB 压力样本测快照。每条记录不超过 `SnapshotStoreCapabilities.MaxRecordBytes`，总空间另计双槽、迁移与订单历史。真实写入至少 100 次，同步保存目标 p95 ≤ 20 ms、p99 ≤ 40 ms。预热后跑十轮游戏，检查每帧新增分配和残留句柄。
+| 证据等级 | 能证明什么 | 不能证明什么 |
+|---|---|---|
+| **1. 本地模拟 / EditMode 与 PlayMode 测试** | DI 装配、状态机、存档原子性、契约合规 | 真实 SDK 回调、WebGL 裁剪、真机内存 |
+| **2. 隔离 SDK 校验与批处理导出** | `MiniGameAssetValidator`、WebGL/iOS 编译、裁剪与包体产物 | 运行时广告填充、真实支付结算、真机性能 |
+| **3. 平台开发者工具 / Xcode 验收** | 导出包正常加载、胶囊安全区、控制台与网络无异常 | 低端机内存、真实商店/渠道计费 |
+| **4. 真机与沙箱实测** | 冷启动耗时、存档延迟、前后台切换、真实广告/内购/登录链路 | 渠道/商店审核放行 |
+| **5. 渠道 / 商店审核通过** | 正式版本获准面向玩家发布 | — |
 
-记录提交、目标、SDK 与工具版本、产物哈希、设备、网络、样本量、结果和未决风险。上述预算是目标，签署验收需要实测证据。见[验收场景](TROUBLESHOOTING_AND_QA.zh-CN.md)。
+### 发布前核对清单
+
+- **身份与完整性：** 已设置唯一且非空的 `save.integritySalt`，`gameId` 与 `game-profile.json` 一致，替换全部模拟实现后已移除 `DevelopmentAdapterGuard.cs`，发布凭据保存在仓库之外。
+- **广告：** 所有必需广告位均已配置真实平台 ID，已在真机实测加载就绪、取消播放与重复回调去重。（纯离线广告游戏无需内购后端。）
+- **内购：** 已在对应平台沙箱实测账号归属绑定、服务端验单发货、延迟审批、恢复购买、重试、确认、退款与权益回收。自动续费订阅需单独设计。
+- **联网与云存档：** 已对接真实后端验证平台登录 code 换取、凭据刷新、同平台多设备冲突、游客导入、账号切换以及丢包对账。未经明确的验收策略，不得将历史本地余额直接导入权威经济系统。
+- **小游戏运行时：** 已在转换后的包体上验证前后台切换、胶囊安全区、存储配额、权限拒绝、弱网、低内存警告（`MemoryWarningEvent`）及杀进程恢复。
+- **性能预算（在最低支持机型上实测）：**
+  - 小游戏主包 `< 4 MB`；冷启动首屏 `< 3 s`。
+  - 实测 `64 KiB`（典型）与 `256 KiB`（压力）快照，确保单条记录（含双槽位、迁移证据与订单历史）在 `SnapshotStoreCapabilities.MaxRecordBytes` 预算内（小游戏为 `850 KiB`）。
+  - 至少 `100` 次真实同步写盘：`p95 <= 20 ms`，`p99 <= 40 ms`。
+  - 预热后连续运行 10 轮游戏循环，无持续增长的周期性分配与泄漏句柄。
+
+签核时请完整记录提交 SHA、目标平台、SDK 与工具版本、产物哈希、设备型号、网络条件、样本量、实测结果与未解风险。验收场景详见 [TESTING.zh-CN.md](TESTING.zh-CN.md)。
+
+## 规则
+
+- **严禁在同一 Unity 工程中同时安装微信与抖音 SDK**，两者的 WebGL 模板、`.jslib` 插件与导出器相互冲突。
+- **切勿在目标副本中编辑共享文件**，下次 **Sync All** 会直接覆盖托管路径。
+- **切勿对已打开的 Unity 工程执行 batchmode 或同步**，且严禁手动删除 `Temp/UnityLockfile`。
+- **严禁发布包含 mock 提供方或测试 ID 的构建**，也切勿将本地模拟或 Editor 测试等同于生产发布批准。

@@ -1,38 +1,99 @@
-# From a resource address to a live object
+# Assets, Pools, Scenes, and YooAsset
 
 [简体中文](ASSET_AND_YOOASSET_GUIDE.zh-CN.md)
 
-Before you configure a collector, check which backend `GameLifetimeScope.RegisterCustomAssetBackend` selects. The backend resolves each asset address. When you register a window, you associate a Presenter with an address. Check that the asset service can load the asset at that address.
+This guide explains how HCGF resolves asset addresses, manages asset leases and object pools, loads gameplay scenes, and migrates a starter game from a local asset backend to YooAsset 2.3.x.
 
-## Choose the resource path
+## Asset backends
 
-- [Starter LocalAssets](../Tools/creation/templates/Game/Bootstrap/LocalAssets.cs) constructs `UI/Startup` from a font and resolves table TextAssets from the manifest. Follow [the score example](FEATURE_COOKBOOK.md) to add a local prefab.
-- [Samples](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) uses serialized address/prefab pairs. In Boot, check the exact address, expected View type, child references and font. Direct Boot references pull their dependencies into the player.
-- Returning `true` after registering a custom backend retains pool, preload and memory services. It skips both default YooAsset and scene registrations. A custom backend needing gameplay scenes must supply its own `ISceneService` and shutdown handling.
+Game code depends only on `HCGF.Assets.IAssetService` and `HCGF.Assets.ISceneService`—never directly on YooAsset APIs. Before configuring bundles or collectors, check `GameLifetimeScope.RegisterCustomAssetBackend(IContainerBuilder, AssetSettings)` in `Assets/Game/Bootstrap/GameLifetimeScope.cs`:
 
-## Migrate a game to YooAsset
+- **Starter game (`LocalAssets`):** `RegisterCustomAssetBackend` registers `LocalAssets` and returns `true`. It builds `UI/Startup` from the serialized `uiFont` and resolves config `TextAsset`s from `ConfigManifest.ResolveByLocation`. Follow [FEATURE_COOKBOOK.md](FEATURE_COOKBOOK.md) to register additional local prefabs.
+- **Samples (`SampleAssetService`):** [Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) binds serialized `(address, prefab)` pairs in `Boot.unity` alongside `ConfigManifest`. Direct references on `Boot.unity` pull their dependencies into the initial player build.
+- **YooAsset default path:** returning `false` (or removing the override) lets `AssetsInstaller` register `YooAssetService`, `YooSceneService`, `IYooInitParametersFactory`, and the `hcgf.scenes` shutdown step (`order = 700`).
 
-1. Inventory window addresses, table constants, scene locations and optional audio. Record the first frame that needs each asset. Build real prefabs for any generated view that you keep.
-2. Set up YooAsset 2.3.x collectors in the game. Match `AssetSettings.packageName`, default `DefaultPackage`. Use stable unique locations for loadable prefabs, scenes and table assets. Keep dependent textures, materials and fonts referenced by GUID. Avoid duplicate collection, including across shared atlases.
-3. Replace the custom registration with the preset default path. Remove the override or return `false` without registering another backend. Keep `InstallAssets` and boot initialization. Remove obsolete direct Boot dependencies only after resolving all addresses and checking config bindings.
-4. Inspect [AssetSettings](../Packages/com.hcgf.framework/Runtime/Assets/AssetSettings.cs). Test EditorSimulate first, then Offline with actual built-in content, or Host/Web with deployed manifests and bundles. Configure `hostServer` and `fallbackHostServer`, download tags, concurrency and retry policy. New presets leave CDN addresses and boot tags empty and disable full startup downloads. For the default Host/Web factory, release validation requires a non-local HTTPS origin and checks any fallback. Offline and local backends need no CDN. Clear the test cache and check the target package.
-5. Keep only Boot enabled in Build Settings. Load other scenes via `ISceneService.LoadSceneAsync`. For additive scenes track the address and await `UnloadSceneAsync`. Check that cancellation and unload failures leave active dependencies intact.
+Returning `true` from `RegisterCustomAssetBackend` still runs `AssetServicesInstaller`, which registers `GameObjectPool` (`IGameObjectPool`), `PreloadService` (`IPreloadService`), `MemoryPressureService`, `AssetsBootStep`, and the `hcgf.pool` (`800`) and `hcgf.preload` (`850`) shutdown steps. It skips `YooAssetService` and `YooSceneService`; a custom backend that loads gameplay scenes must register its own `ISceneService` and shutdown step.
 
-## Manage ownership
+## Migrating to YooAsset
 
-A lease must outlive the last reader. This short-lived example reads text while the lease is valid. For a sprite displayed over many frames hold the lease until the image releases its reference.
+1. **Inventory addresses:** list every window address, `ConfigManifest` table location, scene address, and audio/VFX asset. Record the first frame each asset is needed and replace any runtime-generated starter view with a real prefab.
+2. **Configure YooAsset 2.3.x collectors:** match `AssetSettings.packageName` (default `"DefaultPackage"`). Assign stable, unique addresses to directly loaded prefabs, scenes, and config `TextAsset`s. Let dependent textures, materials, and fonts be pulled by GUID—avoid collecting shared assets or atlases twice.
+3. **Enable the default backend:** remove the `RegisterCustomAssetBackend` override (or return `false` without registering a custom `IAssetService`). Keep `InstallAssets(builder, cfg.assets)` in `InstallFrameworkModules`. Delete obsolete direct prefab references from `Boot.unity` only after all addresses and config bindings resolve through YooAsset.
+4. **Configure `AssetSettings`:** inspect [AssetSettings.cs](../Packages/com.hcgf.framework/Runtime/Assets/AssetSettings.cs) in your `FrameworkSettings` preset (`Assets/Settings/FrameworkSettings_App.asset` or `FrameworkSettings_MiniGame.asset`).
+
+| Field | Default | Purpose |
+|---|---|---|
+| `packageName` | `"DefaultPackage"` | YooAsset package name. |
+| `editorPlayMode` | `EditorSimulate` | Play mode in the Unity Editor (`AssetDatabase` simulation). |
+| `appPlayMode` | `Offline` | Native Android/iOS play mode (`Offline` = StreamingAssets, `Host` = built-in + CDN). |
+| `webPlayMode` | `Web` | WebGL / mini-game play mode (CDN streaming + platform cache). |
+| `hostServer` / `fallbackHostServer` | `""` in created presets (`"http://127.0.0.1/CDN"` in class defaults) | Primary and fallback CDN base URLs for `Host` and `Web` modes. |
+| `downloadAllOnBootForApp` | `false` in created presets (`true` in class default) | When `true` in `Host` mode, downloads all changed bundles during Boot. |
+| `bootDownloadTags` | `[]` | Tags downloaded during Boot. Keep minimal (first-screen only) on mini-games. |
+| `maxConcurrentDownloads` | `8` (`6` in `FrameworkSettings_MiniGame`) | Parallel bundle download limit. |
+| `downloadRetryCount` | `3` | Retry count per failed bundle download. |
+
+5. **Mini-game file systems:** for WeChat or Douyin, override `FrameworkLifetimeScope.CreateYooParametersFactory()` to return an `IYooInitParametersFactory` using YooAsset's mini-game file system (`WechatFileSystemCreater` / `TiktokFileSystemCreater`). See [YooInitParametersFactory.cs](../Packages/com.hcgf.framework/Runtime/Assets/YooAsset/YooInitParametersFactory.cs).
+6. **Verify play modes in order:** test `EditorSimulate` first, then `Offline` with built-in bundles, then `Host` or `Web` against deployed manifests and bundles. Release validation (`SettingsChecks.Resources`) requires `hostServer` (and any non-empty `fallbackHostServer`) to be a non-local `https://` URL without userinfo, query, or fragment when using `DefaultYooInitParametersFactory` in `Host` or `Web` mode. Clear the local cache before testing fresh downloads.
+
+## Asset leases and downloads
+
+All asset loads are asynchronous because synchronous bundle loading is unsupported on WebGL and mini-games.
+
+- **`LoadAsync<T>` returns `AssetLease<T>`:** keep the lease alive until the last consumer finishes reading the asset. Disposing the lease releases the reference; accessing `lease.Asset` after disposal throws `ObjectDisposedException`.
 
 ```csharp
-using var lease = await assets.LoadAsync<UnityEngine.TextAsset>(location, ct);
+using var lease = await _assets.LoadAsync<UnityEngine.TextAsset>(location, ct);
 string text = lease.Asset.text;
 ```
 
-`InstantiateAsync` ties instance lifetime to its release handling. Destroy the instance through its owner. For frequent objects use `IGameObjectPool`. Prewarm before bursts, prefer `RentAsync` or `TryRent`, and dispose the rental once. A stale generation cannot return the next renter's instance. Reset listeners and state between uses. Trim inactive objects under pressure.
+For long-lived assets (such as a `Sprite` assigned to a UI `Image`), store the `AssetLease<Sprite>` on the owner and dispose it only after clearing the reference.
 
-Check `GetDownloadBytes` before prompting. Inspect the boolean from `DownloadAsync`. Handle missing content, network denial, failed fallback and a retry after partial download. Call `UnloadUnusedAsync` at a transition after releasing handles. Keep large windows uncached and inspect actual memory after ten open/close cycles.
+- **`InstantiateAsync`:** attaches `AssetReleaseOnDestroy` to the spawned `GameObject` so the asset reference is released automatically when the instance is destroyed.
+- **On-demand downloads:** check `_assets.GetDownloadBytes(tags)` before prompting the player, then inspect the `bool` returned by `_assets.DownloadAsync(tags, progress, ct)`. Handle missing content, network errors, fallback failure, and retries after partial downloads.
+- **Preloading and memory:** use `IPreloadService` to download tagged bundles in the background (`Pause()` during gameplay, `Resume()` in menus). Call `_assets.UnloadUnusedAsync()` at scene transitions after releasing leases. `MemoryPressureService` listens to `Application.lowMemory` and `MemoryWarningEvent` to trim caches automatically.
 
-## Art and delivery checks
+## Object pooling (`IGameObjectPool`)
 
-Keep raw art and audio masters outside Assets. Avoid Resources. Disable texture Read/Write, cap textures at 2048 px and prefer 1024 px on mini-games. Compress clips longer than two seconds. Check licensing, missing Chinese glyphs, fallback fonts and safe-area clipping on the smallest screen.
+Use `IGameObjectPool` for high-frequency objects (projectiles, VFX, coins). Pooled objects do not use VContainer injection; initialize them explicitly or implement `IPoolable`.
 
-Run **HCGF → Validate Mini-Game Assets**. Compare the final package and subpackages against the [delivery budget](PLATFORM_SDK_AND_RELEASE.md). Check first load, warm start, CDN failure, cache upgrade and rollback on the device.
+- **Prewarm:** call `await _pool.PrewarmAsync(location, count, ct)` before bursts. Prewarming slices instantiation to a 2.5 ms per-frame budget.
+- **Rent and return:** prefer `RentAsync` or synchronous `TryRent` (after prewarming) and dispose the returned `GameObjectRental` once. Each rental carries a monotonically increasing generation, so a stale callback cannot return an instance that was already rented to another caller. Use `Despawn(instance)` only for synchronous local returns.
+- **Cleanup:** reset component state and event listeners on return. Call `TrimInactive()` under memory pressure to destroy idle instances and release their prefab leases. Only call `Clear(location)` when no instances of that location are active.
+
+See [HCGF.Assets README](../Packages/com.hcgf.framework/Runtime/Assets/README.md) for custom `IGameObjectRentalOwner` rules.
+
+## Scenes (`ISceneService`)
+
+Keep **only** `Assets/Game/Scenes/Boot.unity` enabled in Unity's Build Settings. Load gameplay scenes through `ISceneService`:
+
+```csharp
+await _scenes.LoadSceneAsync("Scenes/Level01", LoadSceneMode.Additive, progress, ct);
+// Later:
+await _scenes.UnloadSceneAsync("Scenes/Level01");
+```
+
+- `YooSceneService` serializes scene transitions and rejects duplicate active locations.
+- For `LoadSceneMode.Additive`, cancelling a load completes the load and unloads the scene before throwing; a failed unload retains its handle for retry.
+- For `LoadSceneMode.Single`, cancellation is checked before starting; once loading starts, the actual result is reported.
+- Shutdown awaits `ISceneService.ShutdownAsync()` before disposing the asset backend. Custom backends must register an equivalent `ShutdownStep`.
+
+## Art budgets and validation
+
+Run **HCGF → Validate Mini-Game Assets** (`MiniGameAssetValidator`) before every build. The same checks run automatically in `HcgfBuildPreprocessor` before player builds:
+
+| Check | Rule | Result |
+|---|---|---|
+| `Assets/**/Resources/` | Forbidden for project assets; keep third-party SDK `Resources/` minimal. | Error (project) / Warning (third-party) |
+| Build Settings scenes | Only `Boot.unity` enabled; no `/Features/` scenes. | Error |
+| Texture Read/Write | Disable `Read/Write` unless CPU access is required. | Warning |
+| Texture max size | Cap at `<= 2048` px (prefer `<= 1024` px for mini-games). | Warning |
+| Audio compression | Compress `AudioClip`s longer than 2 s (ADPCM for SFX, Vorbis for BGM; avoid PCM). | Warning |
+
+## Rules
+
+- **Keep raw art, PSDs, and master audio outside `Assets/`** so Unity never imports or packages source files.
+- **Never use `Resources/` folders** in game code because Unity packs all `Resources/` into the initial build, breaking the `< 4 MB` mini-game first-package budget.
+- **Never cache heavy occasional windows:** set `CacheOnClose = false` on `UIWindowConfig` and verify memory stays flat across 10 open/close cycles.
+- **Check font glyphs and safe areas on the smallest target device:** verify Chinese fallback fonts, license compliance, and `SafeAreaFitter` layout.
+- **Test device delivery paths:** verify cold first load, warm start, CDN failure/fallback, cache upgrade, and rollback against the budgets in [PLATFORM_SDK_AND_RELEASE.md](PLATFORM_SDK_AND_RELEASE.md).
