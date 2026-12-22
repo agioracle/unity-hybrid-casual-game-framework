@@ -13,7 +13,7 @@
 | 框架根工程 | 有 `Tools/creation/host-seed.json` 与 `Assets/Editor/Creation/`，无 `game-profile.json` | 框架运行时/编辑器代码、启动模板（`Tools/creation/templates/Game`）、工具与回归测试。 |
 | 示例工程 | `Samples/Packages/manifest.json` 引用上级两个本地包 | 完整演示、示例预制体、示例规则、测试数据与断言。 |
 | 游戏主工程 | 有 `game-profile.json`（`platform: "Shared"`）和 `game-platforms.json`，无 `.hcgf-profile.json` | 跨平台游戏源码、配置、原始数据（`Sources/`）和游戏自建工具。 |
-| 平台副本 | `IsolatedProjects/Profiles/<target>/.hcgf-profile.json`（优先级高于 `game-profile.json`） | 仅限该平台专属的 SDK 文件与本地构建产物。 |
+| 平台副本 | `TargetPlatforms/{GameName}_{PlatformName}/.hcgf-profile.json`（优先级高于 `game-profile.json`） | 仅限该平台专属的 SDK 文件与本地构建产物。 |
 | SDK 验证工程 | `IsolatedProjects/WeChatMiniGame` 或 `IsolatedProjects/DouyinMiniGame` | 用于框架 QA 的已部署小游戏 SDK、平台测试与导出器。 |
 
 在**框架根工程**中，`Assets/Game` 只保留仅带相机的 `Scenes/Boot.unity` 及其 `.meta` 文件。建项初始化会保留宿主场景的 GUID 并替换场景内容，按模块选择渲染安装器与 PlayMode 测试，并在 `json` 或 `excel` 模式下运行导表器。`--config none` 时，2.3 生成器会保留 `Game.Core` 供共享契约使用，仅省略 `Core/Configs/`、`Data/` 和配置启动步骤。
@@ -42,7 +42,8 @@ Packages/
 Sources/                       Assets 之外的制作源文件（ConfigSource/、ArtSource/）
 Tools/                         CLI 脚本与 creation/offline/ 套件缓存
 .hcgf/                         本地备份、同步报告与事务日志（不纳入版本控制）
-IsolatedProjects/Profiles/     同步生成的平台副本（不纳入版本控制）
+IsolatedProjects/             隔离测试、SDK 验证工程与验证日志
+TargetPlatforms/              同步生成的平台副本（不纳入版本控制）
 ```
 
 ## 3. 单向依赖图
@@ -102,5 +103,5 @@ Packages/com.hcgf.framework  HCGF.* 运行时程序集
 - 严禁手改 `Assets/Game/Core/Configs/Generated/`、`Assets/Game/Data/Configs/` 或 `ConfigManifest.asset` 中的生成文件，必须通过导表脚本生成。
 - 移动 Unity 资源时务必连同 `.meta` 文件一起移动，并保持 `Tools/creation/templates/Game` 中脚本、字体与场景的 GUID 稳定。
 - 切勿通过重写 `Tools/creation/host-seed.json` 强行让自定义文件通过初始化；仅评审预期的模板改动，并用 `python3 -m unittest Tools.tests.test_host_skeleton -v` 验证。
-- 不要将 `.hcgf/`、`IsolatedProjects/`、缓存、导出包、密钥或测试数据库纳入版本控制。
+- 不要将 `.hcgf/`、`TargetPlatforms/`、`IsolatedProjects/`、缓存、导出包、密钥或测试数据库纳入版本控制。
 - 验证流程与 CI 检查详见 [TESTING.zh-CN.md](TESTING.zh-CN.md)。

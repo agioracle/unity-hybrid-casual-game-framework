@@ -10,7 +10,7 @@
 |---|---|---|
 | **HCGF → Create Game** | 干净宿主 | 一次性初始化当前工程；生成 `game-profile.json` 与 `game-platforms.json`。 |
 | **HCGF → Manage Modules** | 游戏主工程 | 预览并增量添加可选模块；应用后先验证 Boot 再同步目标平台。 |
-| **HCGF → Sync to Target Platforms** | 游戏主工程 | 打开同步窗口（Sync All 或按平台同步）更新已关闭的目标副本；写入 `.hcgf/last-sync.json`。 |
+| **HCGF → Sync to Target Platforms** | 游戏主工程 | 关闭所有平台副本后点击 **Sync All**。副本位于 `TargetPlatforms/{GameName}_{PlatformName}`，各平台结果见 `.hcgf/last-sync.json`。 |
 | **HCGF → Config → Export Configs** | 游戏主工程（含配表） | 导出配表与多语言至运行时 JSON、生成 C# 代码及 `ConfigManifest.asset`。 |
 | **HCGF → Config → Validate Configs** | 游戏主工程（含配表） | 对导出的配置与 Manifest 绑定执行 `--check` 校验。 |
 | **HCGF → Config → Open Config Source** | 游戏主工程（含配表） | 在系统文件管理器中打开 `Sources/ConfigSource/`。 |
@@ -22,14 +22,17 @@
 工程工具在游戏工程根目录运行；框架验证脚本在干净框架根目录运行。完整参数见[模块说明](MODULES.zh-CN.md)与[测试指南](TESTING.zh-CN.md)。
 
 ```sh
-# 预览模块解析或初始化一次性游戏副本
+# 仅预览。去掉 --preview 才会初始化当前副本并生成 TargetPlatforms/Demo_Android
 python3 Tools/create_game.py --preview --id com.demo.game --name "Demo" --config json --platform Android --module economy
 
 # 在已初始化的游戏主工程中预览或应用增量模块安装
-python3 Tools/manage_modules.py --add economy
-python3 Tools/manage_modules.py --add economy --apply <preview-token>
+python3 Tools/manage_modules.py --add quests
+python3 Tools/manage_modules.py --add quests --apply <preview-token>
 
-# 从主工程同步全部已选平台（需先关闭目标平台的 Unity 编辑器）
+# 关闭所有平台副本后，在主工程添加微信并同步全部已选平台
+python3 Tools/sync_profiles.py --add WeChat
+
+# 后续同步无需重复指定平台
 python3 Tools/sync_profiles.py
 
 # 预览将生成的广告游戏升级为混合变现（含模拟内购）

@@ -6,14 +6,32 @@
 
 ## 目标副本与同步流程
 
-HCGF 将**主游戏工程**（含 `game-profile.json`，不含任何平台 SDK）与位于 `IsolatedProjects/Profiles/{Android,iOS,WeChat,Douyin}` 的各平台**目标副本**（含 `.hcgf-profile.json` 标记）分离。目标副本用于隔离平台 SDK，避免微信与抖音 SDK 在同一个 Unity 工程中发生冲突。
+HCGF 将**主游戏工程**（含 `game-profile.json`，不含任何平台 SDK）与位于 `TargetPlatforms/{GameName}_{PlatformName}` 的各平台**目标副本**（含 `.hcgf-profile.json` 标记）分离。目标副本用于隔离平台 SDK，避免微信与抖音 SDK 在同一个 Unity 工程中发生冲突。
+
+目录前缀取自 **Game Name**（命令行的 `--name`，保存在 `game-profile.json` 的 `displayName` 字段中）。中文、空格和下划线都会保留。例如，游戏名为 `Orbit`，选择全部四个平台后，主工程下的目录如下。
+
+```text
+TargetPlatforms/
+├── Orbit_Android/
+├── Orbit_iOS/
+├── Orbit_WeChat/
+└── Orbit_Douyin/
+```
+
+以下操作均从主工程发起。`IsolatedProjects/` 仅用于测试和验证。
 
 1. 在主游戏工程中打开 **HCGF → Sync to Target Platforms**，勾选目标平台并点击 **Sync All**（或在命令行运行 `python3 Tools/sync_profiles.py --add WeChat`）。执行前请先关闭所有目标平台的 Unity Editor；若存在 `Temp/UnityLockfile`，同步会拒绝执行。
 2. 在 `.hcgf/last-sync.json` 或同步窗口中查看每个目标的结果（`verified`、`updated`、`removed` 及备份路径）。
-3. 使用 Unity 2022.3.62f3 打开 `IsolatedProjects/Profiles/<Target>`。首次打开时，`PlatformSyncWindow.ApplyOnOpen()` 会自动应用对应平台的构建配置与宏定义，请等待重编译完成。
+3. 使用 Unity 2022.3.62f3 打开 `TargetPlatforms/{GameName}_{PlatformName}`。首次打开时，`PlatformSyncWindow.ApplyOnOpen()` 会自动应用对应平台的构建配置与宏定义，请等待重编译完成。
 4. 共享代码、场景、配置表和设置**只在主游戏工程中修改**，修改后再次运行 **Sync All**。同步会覆盖或删除目标副本中的托管共享文件，同时保留目标本地的 SDK 文件。
 
 若同步过程意外中断，请关闭 Unity 并运行 `python3 Tools/sync_profiles.py --recover <Target>` 恢复（详见 [TROUBLESHOOTING.zh-CN.md](TROUBLESHOOTING.zh-CN.md)）。
+
+### 迁移旧版平台副本
+
+关闭所有目标工程，在主工程运行 **Sync All**。例如，游戏名为 `Orbit` 时，同步工具会检查旧副本的平台标记和游戏 ID，再将 `IsolatedProjects/Profiles/WeChat` 整体移动到 `TargetPlatforms/Orbit_WeChat`，保留本地 SDK 和设置。无需重新执行 **Create Game**。
+
+在 `.hcgf/last-sync.json` 中核对每个平台的 `action` 和 `output`，再从同步窗口点击 **Open** 打开新路径。某个平台迁移失败时，其他平台仍会继续同步。遇到目录冲突或同步中断时，请参阅[故障排查](TROUBLESHOOTING.zh-CN.md)。
 
 ## 各平台 SDK 配置
 

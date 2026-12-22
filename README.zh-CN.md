@@ -15,6 +15,7 @@ HCGF 是面向 **Android**、**iOS**、**微信小游戏**和**抖音小游戏**
 | **体验示例游戏** | [Samples/](Samples/README.zh-CN.md) | 打开 `Assets/Game/Scenes/Boot.unity` 并点击 Play，保留父级仓库目录。 |
 | **新建一款游戏** | 本仓库的**独立副本** | 执行一次 `HCGF → Create Game`（原地初始化当前副本），等待编译后重新打开 `Boot.unity` 并运行。 |
 | **开发或测试 HCGF** | 未初始化的仓库根目录 | 保持根目录不含 `game-profile.json` 与平台 SDK，使用下方的隔离验证脚本。 |
+| **打开平台副本** | 例如 `TargetPlatforms/Orbit_WeChat` | 在主工程中通过 **HCGF → Sync to Target Platforms** 同步，再点击 **Open**。目录名由 **Game Name** 和平台名组成。`IsolatedProjects/` 仅用于测试验证。 |
 
 ## 环境要求
 

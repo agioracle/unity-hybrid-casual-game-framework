@@ -19,8 +19,9 @@
 | 症状 | 先检查 | 修复方法 |
 |---|---|---|
 | 单个目标平台同步失败 | `.hcgf/last-sync.json`、编辑器占用锁（`Temp/UnityLockfile`）、未跟踪的平台本地同名文件冲突，或目标副本中 SDK 错误/混装。 | 关闭该目标平台编辑器，处理报错的文件冲突或 SDK 问题，再重新运行 **HCGF → Sync to Target Platforms**（或 `python3 Tools/sync_profiles.py`）。 |
-| 同步提示 “Sync pending” 并拒绝执行 | 存在 `IsolatedProjects/Profiles/.<Target>-sync` 目录。 | 关闭该目标平台编辑器并执行[恢复中断的平台同步](#恢复中断的平台同步)。 |
-| `platforms/minigames.py apply-sync` 提示输入已变化 | 执行 `plan-sync` 后主仓库或目标副本中的文件发生了变更。 | 重新执行 `plan-sync`，评审新差异后应用新计划。 |
+| `Both old and new platform paths exist` | 同一平台在新旧位置都有副本或未完成的同步记录。 | 关闭副本，备份两边的目录与同步记录。核对游戏 ID、平台标记和本地 SDK，将不再使用的副本及其同步记录移至两个目录之外。工具不会自动合并。 |
+| `Sync pending` | 新目录或旧目录中有未完成的同步记录。 | 先执行[恢复中断的平台同步](#恢复中断的平台同步)。 |
+| `platforms/minigames.py apply-sync` 提示输入已变化 | 执行 `plan-sync` 后主仓库或 SDK 验证工程中的文件发生了变更。 | 重新执行 `plan-sync`，评审新差异后应用新计划。 |
 | 目标副本存在错误或混装的 SDK | 目标副本内的 `Assets/WX-WASM-SDK-V2`、`Packages/com.bytedance.starksdk` 与 `Packages/manifest.json`。 | 微信与抖音 SDK 必须隔离在各自目标副本中，严禁同装于同一工程或主游戏工程。 |
 
 ## 启动与 UI
@@ -91,10 +92,10 @@ python3 Tools/manage_modules.py --project /path/to/game --recover
 
 ### 恢复中断的平台同步
 
-若同步中断后残留 `IsolatedProjects/Profiles/.<Target>-sync`（将目标替换为实际值：`Android`、`iOS`、`WeChat` 或 `Douyin`）：
+以下以微信为例。其他平台请将目录和命令中的 `WeChat` 替换为 `Android`、`iOS` 或 `Douyin`。
 
 1. 关闭该目标平台的 Unity 编辑器。
-2. 备份 `IsolatedProjects/Profiles/.<Target>-sync`。
+2. 备份 `TargetPlatforms/.WeChat-sync`。若在旧版同步期间中断，请备份 `IsolatedProjects/Profiles/.WeChat-sync`。保留原目录供恢复命令读取。
 3. 在主游戏根目录运行：
 
 ```sh

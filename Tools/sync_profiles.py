@@ -9,10 +9,12 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True
+from creation.game_plan import game_name
 from creation.generator import ROOT, TARGETS, prepare_platform, publish
 from common.project_files import atomic_copy, checked, commit, inventory, restore, sha
 from common.platform_sdk import Blocked, sdk_inputs, copy_sdk_input, preflight
 
+LEGACY = 'IsolatedProjects/Profiles'
 MARKER = '.hcgf-profile.json'
 SELECTION = 'game-platforms.json'
 SHARED = ('Assets', 'Packages', 'ProjectSettings', 'Sources', 'Tools', 'game-profile.json', SELECTION,
@@ -77,6 +79,10 @@ def provision(root, stage, target):
         copy_sdk_input(source, stage, name)
 
 
+def target_path(profile, target):
+    return Path('TargetPlatforms') / (game_name(profile['displayName']) + '_' + target)
+
+
 def sync(target, root=ROOT, recover=False):
     if target not in TARGETS or checked(root, MARKER).exists():
         raise ValueError('Run synchronization from the main project.')
@@ -85,10 +91,17 @@ def sync(target, root=ROOT, recover=False):
     if checked(root, '.hcgf/adding-modules').exists():
         raise ValueError('Module installation is incomplete.')
     check_sdks(root, 'main')
-    parent = checked(root, 'IsolatedProjects/Profiles')
-    project = checked(parent, target)
-    parent.mkdir(parents=True, exist_ok=True)
-    pending = checked(parent, '.' + target + '-sync')
+    profile = json.loads(checked(root, 'game-profile.json').read_text())
+    destination = checked(root, target_path(profile, target))
+    legacy = checked(root, LEGACY)
+    previous_project = checked(legacy, target)
+    journal = '.' + target + '-sync'
+    migrating = previous_project.exists() or checked(legacy, journal).exists()
+    if migrating and (destination.exists() or checked(destination.parent, journal).exists()):
+        raise ValueError('Both old and new platform paths exist. Resolve the conflict before syncing: ' + target)
+    project = previous_project if migrating else destination
+    parent = project.parent
+    pending = checked(parent, journal)
     check_closed(project)
     if recover:
         if not pending.is_dir():
@@ -114,6 +127,16 @@ def sync(target, root=ROOT, recover=False):
             if Path(name).parts[0] not in SHARED or any(Path(name).is_relative_to(f) for f in SDK_LOCAL):
                 raise ValueError('Invalid managed path: ' + name)
             checked(project, name)
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if migrating:
+        if json.loads(checked(project, 'game-profile.json').read_text())['gameId'] != profile['gameId']:
+            raise ValueError('Legacy platform project belongs to a different game.')
+        check_closed(project)
+        publish(project, destination)
+        project = destination
+        parent = project.parent
+        pending = checked(parent, journal)
 
     with tempfile.TemporaryDirectory(dir=parent, prefix='.profile-') as tmp:
         stage = Path(tmp) / target
@@ -187,7 +210,10 @@ def sync_all(root=ROOT, add=()):
         raise ValueError('Module installation is incomplete.')
     preferences = checked(root, SELECTION)
     saved = selection(json.loads(preferences.read_text())['targets']) if preferences.exists() else []
-    existing = [name for name in TARGETS if (root / 'IsolatedProjects/Profiles' / name / MARKER).is_file()]
+    profile = json.loads(checked(root, 'game-profile.json').read_text())
+    existing = [name for name in TARGETS
+                if (root / target_path(profile, name) / MARKER).is_file()
+                or (root / LEGACY / name / MARKER).is_file()]
     targets = selection(saved + existing + selection(add))
     if targets != saved:
         store_json(preferences, {'targets': targets})

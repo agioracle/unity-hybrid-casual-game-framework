@@ -134,7 +134,7 @@ def workflow(args, host, logs):
             raise RuntimeError(str(removed))
         for item in sync_all(host)['results']:
             target = item['target']
-            project = host / 'IsolatedProjects/Profiles' / target
+            project = host / 'TargetPlatforms' / ('Isolation Probe_' + target)
             if item.get('updated') != 0:
                 raise RuntimeError(str(item))
             record(target + '-sync', {'status': 'Passed', 'verified': item['verified'], 'sdk': item['sdk']})

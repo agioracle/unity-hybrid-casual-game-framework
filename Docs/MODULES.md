@@ -87,7 +87,7 @@ Development adapters compile only under `UNITY_EDITOR || DEVELOPMENT_BUILD`.
 | Field | Meaning |
 |---|---|
 | `schemaVersion`, `generatorVersion`, `unity` | Profile schema (`2`), generator (`"2.3"`), and Unity version (`"2022.3.62f3"`). |
-| `gameId`, `displayName` | Permanent lowercase save ID and display name. |
+| `gameId`, `displayName` | Permanent lowercase save ID and Game Name. |
 | `platform`, `platformNote` | `"Shared"` in a main game (or target name for single-target generation) and any platform note. |
 | `configSource` | `"json"`, `"excel"`, or `"none"`. |
 | `requestedModules` | Modules explicitly requested by the user. |

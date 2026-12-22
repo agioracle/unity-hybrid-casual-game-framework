@@ -15,6 +15,7 @@ namespace Game.Editor
     public sealed class PlatformSyncWindow : EditorWindow
     {
         [Serializable] private sealed class Marker { public string target = ""; }
+        [Serializable] private sealed class Profile { public string displayName = ""; }
         [Serializable] private sealed class Selection { public string[] targets = Array.Empty<string>(); }
         [Serializable] private sealed class Report { public Result[] results = Array.Empty<Result>(); }
         [Serializable] private sealed class Result
@@ -29,6 +30,7 @@ namespace Game.Editor
         private static readonly string MarkerFile = Path.Combine(Root, ".hcgf-profile.json");
         private static bool busy;
         private readonly List<string> additions = new List<string>();
+        private string gameName;
         private Selection selection = new Selection();
         private Report report = new Report();
         private string error;
@@ -46,6 +48,14 @@ namespace Game.Editor
         [MenuItem("HCGF/Sync to Target Platforms", true)]
         private static bool CanSync() => !File.Exists(MarkerFile) && File.Exists(Path.Combine(Root, "game-profile.json"));
 
+        internal static string ProjectPath(string name, string target) => $"TargetPlatforms/{name}_{target}";
+
+        private static string ReadGameName()
+        {
+            var file = Path.Combine(Root, "game-profile.json");
+            return File.Exists(file) ? JsonUtility.FromJson<Profile>(File.ReadAllText(file)).displayName : "";
+        }
+
         public static void ApplyOnOpen()
         {
             if (!File.Exists(MarkerFile)) return;
@@ -55,7 +65,7 @@ namespace Game.Editor
                 return;
             }
             var target = JsonUtility.FromJson<Marker>(File.ReadAllText(MarkerFile)).target;
-            if (!Targets.Contains(target) || new DirectoryInfo(Root).Name != target)
+            if (!Targets.Contains(target) || new DirectoryInfo(Root).Name.Normalize() != Path.GetFileName(ProjectPath(ReadGameName(), target)).Normalize())
                 throw new InvalidDataException("Platform marker does not match this workspace.");
             var key = "HCGF.ProfileApplied." + target;
             if (SessionState.GetBool(key, false)) return;
@@ -95,6 +105,7 @@ namespace Game.Editor
         {
             var path = Path.Combine(Root, "game-platforms.json");
             var last = Path.Combine(Root, ".hcgf/last-sync.json");
+            gameName = ReadGameName();
             selection = File.Exists(path) ? JsonUtility.FromJson<Selection>(File.ReadAllText(path)) : new Selection();
             report = File.Exists(last) ? JsonUtility.FromJson<Report>(File.ReadAllText(last)) : new Report();
         }
@@ -111,7 +122,7 @@ namespace Game.Editor
                 {
                     bool selected = selection.targets.Contains(target);
                     var result = report.results.FirstOrDefault(r => r.target == target);
-                    var path = Path.Combine(Root, "IsolatedProjects", "Profiles", target);
+                    var path = Path.Combine(Root, ProjectPath(gameName, target));
                     bool ready = File.Exists(Path.Combine(path, ".hcgf-profile.json"));
                     using (new EditorGUILayout.HorizontalScope())
                     {

@@ -10,12 +10,12 @@ To explore a complete reference game without creating a project, open [Samples](
 
 - **Framework root**: an uninitialized checkout containing `Tools/creation/host-seed.json` and the creation wizard, with no `game-profile.json`. `Assets/Game` holds only a camera-only `Scenes/Boot.unity` and `.meta` files.
 - **Main game**: an initialized copy with `game-profile.json` (`platform: "Shared"`) and `game-platforms.json`. Edit all shared code, assets, and tables here.
-- **Target copy**: a per-platform Unity project under `IsolatedProjects/Profiles/<target>` marked by `.hcgf-profile.json`. Holds target-only SDKs and local build outputs.
+- **Target copy**: a Unity project under `TargetPlatforms/{GameName}_{PlatformName}` marked by `.hcgf-profile.json`. Shared files come from the main game. Platform SDKs and build outputs stay local to each copy.
 - **Kit**: an optional feature module under `Assets/Template/Modules/<Kit>`.
 
 ## 1. Prepare a working copy
 
-1. Copy or clone the framework into a separate directory with Git LFS enabled. Keep hidden files, `LICENSE`, Unity `.meta` files, `Packages/`, `Sources/`, and `Tools/`. Exclude `Library/`, `Temp/`, logs, and `IsolatedProjects/`.
+1. Copy or clone the framework into a separate directory with Git LFS enabled. Keep hidden files, `LICENSE`, Unity `.meta` files, `Packages/`, `Sources/`, and `Tools/`. Exclude `Library/`, `Temp/`, logs, `TargetPlatforms/`, and `IsolatedProjects/`.
 2. Install Unity **2022.3.62f3** and the build support modules for your target platforms.
 3. Install Python 3.9 or later (used by the creation, config, and sync tools). If Unity cannot find Python, set the `HCGF_PYTHON` environment variable to the interpreter path before starting Unity. Excel/Luban users also need `openpyxl==3.1.5` and `.NET 10` (`HCGF_DOTNET`); see [CONFIG_PIPELINE.md](CONFIG_PIPELINE.md).
 4. Commit a clean revision before initialization so you can inspect generated changes.
@@ -28,7 +28,7 @@ Initialization updates the current copy in place, replaces starter files, remove
 
 Open the copy in Unity, wait for compilation, and open **HCGF → Create Game**.
 
-1. **1 / 3    Project** — Set **Display name** (1–80 characters, e.g. `Orbit`) and **Game ID** (permanent lowercase save ID, e.g. `com.studio.orbit`). Leave **Target Platforms** unchecked for now or select targets to create immediately. Click **Next**.
+1. **1 / 3    Project** — Set **Game Name** (1–80 characters, e.g. `Orbit`) and **Game ID** (permanent lowercase save ID, e.g. `com.studio.orbit`). Leave **Target Platforms** unchecked for now or select targets to create immediately. Click **Next**.
 2. **2 / 3    Features** — Keep **Configuration** set to `JSON` and **Local services** set to `Tables And Localization`. Expand **Included framework** to inspect built-in modules. Check optional modules you need (see [MODULES.md](MODULES.md)); **Automatic dependencies** shows any extra modules required and why. Click **Preview**.
 3. **3 / 3    Review** — Check the output path, **Local services**, **Platform copies**, **Your selection**, **Automatic dependencies**, **Shared template folders**, and simulation warnings. Click **Initialize project** and wait for Unity to recompile.
 
@@ -68,7 +68,7 @@ python3 Sources/ConfigSource/export_configs.py --check
 
 ## 4. Add a target platform copy
 
-Close any open target Editor before syncing.
+Close all target Editors first. Both **Sync All** and the CLI option `--add` sync all selected platforms. If you left every platform unchecked during creation, the first platform you add creates `TargetPlatforms/`.
 
 ### Unity Editor
 
@@ -83,7 +83,7 @@ python3 Tools/sync_profiles.py --add Android
 python3 Tools/sync_profiles.py
 ```
 
-Inspect `IsolatedProjects/Profiles/Android` and `.hcgf/last-sync.json`. Running a second sync with no edits reports `0 updated · 0 removed`. Opening the target copy automatically applies its Unity build target and platform settings.
+Inspect `TargetPlatforms/Orbit_Android` and `.hcgf/last-sync.json`. Running a second sync with no edits reports `0 updated · 0 removed`. Opening the target copy automatically applies its Unity build target and platform settings.
 
 ## 5. Next steps
 
@@ -99,4 +99,4 @@ Inspect `IsolatedProjects/Profiles/Android` and `.hcgf/last-sync.json`. Running 
 - Never rerun `create_game.py` on an already initialized game; use **HCGF → Manage Modules** or `Tools/manage_modules.py` to add modules.
 - Preserve `gameId` and `integritySalt` across releases; changing them invalidates existing player saves.
 - Commit `Tools/creation/offline/` with your main game so **Manage Modules** can install additional kits offline.
-- Never edit shared game code inside `IsolatedProjects/Profiles/<target>`; edit in the main game and resync.
+- Never edit shared game code inside `TargetPlatforms/{GameName}_{PlatformName}`; edit in the main game and resync.

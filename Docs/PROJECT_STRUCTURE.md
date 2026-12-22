@@ -13,7 +13,7 @@ Check the marker files at the project root before making any edits. Resolve `Ass
 | Framework root | `Tools/creation/host-seed.json` and `Assets/Editor/Creation/`, no `game-profile.json` | Framework runtime/editor code, starter templates (`Tools/creation/templates/Game`), tools, and regression tests. |
 | Reference game | `Samples/Packages/manifest.json` linking both parent local packages | Full demonstrations, example prefabs, sample policies, test data, and assertions. |
 | Main game | `game-profile.json` (`platform: "Shared"`) and `game-platforms.json`, no `.hcgf-profile.json` | Shared game source, settings, authoring data (`Sources/`), and game-specific tools. |
-| Target copy | `IsolatedProjects/Profiles/<target>/.hcgf-profile.json` (overrides `game-profile.json`) | Only target-owned SDK files and local build outputs. |
+| Target copy | `TargetPlatforms/{GameName}_{PlatformName}/.hcgf-profile.json` (overrides `game-profile.json`) | Only target-owned SDK files and local build outputs. |
 | SDK verification project | `IsolatedProjects/WeChatMiniGame` or `IsolatedProjects/DouyinMiniGame` | Provisioned mini-game SDKs, platform tests, and exporters for framework QA. |
 
 In the **framework root**, `Assets/Game` contains only the camera-only `Scenes/Boot.unity` and `.meta` files. Initialization replaces the scene contents while preserving the host scene GUID, renders installers and PlayMode tests from your module selection, and runs the config exporter for `json` or `excel`. With `--config none`, generator 2.3 keeps `Game.Core` for shared contracts and omits `Core/Configs/`, `Data/`, and config boot steps.
@@ -42,7 +42,8 @@ Packages/
 Sources/                       Authoring sources outside Assets/ (ConfigSource/, ArtSource/)
 Tools/                         CLI scripts and creation/offline/ kit cache
 .hcgf/                         Local backups, sync reports, transaction journals (git-ignored)
-IsolatedProjects/Profiles/     Synced target copies (git-ignored)
+IsolatedProjects/             Isolated tests, SDK verification projects and logs
+TargetPlatforms/              Synced target copies (git-ignored)
 ```
 
 ## 3. One-way dependency graph
@@ -102,5 +103,5 @@ Under `Tools/`:
 - Never hand-edit generated files under `Assets/Game/Core/Configs/Generated/`, `Assets/Game/Data/Configs/`, or `ConfigManifest.asset`; run the config exporter instead.
 - Always move Unity `.meta` files together with their assets and preserve script/font/scene GUIDs in `Tools/creation/templates/Game`.
 - Never rebaseline `Tools/creation/host-seed.json` to force customized files through initialization; review only intentional starter template changes and verify with `python3 -m unittest Tools.tests.test_host_skeleton -v`.
-- Keep `.hcgf/`, `IsolatedProjects/`, caches, exports, credentials, and test databases out of version control.
+- Keep `.hcgf/`, `TargetPlatforms/`, `IsolatedProjects/`, caches, exports, credentials, and test databases out of version control.
 - For verification workflows and CI checks, see [TESTING.md](TESTING.md).

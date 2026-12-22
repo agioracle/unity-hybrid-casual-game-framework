@@ -19,8 +19,9 @@ Use this guide to diagnose common HCGF failures, recover interrupted workspace o
 | Symptom | Check first | Fix |
 |---|---|---|
 | One platform target fails during sync | `.hcgf/last-sync.json`, open Editor lock (`Temp/UnityLockfile`), untracked local file collision, or wrong/mixed SDK in the target copy. | Close that target Editor, resolve the named file collision or SDK mismatch, and re-run **HCGF → Sync to Target Platforms** (or `python3 Tools/sync_profiles.py`). |
-| Sync refuses to run with "Sync pending" | `IsolatedProjects/Profiles/.<Target>-sync` exists. | Close that target Editor and run the [sync recovery procedure](#recover-interrupted-platform-sync). |
-| `platforms/minigames.py apply-sync` says inputs changed | Files in the main repo or target copy changed after `plan-sync`. | Re-run `plan-sync`, review the new diff, and apply the fresh plan. |
+| `Both old and new platform paths exist` | Both locations contain a copy or pending sync for the same platform. | Close the Editors and back up both copies and journals. Compare game IDs, platform markers and local SDKs. Move the unused copy and its journal outside both roots. Sync will not merge them. |
+| `Sync pending` | A sync journal remains in the current or legacy directory. | Follow the [sync recovery procedure](#recover-interrupted-platform-sync). |
+| `platforms/minigames.py apply-sync` says inputs changed | Files in the main repo or SDK verification workspace changed after `plan-sync`. | Re-run `plan-sync`, review the new diff, and apply the fresh plan. |
 | Target copy has wrong SDK or mixed SDKs | `Assets/WX-WASM-SDK-V2`, `Packages/com.bytedance.starksdk`, and `Packages/manifest.json` in the target copy. | Keep WeChat and Douyin SDKs in separate target copies only; never install both in one project or in the main game. |
 
 ## Boot and UI
@@ -91,10 +92,10 @@ python3 Tools/manage_modules.py --project /path/to/game --recover
 
 ### Recover interrupted platform sync
 
-When `IsolatedProjects/Profiles/.<Target>-sync` remains after an interrupted sync (use the actual target: `Android`, `iOS`, `WeChat`, or `Douyin`):
+This example uses WeChat. For other platforms, replace `WeChat` in the paths and command with `Android`, `iOS` or `Douyin`.
 
 1. Close the target platform Editor.
-2. Back up `IsolatedProjects/Profiles/.<Target>-sync`.
+2. Back up `TargetPlatforms/.WeChat-sync` or, for an interrupted legacy sync, `IsolatedProjects/Profiles/.WeChat-sync`. Leave the original journal in place for recovery.
 3. Run from the main game root:
 
 ```sh

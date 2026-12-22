@@ -10,7 +10,7 @@ One-page lookup for HCGF Unity menus, CLI commands, VContainer registrations, co
 |---|---|---|
 | **HCGF → Create Game** | Clean host | Initialize the current project once; writes `game-profile.json` and `game-platforms.json`. |
 | **HCGF → Manage Modules** | Main game | Preview and add optional modules; verify Boot before syncing targets. |
-| **HCGF → Sync to Target Platforms** | Main game | Open the sync window (Sync All or per target) to update closed target copies; writes `.hcgf/last-sync.json`. |
+| **HCGF → Sync to Target Platforms** | Main game | Close all target Editors and click **Sync All**. Find copies in `TargetPlatforms/{GameName}_{PlatformName}` and per-platform results in `.hcgf/last-sync.json`. |
 | **HCGF → Config → Export Configs** | Main game (tables) | Export tables and localization into runtime JSON, generated C#, and `ConfigManifest.asset`. |
 | **HCGF → Config → Validate Configs** | Main game (tables) | Run `--check` validation on exported configs and manifest bindings. |
 | **HCGF → Config → Open Config Source** | Main game (tables) | Open `Sources/ConfigSource/` in the OS file browser. |
@@ -22,14 +22,17 @@ One-page lookup for HCGF Unity menus, CLI commands, VContainer registrations, co
 Run project tools from the project root; run verification scripts from the clean framework root. See [Modules](MODULES.md) and [Testing](TESTING.md) for full options.
 
 ```sh
-# Initialize a disposable game copy or preview module resolution
+# Preview only. Omit --preview to initialize this copy and create TargetPlatforms/Demo_Android.
 python3 Tools/create_game.py --preview --id com.demo.game --name "Demo" --config json --platform Android --module economy
 
 # Preview or apply additive module installs in an initialized main game
-python3 Tools/manage_modules.py --add economy
-python3 Tools/manage_modules.py --add economy --apply <preview-token>
+python3 Tools/manage_modules.py --add quests
+python3 Tools/manage_modules.py --add quests --apply <preview-token>
 
-# Sync all selected platforms from the main game (close target Unity editors first)
+# Close all target Editors, then add WeChat and sync all selected platforms from the main game.
+python3 Tools/sync_profiles.py --add WeChat
+
+# Sync again without changing the selection.
 python3 Tools/sync_profiles.py
 
 # Preview upgrading a generated ad game to hybrid (simulated purchases)

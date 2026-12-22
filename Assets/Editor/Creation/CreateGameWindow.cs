@@ -125,7 +125,7 @@ namespace Game.Editor
         private void ProjectFields()
         {
             EditorGUILayout.HelpBox("Initialize this project once. Use a permanent lowercase save ID. Choose any number of platform copies now or add them later.", MessageType.Info);
-            gameName = EditorGUILayout.TextField("Display name", gameName);
+            gameName = EditorGUILayout.TextField("Game Name", gameName);
             gameId = EditorGUILayout.TextField("Game ID", gameId);
             EditorGUILayout.Space(12);
             EditorGUILayout.LabelField("Target Platforms", EditorStyles.boldLabel);
@@ -137,7 +137,7 @@ namespace Game.Editor
                 if (after) targets.Add(target);
                 else targets.Remove(target);
             }
-            EditorGUILayout.HelpBox("Each selection creates a separate Unity project in IsolatedProjects/Profiles. Leave all unchecked for the main project only.", MessageType.Info);
+            EditorGUILayout.HelpBox("Each selection creates a separate Unity project under TargetPlatforms as {GameName}_{PlatformName}. Leave all unchecked for the main project only.", MessageType.Info);
             if (targets.Contains("iOS")) EditorGUILayout.LabelField("iOS deployment target: 15.0 or later.");
             if (targets.Contains("Douyin")) EditorGUILayout.LabelField("Douyin SDK tools: Newtonsoft Json 3.2.1.");
         }
@@ -202,7 +202,7 @@ namespace Game.Editor
             EditorGUILayout.HelpBox("This updates the current project. Unselected starter kits are removed from Assets. Original files are backed up under .hcgf. Unity will recompile.", MessageType.Warning);
             if (config != Source.None)
                 EditorGUILayout.LabelField("Local services", ObjectNames.NicifyVariableName(localData.ToString()));
-            DrawList("Platform copies", targets.Select(t => "IsolatedProjects/Profiles/" + t).ToArray());
+            DrawList("Platform copies", targets.Select(t => PlatformSyncWindow.ProjectPath(gameName.Trim(), t)).ToArray());
             DrawList("Your selection", catalog.modules.Where(m => selected.Contains(m.id)).Select(m => m.title).ToArray());
             DrawDependencies(preview);
             DrawList("Shared template folders", preview.kits);

@@ -88,9 +88,9 @@ public static class InitializeProbe
             if (!File.Exists("game-profile.json") || PlayerSettings.productName != "Isolation Probe")
                 throw new InvalidOperationException("Invalid initialized project");
             if (!archive && (
-                !File.Exists("IsolatedProjects/Profiles/Android/.hcgf-profile.json") ||
-                !File.Exists("IsolatedProjects/Profiles/iOS/.hcgf-profile.json") ||
-                Directory.Exists("IsolatedProjects/Profiles/WeChat") || Directory.Exists("Assets/Template/Modules/Economy")))
+                !File.Exists("TargetPlatforms/Isolation Probe_Android/.hcgf-profile.json") ||
+                !File.Exists("TargetPlatforms/Isolation Probe_iOS/.hcgf-profile.json") ||
+                Directory.Exists("TargetPlatforms/Isolation Probe_WeChat") || Directory.Exists("Assets/Template/Modules/Economy")))
                 throw new InvalidOperationException("Invalid initialized project");
             Debug.Log("HCGF initialization verified");
             EditorApplication.update -= Tick;

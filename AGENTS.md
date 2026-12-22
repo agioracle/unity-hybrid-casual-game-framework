@@ -14,7 +14,7 @@ Companion entry points: [README.md](README.md) ([中文](README.zh-CN.md)) · [P
   3. `Assets/Game/Core/` (`Game.Core`) — cross-feature interfaces, struct events, and generated config types (`Core/Configs/Generated/`).
   4. `Assets/Template/Modules/<Kit>/` (`HCGF.Template.*`) — optional reusable kits (`Economy`, `LiveOps`, `Monetization` + `Entitlements`, `UI`, `Debug`). Keep concrete prices, reward amounts, progression, and placement mappings in `Assets/Game/`.
   5. `Packages/com.hcgf.framework/` (`HCGF.*`) — generic `Runtime/`, package `Editor/` validators/inspectors, and `Tests/`. Must never reference `Assets/Game/` or `Assets/Template/`.
-  - **Independent roots:** `Assets/Editor/` (`HCGF.Project.Editor`, zero game assembly references); `Sources/` (authoring config tables & raw art outside `Assets/`); `Tools/` (creation, module, sync, upgrade, and verification scripts); `Samples/` (standalone playable reference project); `IsolatedProjects/` (platform copies, SDK QA workspaces, and `VerificationLogs/`).
+  - **Independent roots:** `Assets/Editor/` (`HCGF.Project.Editor`, zero game assembly references); `Sources/` (authoring config tables & raw art outside `Assets/`); `Tools/` (creation, module, sync, upgrade, and verification scripts); `Samples/` (standalone playable reference project); `TargetPlatforms/` (platform copies); `IsolatedProjects/` (tests, SDK QA workspaces, and `VerificationLogs/`).
 - **Module IDs (`Tools/creation/game_modules.json`):**
   - **Built-in (always present; rejected by `--module`):** `core`, `platform`, `session`, `save`, `assets`, `ui`, `audio`, `network`, `utility-ai`, `rewind` (plus internal `config`).
   - **Selectable (`--module <id>` / `Manage Modules`):** `tables`, `localization` (both enabled by default for `--config json|excel`; omitted for `none`), `economy`, `checkin`, `quests`, `toast`, `flying`, `ads`, `iap` (requires `account`), `entitlements`, `account`, `cloud` (requires `account`), `remote`, `debug`.
@@ -28,7 +28,7 @@ Before editing any file, inspect `git status`, workspace marker files below, `Pa
 | **Clean framework host** | `Tools/creation/host-seed.json` + `Assets/Editor/Creation/`; **no** `game-profile.json` | Framework package, kits, starter templates under `Tools/creation/templates/Game/`, tools, docs, framework tests. **Never initialize this root.** |
 | **Reference sample** | `Samples/Packages/manifest.json` links parent `com.hcgf.framework` & `com.hcgf.template` | Playable feature demos, sample prefabs/policies/data, and sample tests. Never copy sample business logic into starter templates. |
 | **Initialized main game** | `game-profile.json` + `game-platforms.json`; **no** `.hcgf-profile.json` | Shared game code, `Assets/Settings/`, `Sources/ConfigSource/`, and `Assets/Game/Editor/`. |
-| **Target platform copy** | `IsolatedProjects/Profiles/<Target>/.hcgf-profile.json` (overrides `game-profile.json`) | Target-only SDK inputs (e.g. `StarkBuilderSetting.asset`) and local build outputs. Edit shared code in the main game, close target Editors, and resync. |
+| **Target platform copy** | `TargetPlatforms/{GameName}_{PlatformName}/.hcgf-profile.json` (overrides `game-profile.json`) | Target-only SDK inputs (e.g. `StarkBuilderSetting.asset`) and local build outputs. Edit shared code in the main game, close target Editors, and resync. |
 | **SDK QA workspace** | `IsolatedProjects/WeChatMiniGame` or `IsolatedProjects/DouyinMiniGame` | Provisioned mini-game SDKs, platform verification fixtures, and framework QA exporters. |
 
 ### Hard workspace & coupling invariants
@@ -56,12 +56,22 @@ Before editing any file, inspect `git status`, workspace marker files below, `Pa
 - **Never** run Unity `-batchmode` against an open Editor project, the uninitialized authoring root, or checked-in `Samples/`. Always use the isolated verification scripts below (which stage disposable copies) or closed dedicated SDK workspaces.
 - **Never** kill user Unity Editors, delete Unity lock files, clear global `PlayerPrefs`, install both WeChat and Douyin SDKs in one project, pass `--write-candidate` during verification, or log/commit secrets and raw credentials.
 
-### Game lifecycle & config CLI (run from the initialized main game root with target Editors closed)
+### Target platform projects
+
+- **Naming** — Step 1 of **HCGF → Create Game** uses **Game Name** (CLI `--name`, stored as `displayName` in `game-profile.json`). Use that value for `{GameName}` in `TargetPlatforms/{GameName}_{PlatformName}`. Preserve spaces, underscores and Unicode. The platform suffix is `Android`, `iOS`, `WeChat` or `Douyin`. Keep `gameId` stable for saves.
+- **Location** — With no platforms selected, creation initializes only the main game. Add targets later via **HCGF → Sync to Target Platforms**. Reserve `IsolatedProjects/` for isolated tests, SDK verification and logs. Keep both directories out of version control.
+- **Sync** — Close all target Editors. **Sync All** and `--add` refresh all selected and detected copies. Check each result in `.hcgf/last-sync.json` because one platform can fail while others succeed. Use **Reveal** or **Open** to locate a synced project.
+- **Migration** — Sync checks the platform marker and game ID before moving a closed legacy copy from `IsolatedProjects/Profiles/<Target>` to its new location with local SDK files intact. If both locations contain a project or pending sync for the same target, back up and compare both before resolving the conflict. Never rerun **Create Game** to migrate copies.
+- **Recovery** — For `Sync pending`, back up `TargetPlatforms/.<Target>-sync` or the legacy `IsolatedProjects/Profiles/.<Target>-sync`. Leave the original journal in place. From the main game run `python3 Tools/sync_profiles.py --recover <Target>`, then retry **Sync All**. See [Troubleshooting](Docs/TROUBLESHOOTING.md#recover-interrupted-platform-sync).
+
+### Game lifecycle & config CLI
+
+Run step 1 in a fresh game copy with Unity closed, steps 2–4 in the initialized main game with target Editors closed, and step 5 in a clean framework checkout.
 
 ```sh
 # 1. Initialize a fresh game copy (preview first, then execute without --preview; --recover rolls back interrupted init)
-python3 Tools/create_game.py --id com.studio.game --name Game --config json --module economy --preview
-python3 Tools/create_game.py --id com.studio.game --name Game --config json --module economy
+python3 Tools/create_game.py --id com.studio.orbit --name Orbit --config json --module economy --preview
+python3 Tools/create_game.py --id com.studio.orbit --name Orbit --config json --module economy
 
 # 2. Add modules after initialization (preview returns PREVIEW_TOKEN; --recover repairs interrupted add)
 python3 Tools/manage_modules.py --add quests --add toast
@@ -71,8 +81,9 @@ python3 Tools/manage_modules.py --add quests --add toast --apply <PREVIEW_TOKEN>
 python3 Sources/ConfigSource/export_configs.py
 python3 Sources/ConfigSource/export_configs.py --check --bindings
 
-# 4. Add/sync target platform copies under IsolatedProjects/Profiles/<Target> (Android | iOS | WeChat | Douyin)
+# 4. Add WeChat and sync all targets. For Orbit, open TargetPlatforms/Orbit_WeChat after sync.
 python3 Tools/sync_profiles.py --add WeChat
+# Subsequent syncs reuse the saved selection.
 python3 Tools/sync_profiles.py
 
 # 5. Preview or create an upgraded IAA -> Hybrid copy (run from clean framework root of matching generator version)

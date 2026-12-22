@@ -12,6 +12,7 @@
 /minigame/
 /webgl/
 /IsolatedProjects/
+/TargetPlatforms/
 *.csproj
 *.sln
 *.suo

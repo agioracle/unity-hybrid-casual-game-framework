@@ -15,6 +15,7 @@ Before initialization, `Assets/Game/` contains only the camera scene `Assets/Gam
 | **Play the reference game** | [Samples/](Samples/README.md) | Open `Assets/Game/Scenes/Boot.unity` and press Play. Keep the parent checkout intact. |
 | **Start a new game** | A **fresh copy** of this repository | Run `HCGF → Create Game` once (it initializes the current copy in place), wait for compile, reopen `Boot.unity`, and press Play. |
 | **Develop or test HCGF** | This uninitialized root | Keep the root free of `game-profile.json` and mini-game SDKs. Run isolated checks below. |
+| **Open a platform copy** | For example, `TargetPlatforms/Orbit_WeChat` | Sync from the main game via **HCGF → Sync to Target Platforms**, then click **Open**. The folder combines **Game Name** and the platform name. Reserve `IsolatedProjects/` for testing and verification. |
 
 ## Prerequisites
 

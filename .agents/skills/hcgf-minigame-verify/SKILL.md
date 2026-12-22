@@ -21,7 +21,7 @@ Read [PLATFORM_SDK_AND_RELEASE.md](../../../Docs/PLATFORM_SDK_AND_RELEASE.md), [
   ```sh
   python3 Tools/sync_profiles.py --add WeChat   # or Douyin
   ```
-  Inspect `.hcgf/last-sync.json` and `IsolatedProjects/Profiles/<WeChat|Douyin>` for `.hcgf-profile.json`, installed SDK, Boot settings preset (matching `Assets/Settings/Platforms/<target>.asset` GUID when present), active scripting defines, effective ad mappings and CDN settings after Boot. Keep base `gameId` and salt unchanged. Run the game's own tests there; never run the framework sample sync on a game.
+  Inspect `.hcgf/last-sync.json` and `TargetPlatforms/{GameName}_{PlatformName}` for `.hcgf-profile.json`, installed SDK, Boot settings preset (matching `Assets/Settings/Platforms/<target>.asset` GUID when present), active scripting defines, effective ad mappings and CDN settings after Boot. Keep base `gameId` and salt unchanged. Run the game's own tests there; never run the framework sample sync on a game.
 - **Disposable reference sample**: run from the clean framework root:
   ```sh
   python3 Tools/verification/verify_sample.py --target wechat   # or douyin

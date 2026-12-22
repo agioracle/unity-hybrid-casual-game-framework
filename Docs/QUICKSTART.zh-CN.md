@@ -10,12 +10,12 @@
 
 - **框架根工程（Framework root）**：尚未初始化的框架检出目录，包含 `Tools/creation/host-seed.json` 与建项向导，不含 `game-profile.json`。`Assets/Game` 中仅包含仅带相机的 `Scenes/Boot.unity` 及其 `.meta` 文件。
 - **游戏主工程（Main game）**：已完成初始化的副本，根目录包含 `game-profile.json`（`platform: "Shared"`）和 `game-platforms.json`。所有共享代码、资源与配置表都在这里编辑。
-- **平台副本（Target copy）**：位于 `IsolatedProjects/Profiles/<target>` 下的独立平台 Unity 工程，以 `.hcgf-profile.json` 标记，只存放平台专属 SDK 和本地构建产物。
+- **平台副本（Target copy）**：位于 `TargetPlatforms/{GameName}_{PlatformName}`，以 `.hcgf-profile.json` 标记。共享文件从主工程同步，平台专属 SDK 和构建产物保留在副本中。
 - **套件（Kit）**：位于 `Assets/Template/Modules/<Kit>` 下的可选功能模块。
 
 ## 1. 准备独立工作副本
 
-1. 启用 Git LFS，将框架复制或克隆到独立目录。保留隐藏文件、`LICENSE`、Unity `.meta` 文件、`Packages/`、`Sources/` 和 `Tools/`；排除 `Library/`、`Temp/`、日志及已有 `IsolatedProjects/`。
+1. 启用 Git LFS，将框架复制或克隆到独立目录。保留隐藏文件、`LICENSE`、Unity `.meta` 文件、`Packages/`、`Sources/` 和 `Tools/`；排除 `Library/`、`Temp/`、日志、已有的 `TargetPlatforms/` 和 `IsolatedProjects/`。
 2. 安装 Unity **2022.3.62f3** 及目标平台对应的 Build Support 模块。
 3. 安装 Python 3.9 或更高版本（建项、导表与同步脚本均依赖它）。如果 Unity 找不到 Python，请在启动 Unity 前将环境变量 `HCGF_PYTHON` 指向解释器路径。仅使用 Excel/Luban 时才需安装 `openpyxl==3.1.5` 和 `.NET 10`（可用 `HCGF_DOTNET` 指定路径），详见 [CONFIG_PIPELINE.zh-CN.md](CONFIG_PIPELINE.zh-CN.md)。
 4. 初始化前先提交一个干净的基准版本，便于核对生成内容。
@@ -28,7 +28,7 @@
 
 用 Unity 打开该副本，等待编译完成，然后打开 **HCGF → Create Game**。
 
-1. **1 / 3    Project** — 填写 **Display name**（1–80 个字符，如 `Orbit`）和 **Game ID**（永久小写存档 ID，如 `com.studio.orbit`）。**Target Platforms** 可暂不勾选，或直接勾选要立即生成的平台副本。点击 **Next**。
+1. **1 / 3    Project** — 填写 **Game Name**（1–80 个字符，如 `Orbit`）和 **Game ID**（永久小写存档 ID，如 `com.studio.orbit`）。**Target Platforms** 可暂不勾选，或直接勾选要立即生成的平台副本。点击 **Next**。
 2. **2 / 3    Features** — 保持 **Configuration** 为 `JSON`、**Local services** 为 `Tables And Localization`。展开 **Included framework** 可查看内置模块。按需勾选可选模块（详见 [MODULES.zh-CN.md](MODULES.zh-CN.md)）；**Automatic dependencies** 会列出自动补齐的依赖及原因。点击 **Preview**。
 3. **3 / 3    Review** — 核对输出路径、**Local services**、**Platform copies**、**Your selection**、**Automatic dependencies**、**Shared template folders** 以及模拟适配器警告。点击 **Initialize project**，等待 Unity 重新编译。
 
@@ -68,7 +68,7 @@ python3 Sources/ConfigSource/export_configs.py --check
 
 ## 4. 添加目标平台副本
 
-同步前先关闭已打开的目标平台 Unity 编辑器。
+先关闭所有平台副本的 Unity 编辑器。**Sync All** 和命令行的 `--add` 都会同步全部已选平台。首次建项时若未选择平台，首次添加平台时才会创建 `TargetPlatforms/`。
 
 ### Unity Editor
 
@@ -83,7 +83,7 @@ python3 Tools/sync_profiles.py --add Android
 python3 Tools/sync_profiles.py
 ```
 
-检查 `IsolatedProjects/Profiles/Android` 和 `.hcgf/last-sync.json`。在无修改情况下再次同步，结果应为 `0 updated · 0 removed`。打开平台副本时会自动应用对应的 Unity 构建目标和平台设置。
+检查 `TargetPlatforms/Orbit_Android` 和 `.hcgf/last-sync.json`。在无修改情况下再次同步，结果应为 `0 updated · 0 removed`。打开平台副本时会自动应用对应的 Unity 构建目标和平台设置。
 
 ## 5. 下一步
 
@@ -99,4 +99,4 @@ python3 Tools/sync_profiles.py
 - 切勿对已初始化的游戏重复运行 `create_game.py`；后续增装模块请使用 **HCGF → Manage Modules** 或 `Tools/manage_modules.py`。
 - 跨版本发布时必须保持 `gameId` 和 `integritySalt` 不变，修改它们会导致现有玩家存档失效。
 - 将 `Tools/creation/offline/` 一并提交到主工程仓库，以便 **Manage Modules** 离线增装其他套件。
-- 切勿在 `IsolatedProjects/Profiles/<target>` 中修改共享游戏代码；所有共享改动都在主工程完成后重新同步。
+- 切勿在 `TargetPlatforms/{GameName}_{PlatformName}` 中修改共享游戏代码；所有共享改动都在主工程完成后重新同步。

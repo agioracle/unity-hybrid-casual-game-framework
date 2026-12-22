@@ -87,7 +87,7 @@
 | 字段 | 含义 |
 |---|---|
 | `schemaVersion`、`generatorVersion`、`unity` | 配置结构版本（`2`）、生成器版本（`"2.3"`）与 Unity 版本（`"2022.3.62f3"`）。 |
-| `gameId`、`displayName` | 永久小写存档 ID 与显示名称。 |
+| `gameId`、`displayName` | 永久小写存档 ID 与游戏名称（Game Name）。 |
 | `platform`、`platformNote` | 主工程中为 `"Shared"`（单平台生成时为目标平台名）及平台提示信息。 |
 | `configSource` | `"json"`、`"excel"` 或 `"none"`。 |
 | `requestedModules` | 用户显式请求的模块 ID 列表。 |

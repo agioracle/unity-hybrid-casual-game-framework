@@ -6,14 +6,32 @@ This guide covers syncing a main game to isolated platform target copies, instal
 
 ## Target copies and sync workflow
 
-HCGF separates your **main game** (has `game-profile.json`, no platform SDKs) from per-platform **target copies** under `IsolatedProjects/Profiles/{Android,iOS,WeChat,Douyin}` (each marked by `.hcgf-profile.json`). Target copies keep platform-specific SDKs isolated so WeChat and Douyin never collide in one Unity project.
+HCGF separates your **main game** (has `game-profile.json`, no platform SDKs) from per-platform **target copies** under `TargetPlatforms/{GameName}_{PlatformName}` (each marked by `.hcgf-profile.json`). Target copies keep platform-specific SDKs isolated so WeChat and Douyin never collide in one Unity project.
+
+The folder prefix comes from **Game Name** (CLI `--name`), stored as `displayName` in `game-profile.json`. Chinese characters, spaces and underscores are preserved. Selecting all four platforms for `Orbit` produces this layout in the main game.
+
+```text
+TargetPlatforms/
+├── Orbit_Android/
+├── Orbit_iOS/
+├── Orbit_WeChat/
+└── Orbit_Douyin/
+```
+
+Start each sync from the main game. Reserve `IsolatedProjects/` for testing and verification.
 
 1. In the main game, open **HCGF → Sync to Target Platforms**, select target platforms, and click **Sync All** (or run `python3 Tools/sync_profiles.py --add WeChat` from the shell). Close all target Unity Editors first; sync refuses to run if `Temp/UnityLockfile` exists.
 2. Check `.hcgf/last-sync.json` (or the sync window) for per-target status (`verified`, `updated`, `removed`, and backup paths).
-3. Open `IsolatedProjects/Profiles/<Target>` in Unity 2022.3.62f3. On first open, `PlatformSyncWindow.ApplyOnOpen()` applies the target's build profile and scripting defines automatically; wait for recompilation to finish.
+3. Open `TargetPlatforms/{GameName}_{PlatformName}` in Unity 2022.3.62f3. On first open, `PlatformSyncWindow.ApplyOnOpen()` applies the target's build profile and scripting defines automatically; wait for recompilation to finish.
 4. Edit shared code, scenes, tables, and settings **only in the main game**, then run **Sync All** again. Sync overwrites or deletes managed shared files in target copies while preserving target-local SDK files.
 
 If a sync is interrupted, close Unity and recover with `python3 Tools/sync_profiles.py --recover <Target>` (see [TROUBLESHOOTING.md](TROUBLESHOOTING.md)).
+
+### Migrate existing platform copies
+
+Close all target Editors and run **Sync All** from the main game. For `Orbit`, sync checks the platform marker and game ID, then moves the entire `IsolatedProjects/Profiles/WeChat` project to `TargetPlatforms/Orbit_WeChat`, including local SDKs and settings. Do not rerun **Create Game**.
+
+Check each platform’s `action` and `output` in `.hcgf/last-sync.json`, then click **Open** in the sync window to use the new path. Other platforms continue syncing if one migration fails. See [Troubleshooting](TROUBLESHOOTING.md) for conflicts and interrupted syncs.
 
 ## Per-target SDK setup
 

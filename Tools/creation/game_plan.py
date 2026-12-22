@@ -156,14 +156,19 @@ def dependency_labels(profile, installed=()):
     return labels
 
 
+def game_name(name):
+    name = name.strip() if isinstance(name, str) else ""
+    if not name or len(name) > 80 or re.search(r'[\x00-\x1f/\\:*?"<>|]', name):
+        raise ValueError('Enter a valid Game Name (1–80 characters)')
+    return name
+
+
 def project_plan(game_id, requested=(), platform='Android', config='json', name=None, version=GENERATOR_VERSION):
     if not re.fullmatch(r'[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+', game_id) or len(game_id) > 96:
         raise ValueError('Use a permanent lowercase ID such as com.studio.game')
     if (platform != 'Shared' and platform not in TARGETS) or config not in ('none', 'json', 'excel'):
         raise ValueError('Unknown platform or configuration source')
-    name = game_id if name is None else name.strip()
-    if not name or len(name) > 80 or re.search(r'[\x00-\x1f/\\:*?"<>|]', name):
-        raise ValueError('Enter a valid display name (1–80 characters)')
+    name = game_name(game_id if name is None else name)
     rows = module_catalog(version)
     requested = sorted(set(requested))
     items, reasons = resolve_modules(rows, requested, config)

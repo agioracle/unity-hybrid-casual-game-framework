@@ -23,7 +23,7 @@ class ProfileWorkflowTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve() / 'Puzzle Studio'
         self.root.mkdir()
-        self.profiles = self.root / 'IsolatedProjects/Profiles'
+        self.profiles = self.root / 'TargetPlatforms'
         for name in SHARED:
             f = ROOT / name
             if f.is_dir():
@@ -143,7 +143,7 @@ class ProfileWorkflowTests(unittest.TestCase):
             self.assertEqual('Created', result['action'])
             self.assertEqual(i, len([f for f in self.profiles.iterdir() if not f.name.startswith('.')]))
             self.assertEqual(0, sync(target, self.root)['updated'])
-            self.assertEqual(profile, json.loads((self.profiles / target / 'game-profile.json').read_text()))
+            self.assertEqual(profile, json.loads((self.profiles / (self.root.name + "_" + target) / 'game-profile.json').read_text()))
 
     def test_sync_excludes_framework_maintenance_but_keeps_game_tools(self):
         self.initialize()
@@ -156,23 +156,56 @@ class ProfileWorkflowTests(unittest.TestCase):
             self.assertTrue((self.root / 'Tools' / path).exists())
         self.assertEqual(0, sync('Android', self.root)['updated'])
 
+    def test_game_name_and_legacy_migration(self):
+        self.initialize('--name', '项目 A_B', '--platform', 'Douyin')
+        project = self.profiles / '项目 A_B_Douyin'
+        self.assertTrue((project / '.hcgf-profile.json').is_file())
+        self.assertFalse((self.root / 'IsolatedProjects').exists())
+        legacy = self.root / 'IsolatedProjects/Profiles/Douyin'
+        legacy.parent.mkdir(parents=True)
+        project.rename(legacy)
+        local = 'Assets/Editor/StarkBuilderSetting.asset'
+        (legacy / local).write_text('local')
+        lock = legacy / 'Temp/UnityLockfile'
+        lock.parent.mkdir()
+        lock.touch()
+        self.assertFalse(sync_all(self.root)['succeeded'])
+        self.assertFalse(project.exists())
+        lock.unlink()
+        project.mkdir()
+        with self.assertRaisesRegex(ValueError, 'Both old and new'):
+            sync('Douyin', self.root)
+        project.rmdir()
+        pending = legacy.parent / '.Douyin-sync'
+        pending.mkdir()
+        with self.assertRaisesRegex(ValueError, 'Sync pending'):
+            sync('Douyin', self.root)
+        sync('Douyin', self.root, recover=True)
+        (self.root / 'game-platforms.json').unlink()
+        report = sync_all(self.root)
+        self.assertTrue(report['succeeded'], report)
+        self.assertEqual(str(project), report['results'][0]['output'])
+        self.assertFalse(legacy.exists())
+        self.assertEqual('local', (project / local).read_text())
+        self.assertEqual(0, sync('Douyin', self.root)['updated'])
+
     def test_multiselect_and_partial_failure_recovery(self):
         self.initialize('--platform', 'Android', '--platform', 'WeChat', '--platform', 'WeChat')
-        self.assertEqual({'Android', 'WeChat'}, {f.name for f in self.profiles.iterdir()})
-        lock = self.profiles / 'Android/Temp/UnityLockfile'
+        self.assertEqual({'Puzzle Studio_Android', 'Puzzle Studio_WeChat'}, {f.name for f in self.profiles.iterdir()})
+        lock = self.profiles / 'Puzzle Studio_Android/Temp/UnityLockfile'
         lock.parent.mkdir()
         lock.touch()
         (self.root / 'Sources/multi.txt').write_text('updated')
         result = sync_all(self.root, ['iOS'])
         self.assertFalse(result['succeeded'])
         self.assertEqual(['Failed', 'Created', 'Synchronized'], [row['action'] for row in result['results']])
-        self.assertFalse((self.profiles / 'Android/Sources/multi.txt').exists())
-        self.assertFalse((self.profiles / 'Douyin').exists())
+        self.assertFalse((self.profiles / 'Puzzle Studio_Android/Sources/multi.txt').exists())
+        self.assertFalse((self.profiles / 'Puzzle Studio_Douyin').exists())
         for target in ['WeChat', 'iOS']:
-            self.assertEqual('updated', (self.profiles / target / 'Sources/multi.txt').read_text())
+            self.assertEqual('updated', (self.profiles / (self.root.name + "_" + target) / 'Sources/multi.txt').read_text())
         lock.unlink()
         self.assertTrue(sync_all(self.root)['succeeded'])
-        self.assertTrue((self.profiles / 'Android/Sources/multi.txt').exists())
+        self.assertTrue((self.profiles / 'Puzzle Studio_Android/Sources/multi.txt').exists())
 
     def test_refresh_reconciles_all_files_and_preserves_local_sdk(self):
         self.initialize('--config', 'none')
@@ -252,7 +285,8 @@ class ProfileWorkflowTests(unittest.TestCase):
         self.assertEqual('local', (project / STARK_SETTINGS).read_text())
 
     def test_refuses_unknown_targets_collisions_and_mixed_sdks(self):
-        (self.profiles / 'Android').mkdir(parents=True)
+        self.initialize()
+        (self.profiles / 'Puzzle Studio_Android').mkdir(parents=True)
         with self.assertRaisesRegex(ValueError, 'unmanaged'):
             sync('Android', self.root)
         copy = Path(sync('Douyin', self.root)['output'])
@@ -288,7 +322,7 @@ class ProfileWorkflowTests(unittest.TestCase):
     def test_upgrade_rejects_platform_copy(self):
         self.initialize('--module', 'ads', '--platform', 'Android')
         with self.assertRaisesRegex(ValueError, 'platform copy'):
-            upgrade(self.profiles / 'Android')
+            upgrade(self.profiles / 'Puzzle Studio_Android')
 
     def test_shared_upgrade_keeps_platform_tools(self):
         custom = self.root / 'Assets/Game/Editor/MyLevelEditor.cs'
@@ -305,6 +339,7 @@ class ProfileWorkflowTests(unittest.TestCase):
         self.assertFalse((target / 'Assets/Editor/Creation').exists())
         self.assertEqual((self.root / 'README.md').read_bytes(), (target / 'README.md').read_bytes())
         self.assertFalse((target / 'IsolatedProjects').exists())
+        self.assertFalse((target / 'TargetPlatforms').exists())
 
     def test_transaction_restores_prior_bytes_on_io_error(self):
         self.initialize()

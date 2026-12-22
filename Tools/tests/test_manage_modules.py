@@ -64,7 +64,7 @@ class ManageModulesTests(unittest.TestCase):
         self.assertIn('QuestInstaller', installer)
         self.assertNotIn('CheckInInstaller', installer)
         self.assertTrue(sync_all(self.game, ['Android'])['succeeded'])
-        target = self.game / 'IsolatedProjects/Profiles/Android'
+        target = self.game / 'TargetPlatforms/Puzzle Studio_Android'
         self.assertTrue((target / KITS / 'LiveOps').exists())
         self.assertFalse((target / 'Tools/creation').exists())
         self.assertFalse((target / 'Tools/manage_modules.py').exists())
