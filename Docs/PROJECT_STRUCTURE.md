@@ -24,6 +24,7 @@ An initialized **main game** uses this top-level layout:
 
 ```text
 Assets/
+  AssetBundleCollectorSetting.asset  Shared YooAsset collector settings (keep the matching .meta)
   Editor/                      HCGF.Project.Editor (sync, Manage Modules, config, validation)
   Game/
     Art/                       Imported art assets (fonts, sprites, audio)

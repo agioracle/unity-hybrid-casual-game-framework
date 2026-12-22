@@ -14,6 +14,8 @@
 
 当 `RegisterCustomAssetBackend` 返回 `true` 时，框架仍会执行 `AssetServicesInstaller`，自动注册 `GameObjectPool`（`IGameObjectPool`）、`PreloadService`（`IPreloadService`）、`MemoryPressureService`、`AssetsBootStep`，以及 `hcgf.pool`（`800`）和 `hcgf.preload`（`850`）停机步骤，但会跳过 `YooAssetService` 和 `YooSceneService`。如果自定义后端需要加载玩法场景，必须自行注册 `ISceneService` 及对应的停机步骤。
 
+新工程自带空的 `Assets/AssetBundleCollectorSetting.asset` 及配套的 `.meta`。请成对保留这两个文件，在主工程中配置收集器。平台副本沿用同一 GUID，在各工程中分别运行 YooAsset 场景测试也不会再创建多份不同 GUID 的配置。启动模板仍使用 `LocalAssets`。旧工程遇到 GUID 冲突时请参阅[故障排查](TROUBLESHOOTING.zh-CN.md)。
+
 ## 迁移到 YooAsset
 
 1. **盘点全部地址：** 列出所有界面地址、`ConfigManifest` 配置表常量、场景地址与音频/特效资源。记录每个资源首次被需要的帧，并将运行时动态生成的起步视图替换为真实预制体。

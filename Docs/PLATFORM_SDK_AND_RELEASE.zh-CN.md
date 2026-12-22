@@ -25,6 +25,12 @@ TargetPlatforms/
 3. 使用 Unity 2022.3.62f3 打开 `TargetPlatforms/{GameName}_{PlatformName}`。首次打开时，`PlatformSyncWindow.ApplyOnOpen()` 会自动应用对应平台的构建配置与宏定义，请等待重编译完成。
 4. 共享代码、场景、配置表和设置**只在主游戏工程中修改**，修改后再次运行 **Sync All**。同步会覆盖或删除目标副本中的托管共享文件，同时保留目标本地的 SDK 文件。
 
+### 同步后如何检查平台设置
+
+创建和每次同步都会以主工程的 `ProjectSettings/ProjectSettings.asset` 为基础，在写入副本前应用下表中的平台设置。即使尚未打开 Unity，Android 副本也应为 ARM64 和 IL2CPP，iOS 最低版本应不低于 15.0，微信和抖音的 WebGL 宏应分别包含 `HCGF_WECHAT_MINIGAME` 和 `HCGF_DOUYIN_MINIGAME`，两者互斥。通用设置和业务宏仍在主工程维护。若主工程没有 Android 图标槽，同步会保留 Android 编辑器自动生成的空槽，避免每次重开后重写设置。
+
+打开副本时，Unity 会切换构建目标并检测实际安装的 SDK。同步会保留目标副本中已有的对应 SDK 宏，选择平台本身不会启用 SDK。增删 SDK 后请重新打开副本，等待 Unity 重新检测和编译。
+
 若同步过程意外中断，请关闭 Unity 并运行 `python3 Tools/sync_profiles.py --recover <Target>` 恢复（详见 [TROUBLESHOOTING.zh-CN.md](TROUBLESHOOTING.zh-CN.md)）。
 
 ### 迁移旧版平台副本

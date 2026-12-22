@@ -1,0 +1,29 @@
+// Run the same handler as the Sync All button in a disposable main game.
+using System;
+using System.Reflection;
+using Game.Editor;
+using UnityEditor;
+using UnityEngine;
+
+public static class SyncAllProbe
+{
+    public static void Run()
+    {
+        if (!EditorApplication.ExecuteMenuItem("HCGF/Sync to Target Platforms"))
+            throw new InvalidOperationException("Missing sync menu");
+        var window = EditorWindow.GetWindow<PlatformSyncWindow>();
+        var type = typeof(PlatformSyncWindow);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var busy = type.GetField("busy", BindingFlags.Static | BindingFlags.NonPublic);
+        type.GetMethod("SyncAll", flags).Invoke(window, null);
+        if (!(bool)busy.GetValue(null)) throw new InvalidOperationException("Sync did not start");
+        EditorApplication.update += () =>
+        {
+            if ((bool)busy.GetValue(null)) return;
+            var error = (string)type.GetField("error", flags).GetValue(window);
+            if (error != null) Debug.LogError(error);
+            else Debug.Log("Sync All completed");
+            EditorApplication.Exit(error == null ? 0 : 1);
+        };
+    }
+}

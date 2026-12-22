@@ -61,6 +61,7 @@ Before editing any file, inspect `git status`, workspace marker files below, `Pa
 - **Naming** — Step 1 of **HCGF → Create Game** uses **Game Name** (CLI `--name`, stored as `displayName` in `game-profile.json`). Use that value for `{GameName}` in `TargetPlatforms/{GameName}_{PlatformName}`. Preserve spaces, underscores and Unicode. The platform suffix is `Android`, `iOS`, `WeChat` or `Douyin`. Keep `gameId` stable for saves.
 - **Location** — With no platforms selected, creation initializes only the main game. Add targets later via **HCGF → Sync to Target Platforms**. Reserve `IsolatedProjects/` for isolated tests, SDK verification and logs. Keep both directories out of version control.
 - **Sync** — Close all target Editors. **Sync All** and `--add` refresh all selected and detected copies. Check each result in `.hcgf/last-sync.json` because one platform can fail while others succeed. Use **Reveal** or **Open** to locate a synced project.
+- **Profile checks** — Verify ARM64 and IL2CPP for Android, the iOS deployment minimum, and the matching WebGL symbol in each closed target immediately after sync. Opening Unity can mask a sync regression by reapplying the profile. Keep `Assets/AssetBundleCollectorSetting.asset` and its `.meta` together in the main game. All new copies must inherit the same collector GUID.
 - **Migration** — Sync checks the platform marker and game ID before moving a closed legacy copy from `IsolatedProjects/Profiles/<Target>` to its new location with local SDK files intact. If both locations contain a project or pending sync for the same target, back up and compare both before resolving the conflict. Never rerun **Create Game** to migrate copies.
 - **Recovery** — For `Sync pending`, back up `TargetPlatforms/.<Target>-sync` or the legacy `IsolatedProjects/Profiles/.<Target>-sync`. Leave the original journal in place. From the main game run `python3 Tools/sync_profiles.py --recover <Target>`, then retry **Sync All**. See [Troubleshooting](Docs/TROUBLESHOOTING.md#recover-interrupted-platform-sync).
 
@@ -105,6 +106,7 @@ node Tools/tests/test_minigame_storage_bridge.js
 # Isolated Unity checks (evidence written to IsolatedProjects/VerificationLogs/)
 python3 Tools/verification/verify_sample.py
 python3 Tools/verification/verify_creation.py --case host --case standard
+python3 Tools/verification/verify_four_platforms.py --release-zip /path/to/candidate.zip
 python3 Tools/verification/verify_combinations.py --list
 python3 Tools/verification/verify_contracts.py --project <compiled-isolated-project>
 ```

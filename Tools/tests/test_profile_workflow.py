@@ -156,6 +156,101 @@ class ProfileWorkflowTests(unittest.TestCase):
             self.assertTrue((self.root / 'Tools' / path).exists())
         self.assertEqual(0, sync('Android', self.root)['updated'])
 
+    def test_four_platform_profiles_survive_shared_settings_changes(self):
+        self.initialize('--name', '星球 Orbit_15', *(arg for t in TARGETS for arg in ('--platform', t)))
+        settings = 'ProjectSettings/ProjectSettings.asset'
+        main = self.root / settings
+        shared = main.read_text().replace('scriptingDefineSymbols: {}',
+            'scriptingDefineSymbols:\n    Standalone: DESKTOP\n    WebGL: SHARED;HCGF_DOUYIN_MINIGAME;HCGF_WECHAT_SDK_INSTALLED')
+        shared = shared.replace('iOSTargetOSVersionString: 12.0', 'iOSTargetOSVersionString: 16.2')
+        shared = shared.replace('companyName: DefaultCompany', 'companyName: Studio')
+        main.write_text(shared)
+        for t in TARGETS:
+            q = self.profiles / ('星球 Orbit_15_' + t)
+            file = q / settings
+            collector = 'Assets/AssetBundleCollectorSetting.asset'
+            for name in (collector, collector + '.meta'):
+                self.assertEqual((self.root / name).read_bytes(), (q / name).read_bytes())
+            if t == 'WeChat':
+                file.write_text(file.read_text().replace('HCGF_WECHAT_MINIGAME',
+                    'HCGF_WECHAT_MINIGAME;HCGF_WECHAT_SDK_INSTALLED'))
+            sync(t, self.root)
+            text = file.read_text()
+            self.assertIn('companyName: Studio', text)
+            self.assertIn('Standalone: DESKTOP', text)
+            if t == 'Android':
+                self.assertIn('AndroidTargetArchitectures: 2', text)
+                self.assertIn('scriptingBackend:\n    Android: 1', text)
+                self.assertIn('managedStrippingLevel:\n    Android: 2', text)
+            elif t == 'iOS':
+                self.assertIn('iOSTargetOSVersionString: 16.2', text)
+                self.assertIn('managedStrippingLevel:\n    iPhone: 2', text)
+            else:
+                expected = 'SHARED;HCGF_' + t.upper() + '_MINIGAME'
+                if t == 'WeChat':
+                    expected += ';HCGF_WECHAT_SDK_INSTALLED'
+                self.assertIn('WebGL: ' + expected + '\n', text)
+                for line in ('managedStrippingLevel:\n    WebGL: 3', 'webGLMemorySize: 256',
+                             'webGLCompressionFormat: 2', 'webGLThreadsSupport: 0',
+                             'webGLDataCaching: 0', 'webGLExceptionSupport: 1', 'stripEngineCode: 1'):
+                    self.assertIn(line, text)
+            self.assertEqual(0, sync(t, self.root)['updated'])
+        self.assertEqual(shared, main.read_text())
+
+    def test_android_editor_empty_icons_and_managed_collector_conflicts(self):
+        self.initialize()
+        q = Path(sync('Android', self.root)['output'])
+        settings = 'ProjectSettings/ProjectSettings.asset'
+        file = q / settings
+        icons = ('  - m_BuildTarget: Android\n    m_Icons:\n    - m_Textures: []\n'
+                 '      m_Width: 432\n      m_Height: 432\n      m_Kind: 2\n      m_SubKind: \n')
+        anchor = '  m_BuildTargetBatching:'
+        file.write_text(file.read_text().replace(anchor, icons + anchor))
+        self.assertEqual(0, sync('Android', self.root)['updated'])
+        self.assertIn(icons, file.read_text())
+        main = self.root / settings
+        main.write_text(main.read_text().replace(anchor, icons.replace('432', '192') + anchor))
+        self.assertEqual(1, sync('Android', self.root)['updated'])
+        self.assertNotIn(icons, file.read_text())
+        self.assertIn(icons.replace('432', '192'), file.read_text())
+        asset = 'Assets/AssetBundleCollectorSetting.asset'
+        src, dst = self.root / asset, q / asset
+        src.write_text(src.read_text().replace('ShowPackageView: 0', 'ShowPackageView: 1'))
+        self.assertEqual(1, sync('Android', self.root)['updated'])
+        self.assertEqual(src.read_bytes(), dst.read_bytes())
+        dst.write_text(dst.read_text().replace('UniqueBundleName: 0', 'UniqueBundleName: 1'))
+        customized = dst.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'collector conflicts'):
+            sync('Android', self.root)
+        self.assertEqual(customized, dst.read_bytes())
+
+    def test_legacy_collectors_keep_guids_and_customizations_fail_closed(self):
+        self.initialize()
+        asset = 'Assets/AssetBundleCollectorSetting.asset'
+        meta = asset + '.meta'
+        original = (self.root / asset).read_text()
+        importer = (self.root / meta).read_text()
+        for name in (asset, meta):
+            (self.root / name).unlink()
+        q = Path(sync('WeChat', self.root)['output'])
+        for folder, guid in ((self.root, '1'), (q, '2')):
+            (folder / asset).write_text(original.replace('m_EditorClassIdentifier:', 'm_EditorClassIdentifier: '))
+            (folder / meta).write_text(re.sub('guid: [0-9a-f]+', 'guid: ' + guid * 32, importer))
+        local = (q / meta).read_bytes()
+        (self.root / 'Sources/change.txt').write_text('changed')
+        self.assertEqual(1, sync('WeChat', self.root)['updated'])
+        self.assertEqual(0, sync('WeChat', self.root)['updated'])
+        self.assertEqual(local, (q / meta).read_bytes())
+        for folder in (self.root, q):
+            for name, extra in ((asset, '  Custom: 1\n'), (meta, '  custom: 1\n')):
+                f = folder / name
+                before = f.read_bytes()
+                f.write_bytes(before + extra.encode())
+                with self.assertRaisesRegex(ValueError, 'conflicts'):
+                    sync('WeChat', self.root)
+                self.assertEqual(before + extra.encode(), f.read_bytes())
+                f.write_bytes(before)
+
     def test_game_name_and_legacy_migration(self):
         self.initialize('--name', '项目 A_B', '--platform', 'Douyin')
         project = self.profiles / '项目 A_B_Douyin'

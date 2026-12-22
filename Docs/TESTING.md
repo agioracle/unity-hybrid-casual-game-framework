@@ -75,6 +75,16 @@ python3 Tools/verification/verify_creation.py --mac-player
 - **`--mac-player`**: builds a macOS player for an IAA game, runs guest save, upgrades to hybrid (`upgrade_game.py --cloud`), and verifies resume and restart ownership.
 - **`--keep-project`**: retains temporary projects for debugging.
 
+### Four-platform Create Game regression
+
+Run from the clean framework root with a trusted source ZIP containing the shared YooAsset collector and platform settings fixes. Unity 2022.3.62f3 needs Android, iOS and WebGL Build Support. If Android support lives in a separate Editor of the same version, add `--android-unity <Unity-executable>`.
+
+```sh
+python3 Tools/verification/verify_four_platforms.py --release-zip /path/to/candidate.zip
+```
+
+The runner selects all four platforms in one Unity wizard session, runs full PlayMode tests and asset validation in the main game and all four copies, then changes and exports the startup text and invokes **Sync All**. It checks on-disk profiles, collector GUIDs and local files before reopening, then verifies the new text and requires zero updates and deletions on the next sync. See `IsolatedProjects/VerificationLogs/four-platforms-*/`. This Editor check runs without mini-game SDKs. Verify SDK exports and devices separately.
+
 ### In-place creation from a Release ZIP
 
 Run against a trusted GitHub **Source code (zip)** archive or a committed local `git archive` (the runner executes code inside the archive):

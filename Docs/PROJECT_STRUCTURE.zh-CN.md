@@ -24,6 +24,7 @@
 
 ```text
 Assets/
+  AssetBundleCollectorSetting.asset  共享的 YooAsset 收集器配置（保留配套 .meta）
   Editor/                      HCGF.Project.Editor（平台同步、Manage Modules、导表校验、发布守卫）
   Game/
     Art/                       已导入的美术资源（字体、贴图、音频）

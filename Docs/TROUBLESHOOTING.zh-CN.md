@@ -19,6 +19,7 @@
 | 症状 | 先检查 | 修复方法 |
 |---|---|---|
 | 单个目标平台同步失败 | `.hcgf/last-sync.json`、编辑器占用锁（`Temp/UnityLockfile`）、未跟踪的平台本地同名文件冲突，或目标副本中 SDK 错误/混装。 | 关闭该目标平台编辑器，处理报错的文件冲突或 SDK 问题，再重新运行 **HCGF → Sync to Target Platforms**（或 `python3 Tools/sync_profiles.py`）。 |
+| `AssetBundleCollectorSetting.asset.meta` 同步冲突 | 旧版工程分别运行 YooAsset 场景测试后，主工程与平台副本可能各自生成空配置，GUID 不同。 | 新版同步工具仅在双方均为未托管的默认空配置、导入器未定制时保留各自的 GUID。若存在自定义配置，先备份两边的资产和 `.meta`，核对 GUID 引用并在主工程合并配置，再同步。不要直接删除 `.meta`。 |
 | `Both old and new platform paths exist` | 同一平台在新旧位置都有副本或未完成的同步记录。 | 关闭副本，备份两边的目录与同步记录。核对游戏 ID、平台标记和本地 SDK，将不再使用的副本及其同步记录移至两个目录之外。工具不会自动合并。 |
 | `Sync pending` | 新目录或旧目录中有未完成的同步记录。 | 先执行[恢复中断的平台同步](#恢复中断的平台同步)。 |
 | `platforms/minigames.py apply-sync` 提示输入已变化 | 执行 `plan-sync` 后主仓库或 SDK 验证工程中的文件发生了变更。 | 重新执行 `plan-sync`，评审新差异后应用新计划。 |

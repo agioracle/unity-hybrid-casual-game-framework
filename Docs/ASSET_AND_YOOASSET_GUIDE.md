@@ -14,6 +14,8 @@ Game code depends only on `HCGF.Assets.IAssetService` and `HCGF.Assets.ISceneSer
 
 Returning `true` from `RegisterCustomAssetBackend` still runs `AssetServicesInstaller`, which registers `GameObjectPool` (`IGameObjectPool`), `PreloadService` (`IPreloadService`), `MemoryPressureService`, `AssetsBootStep`, and the `hcgf.pool` (`800`) and `hcgf.preload` (`850`) shutdown steps. It skips `YooAssetService` and `YooSceneService`; a custom backend that loads gameplay scenes must register its own `ISceneService` and shutdown step.
 
+New games include an empty `Assets/AssetBundleCollectorSetting.asset` and its `.meta`. Keep the pair together and configure collectors in the main game. All synced copies inherit the same GUID, so running the YooAsset scene test independently in each Editor does not create competing settings. The starter still uses `LocalAssets`. See [Troubleshooting](TROUBLESHOOTING.md) for older projects with conflicting GUIDs.
+
 ## Migrating to YooAsset
 
 1. **Inventory addresses:** list every window address, `ConfigManifest` table location, scene address, and audio/VFX asset. Record the first frame each asset is needed and replace any runtime-generated starter view with a real prefab.

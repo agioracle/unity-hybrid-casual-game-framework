@@ -27,6 +27,11 @@ Read [PLATFORM_SDK_AND_RELEASE.md](../../../Docs/PLATFORM_SDK_AND_RELEASE.md), [
   python3 Tools/verification/verify_sample.py --target wechat   # or douyin
   ```
   Add `--sdk-root <parent-of-IsolatedProjects>` if SDK donors live elsewhere, `--export` only when a local package check is requested, and `--keep-project` to retain the temporary project for inspection.
+- **Four-platform Create Game regression**: from a clean framework host, use a trusted candidate ZIP and Unity with Android, iOS and WebGL Build Support.
+  ```sh
+  python3 Tools/verification/verify_four_platforms.py --release-zip /path/to/candidate.zip
+  ```
+  Add `--android-unity <executable>` for a separate matching Android Editor. Check the closed copies before reopening, including the shared YooAsset collector GUID and platform settings. This regression runs without SDKs. Report it separately from SDK tests.
 - **Generated-game SDK regressions**:
   ```sh
   python3 Tools/verification/verify_creation.py --case generated --target wechat   # or douyin

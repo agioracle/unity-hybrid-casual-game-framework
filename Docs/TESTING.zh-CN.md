@@ -75,6 +75,16 @@ python3 Tools/verification/verify_creation.py --mac-player
 - **`--mac-player`**：构建 IAA 游戏的 macOS 播放器，执行游客存档，升级为混合变现（`upgrade_game.py --cloud`），并验证读档与重启后的归属关系。
 - **`--keep-project`**：保留临时工程以便排查问题。
 
+### Create Game 四平台回归
+
+在干净框架根目录运行。请使用包含共享 YooAsset 收集器和平台设置修复的可信源码 ZIP。Unity 2022.3.62f3 需要 Android、iOS 和 WebGL Build Support。若 Android 模块位于另一份同版本编辑器，可追加 `--android-unity <Unity可执行文件路径>`。
+
+```sh
+python3 Tools/verification/verify_four_platforms.py --release-zip /path/to/candidate.zip
+```
+
+脚本通过 Unity 菜单一次勾选四个平台，在主工程和四份副本中运行完整 PlayMode 测试与资源校验，再修改并导出启动文案，通过 **Sync All** 同步。重开前先检查磁盘上的平台设置、收集器 GUID 和本地文件，重开后验证启动文案，并要求再次同步时四个平台均为零更新、零删除。报告位于 `IsolatedProjects/VerificationLogs/four-platforms-*/`。此检查不需要小游戏 SDK，不能替代 SDK 导出或真机验证。
+
 ### 基于 Release 源码 ZIP 的原地建项
 
 针对可信来源的 GitHub **Source code (zip)** 归档或本地已提交的 `git archive` 运行（脚本会执行归档内的代码）：

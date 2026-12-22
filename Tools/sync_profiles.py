@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Synchronize every selected platform independently from the main project."""
 import argparse
+import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -11,6 +13,7 @@ import time
 sys.dont_write_bytecode = True
 from creation.game_plan import game_name
 from creation.generator import ROOT, TARGETS, prepare_platform, publish
+from common.player_settings import SETTINGS
 from common.project_files import atomic_copy, checked, commit, inventory, restore, sha
 from common.platform_sdk import Blocked, sdk_inputs, copy_sdk_input, preflight
 
@@ -27,6 +30,7 @@ HOST_TOOLS = {
 }
 SDK_PATHS = ('Assets/WX-WASM-SDK-V2', 'Packages/com.bytedance.starksdk',
              'Packages/com.bytedance.starksdk.unitytools')
+COLLECTOR = 'Assets/AssetBundleCollectorSetting.asset'
 STARK_SETTINGS = 'Assets/Editor/StarkBuilderSetting.asset'
 SDK_LOCAL = (*SDK_PATHS, STARK_SETTINGS, STARK_SETTINGS + '.meta')
 DONORS = {'WeChat': 'WeChatMiniGame', 'Douyin': 'DouyinMiniGame'}
@@ -51,8 +55,28 @@ def check_sdks(project, target):
                 raise ValueError('Unexpected package for ' + target + ': ' + key)
 
 
+def legacy_empty_collectors(stage, project, old):
+    """Leave independently generated, identical empty 2.3.18 collectors unowned, including their GUIDs."""
+    meta = COLLECTOR + '.meta'
+    if COLLECTOR in old or meta in old:
+        return False
+    paths = [checked(folder, name) for folder in (stage, project) for name in (COLLECTOR, meta)]
+    if not all(path.is_file() for path in paths) or sha(paths[1]) == sha(paths[3]):
+        return False
+    # Exact Unity defaults only. Never ignore custom importer data, package rules or unrelated conflicts.
+    for asset, importer in (paths[:2], paths[2:]):
+        normalized = '\n'.join(line.rstrip() for line in asset.read_text().splitlines()) + '\n'
+        if hashlib.sha256(normalized.encode()).hexdigest() != '2e1a48ebef9ce8712fc18c63519ae740ba17c08f6b5eb382789a4b8404af2293':
+            return False
+        if not re.fullmatch(r'fileFormatVersion: 2\nguid: [0-9a-f]{32}\nNativeFormatImporter:\n'
+                            r'  externalObjects: \{\}\n  mainObjectFileID: 11400000\n'
+                            r'  userData: *\n  assetBundleName: *\n  assetBundleVariant: *\n', importer.read_text()):
+            return False
+    return True
+
+
 def platform_overlay(stage, target, existing):
-    prepare_platform(stage, target)
+    prepare_platform(stage, target, checked(existing, SETTINGS) if existing else None)
     if target not in DONORS:
         return
     if existing is None:
@@ -154,6 +178,8 @@ def sync(target, root=ROOT, recover=False):
             raise ValueError('Source changed during staging. Sync again.')
         platform_overlay(stage, target, None if first else project)
         managed = inventory(stage, SHARED)
+        if not first and legacy_empty_collectors(stage, project, old):
+            del managed[COLLECTOR], managed[COLLECTOR + '.meta']
         state = dict(version=1, target=target, managed=managed)
         (stage / MARKER).write_text(json.dumps(state, sort_keys=True, indent=2) + '\n')
         backup = None
@@ -168,6 +194,8 @@ def sync(target, root=ROOT, recover=False):
                 current = sha(checked(project, name))
                 if current == managed.get(name):
                     continue
+                if name in (COLLECTOR, COLLECTOR + '.meta') and current is not None and current != old.get(name):
+                    raise ValueError('YooAsset collector conflicts with platform-local file: ' + name)
                 if current is not None and name not in old:
                     raise ValueError('New shared file conflicts with platform-local file: ' + name)
                 changed[name] = current

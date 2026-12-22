@@ -13,6 +13,7 @@ import sys
 import tempfile
 import uuid
 
+from common.player_settings import apply_profile
 from creation.game_plan import (ROOT, CATALOG, TARGETS, module_catalog, selected_kit_file,
                                 destination as new_folder, require_current_profile, preflight, project_plan)
 
@@ -37,7 +38,7 @@ def input_path(rel, profile):
 def inputs(p):
     yield from map(Path, ['ProjectSettings', 'Packages/manifest.json', 'Packages/packages-lock.json',
                           'Packages/com.hcgf.framework', 'Assets/Packages', 'Assets/packages.config',
-                          'Assets/NuGet.config', 'Assets/link.xml', 'LICENSE', '.gitignore',
+                          'Assets/NuGet.config', 'Assets/link.xml', 'Assets/AssetBundleCollectorSetting.asset', 'LICENSE', '.gitignore',
                           'Assets/Settings/FrameworkSettings_App.asset', 'Assets/Settings/FrameworkSettings_MiniGame.asset'])
     yield EDITOR / 'HCGF.Project.Editor.asmdef'
     yield EDITOR / 'Platforms.meta'
@@ -253,15 +254,9 @@ def bind_platform_settings(project, target):
         scene.write_text(''.join(blocks))
 
 
-def prepare_platform(project, platform):
+def prepare_platform(project, platform, existing_settings=None):
     bind_platform_settings(project, platform)
-    if platform == 'iOS':
-        # Xcode 27.1 rejects Unity 2022's default deployment target of 12.0.
-        settings = project / 'ProjectSettings/ProjectSettings.asset'
-        minimum = re.search(r'^  iOSTargetOSVersionString: (\d+)', settings.read_text(), re.M)
-        if minimum and int(minimum[1]) < 15:
-            settings.write_text(re.sub(r'^  iOSTargetOSVersionString: .*$', '  iOSTargetOSVersionString: 15.0',
-                                       settings.read_text(), flags=re.M))
+    apply_profile(project, platform, existing_settings)
     if platform == 'Douyin':
         # The provisioned SDK's ttsdk_tools.dll needs Newtonsoft.Json 13 on first import.
         key, version = 'com.unity.nuget.newtonsoft-json', '3.2.1'

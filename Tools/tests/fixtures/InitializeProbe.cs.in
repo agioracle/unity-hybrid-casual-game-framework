@@ -22,6 +22,7 @@ public static class InitializeProbe
     {
         public string config = "json";
         public string[] modules = Array.Empty<string>();
+        public string[] targets = Array.Empty<string>();
     }
     private static bool archive;
 
@@ -40,6 +41,7 @@ public static class InitializeProbe
         if (selection.config != "json")
             config.SetValue(window, Enum.Parse(config.FieldType, selection.config, true));
         ((List<string>)Field("selected").GetValue(window)).AddRange(selection.modules);
+        if (selection.targets != null) ((List<string>)Field("targets").GetValue(window)).AddRange(selection.targets);
         typeof(CreateGameWindow).GetMethod("Navigate", Flags).Invoke(window, new object[] { 1 });
         Begin();
     }
