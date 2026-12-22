@@ -54,7 +54,8 @@
 
 | 症状 | 先检查 | 修复方法 |
 |---|---|---|
-| 仅在开启 IL2CPP 裁剪后运行失败 | 生效的平台配置、DI 有参构造函数、模拟提供方以及 SDK 宏定义。 | 为每个通过 DI 解析的有参构造函数直接添加 `[VContainer.Inject]` 或 `[UnityEngine.Scripting.Preserve]`，运行 **HCGF → Validate Mini-Game Assets**，保持裁剪开启重新构建。 |
+| 仅在开启 IL2CPP 裁剪后运行失败 | 生效的平台配置、DI 构造函数选择、模拟提供方及 SDK 宏定义。 | 为 VContainer 选用的构造函数标注 `[VContainer.Inject]` 或 `[UnityEngine.Scripting.Preserve]`，运行 **HCGF → Validate Mini-Game Assets**，保持裁剪开启重新构建。 |
+| 编辑器正常，小游戏启动空白，出现 `Type does not found injectable constructor` | 检查异常中的类型。旧版 Create Game 生成的 `StartupPresenter` 只有隐式无参构造函数，可能被 IL2CPP 裁剪。 | 在主工程 `Assets/Game/Features/Startup/Scripts/StartupView.cs` 的 `StartupPresenter` 内添加 `[UnityEngine.Scripting.Preserve] public StartupPresenter() { }`。保留已有业务逻辑。关闭目标编辑器，执行 Sync All、Validate Mini-Game Assets，保持 High 裁剪重新导出并在模拟器检查启动画面。 |
 | 正式构建被开发适配器守卫拦截 | `game-profile.json` 中的 `simulations` 以及 `DevelopmentAdapterGuard.cs`。 | 构建非 Development 播放器前，将开发/模拟适配器替换为生产实现。 |
 | `verify_contracts.py` 报错缺少平台程序集 | 隔离 SDK 工程是否已使用 `-buildTarget WebGL` 编译。 | 先以 `-buildTarget WebGL` 编译该隔离工程，再运行 `verify_contracts.py`。 |
 

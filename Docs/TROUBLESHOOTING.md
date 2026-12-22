@@ -54,7 +54,8 @@ Use this guide to diagnose common HCGF failures, recover interrupted workspace o
 
 | Symptom | Check first | Fix |
 |---|---|---|
-| Player fails only after IL2CPP stripping | Active platform profile, parameterized DI constructors, simulated providers, and SDK scripting defines. | Add `[VContainer.Inject]` or `[UnityEngine.Scripting.Preserve]` directly on every DI-resolved parameterized constructor, run **HCGF → Validate Mini-Game Assets**, and rebuild with stripping enabled. |
+| Player fails only after IL2CPP stripping | Active platform profile, DI constructor selection, simulated providers and SDK scripting defines. | Mark the constructor VContainer selects with `[VContainer.Inject]` or `[UnityEngine.Scripting.Preserve]`. Run **HCGF → Validate Mini-Game Assets** and rebuild with stripping enabled. |
+| Editor works but the mini-game is blank with `Type does not found injectable constructor` | Check the named type. IL2CPP can strip the implicit default constructor of `StartupPresenter` in older Create Game projects. | In the main game, add `[UnityEngine.Scripting.Preserve] public StartupPresenter() { }` inside `StartupPresenter` in `Assets/Game/Features/Startup/Scripts/StartupView.cs`. Keep existing game logic. Close target Editors, run Sync All and Validate Mini-Game Assets, export again with High stripping and check startup in the simulator. |
 | Release build blocked by development adapter guard | `simulations` in `game-profile.json` and `DevelopmentAdapterGuard.cs`. | Replace development/mock adapters with production providers before building a non-Development player. |
 | `verify_contracts.py` fails with missing platform assembly | Whether the isolated SDK workspace was compiled with `-buildTarget WebGL`. | Compile the isolated workspace with `-buildTarget WebGL` before running `verify_contracts.py`. |
 

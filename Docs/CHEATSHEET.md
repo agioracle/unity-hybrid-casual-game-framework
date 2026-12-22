@@ -64,7 +64,7 @@ builder.RegisterWindow<InfoPresenter>(new UIWindowConfig("UI/Info", UILayer.Scre
 });
 ```
 
-Annotate every DI-resolved parameterized constructor directly with `[UnityEngine.Scripting.Preserve]` or `[VContainer.Inject]` so IL2CPP stripping does not remove it.
+Declare the constructor VContainer resolves, even when it takes no arguments. Mark it directly with `[UnityEngine.Scripting.Preserve]` or `[VContainer.Inject]`. A class-level `[Preserve]` protects only the default constructor.
 
 ## Common service calls
 

@@ -26,6 +26,7 @@
 2. 凡改动启动流程、界面、场景、配置加载或存档/购买链路，必须运行 **PlayMode** 测试。
 3. 运行 **HCGF → Validate Mini-Game Assets**（`MiniGameAssetValidator`），它会检查 IL2CPP DI 构造函数标注（`[Inject]` / `[Preserve]`）、DI 边界泄漏（`IObjectResolver` / `IContainerBuilder`）、默认存档盐值、发布模式模拟策略、构建场景、残留 `Resources/` 目录、超大或开启 Read/Write 的纹理（>2048 px）以及未压缩的长音频。
 4. 同步到受影响的目标平台副本后，在各目标副本内重复上述验证。
+5. 回归验证 Create Game 时，在主工程修改启动文案，导出配置后同步。保持 High 裁剪，逐个导出受影响的目标工程。在相应开发者工具模拟器中核对游戏名称与新文案，分别记录控制台、截图和编辑器测试结果。
 
 **硬性规则：**
 - 禁止对当前已在 Editor 中打开的工程、干净的框架宿主根目录或受版本控制的 `Samples/` 执行 Unity `-batchmode`。

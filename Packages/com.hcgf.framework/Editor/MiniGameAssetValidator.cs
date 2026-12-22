@@ -138,7 +138,7 @@ namespace HCGF.Editor
         }
 
         /// <summary>
-        /// Checks whether <paramref name="type"/> is a DI-managed class whose parameterized constructor would be stripped
+        /// Checks whether <paramref name="type"/> is a DI-managed class whose selected constructor would be stripped
         /// under IL2CPP <see cref="ManagedStrippingLevel.High"/> unless annotated with <c>[Inject]</c> or <c>[Preserve]</c>.
         /// </summary>
         public static bool AuditTypeForIl2CppDi(Type type, out string reason, bool forceDiCandidate = false)
@@ -152,32 +152,26 @@ namespace HCGF.Editor
             if (!forceDiCandidate && !IsDiCandidateType(type))
                 return true;
 
-            var ctors = type.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
-            if (ctors.Length == 0)
-                return true;
-
-            var hasParameterized = false;
-            var hasParameterless = false;
-            foreach (var ctor in ctors)
+            // Match VContainer 1.17 TypeAnalyzer, including non-public constructors.
+            // A spare default overload must not hide a stripped injection constructor.
+            ConstructorInfo selected = null;
+            foreach (var ctor in type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
             {
-                if (ctor.GetParameters().Length == 0)
-                {
-                    hasParameterless = true;
-                }
-                else
-                {
-                    hasParameterized = true;
-                    if (HasPreserveOrInjectAttribute(ctor))
-                        return true;
-                }
+                if (ctor.IsDefined(typeof(InjectAttribute), false))
+                    return true;
+                if (selected == null || ctor.GetParameters().Length > selected.GetParameters().Length)
+                    selected = ctor;
             }
 
-            if (!hasParameterized || hasParameterless)
+            if (selected == null || HasPreserveOrInjectAttribute(selected))
+                return true;
+            if (selected.GetParameters().Length == 0 && HasPreserveOrInjectAttribute(type))
                 return true;
 
             reason =
-                $"[IL2CPP DI Stripping] '{type.FullName}' has parameterized constructor(s) without [VContainer.Inject] or [UnityEngine.Scripting.Preserve]. " +
-                "Placing [Preserve] on a class only preserves its default constructor; annotate the constructor directly so WebGL/Mini-Game High stripping does not strip it.";
+                $"[IL2CPP DI Stripping] '{type.FullName}' may lose its {selected.GetParameters().Length}-parameter constructor. " +
+                "Declare even implicit constructors explicitly and mark the resolved constructor [VContainer.Inject] or " +
+                "[UnityEngine.Scripting.Preserve]. Class-level [Preserve] protects only the default constructor.";
             return false;
         }
 
@@ -571,6 +565,12 @@ namespace HCGF.Editor
                                 called.Name.StartsWith("Register", StringComparison.Ordinal) &&
                                 !string.Equals(called.Name, "RegisterInstance", StringComparison.Ordinal))
                             {
+                                // Register(resolver => new T(...), lifetime) calls the constructor
+                                // directly. Do not treat its return type as a reflection registration.
+                                if (called.Name == "Register" && called.DeclaringType == typeof(VContainer.ContainerBuilderExtensions) &&
+                                    Array.Exists(called.GetParameters(), p => typeof(Delegate).IsAssignableFrom(p.ParameterType)))
+                                    break;
+
                                 foreach (var arg in called.GetGenericArguments())
                                 {
                                     if (arg != null && arg.IsClass && !arg.IsAbstract)
@@ -611,17 +611,12 @@ namespace HCGF.Editor
 
         private static IEnumerable<Type> EnumerateProjectRuntimeTypes()
         {
-            var editorAsmNames = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var editorAsm in UnityEditor.Compilation.CompilationPipeline.GetAssemblies(UnityEditor.Compilation.AssembliesType.Editor))
-            {
-                editorAsmNames.Add(editorAsm.name);
-            }
-
+            // Editor compilations include runtime assemblies too. Subtracting them silently
+            // excludes the very game and framework types that both scans need to inspect.
             var playerAsmNames = new HashSet<string>(StringComparer.Ordinal);
             foreach (var playerAsm in UnityEditor.Compilation.CompilationPipeline.GetAssemblies(UnityEditor.Compilation.AssembliesType.PlayerWithoutTestAssemblies))
             {
-                if (!editorAsmNames.Contains(playerAsm.name))
-                    playerAsmNames.Add(playerAsm.name);
+                playerAsmNames.Add(playerAsm.name);
             }
 
             foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
@@ -702,10 +697,10 @@ namespace HCGF.Editor
 
         private static bool HasPreserveOrInjectAttribute(MemberInfo member)
         {
-            var attrs = member.GetCustomAttributes(inherit: true);
-            for (var i = 0; i < attrs.Length; i++)
+            var attrs = member.GetCustomAttributesData();
+            for (var i = 0; i < attrs.Count; i++)
             {
-                var attrName = attrs[i].GetType().Name;
+                var attrName = attrs[i].AttributeType.Name;
                 if (attrName == "PreserveAttribute" || attrName == "InjectAttribute")
                     return true;
             }

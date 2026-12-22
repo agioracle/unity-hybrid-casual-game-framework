@@ -64,7 +64,7 @@ builder.RegisterWindow<InfoPresenter>(new UIWindowConfig("UI/Info", UILayer.Scre
 });
 ```
 
-为每个由 DI 解析的带参构造函数直接标注 `[UnityEngine.Scripting.Preserve]` 或 `[VContainer.Inject]`，避免被 IL2CPP 裁剪。
+显式声明 VContainer 解析的构造函数，包括无参构造函数，并在构造函数上标注 `[UnityEngine.Scripting.Preserve]` 或 `[VContainer.Inject]`。类级 `[Preserve]` 只能保留默认构造函数。
 
 ## 常用服务调用
 

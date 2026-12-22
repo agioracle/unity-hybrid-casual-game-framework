@@ -73,7 +73,9 @@ TargetPlatforms/
 | WebGL Data Caching | `false` | 由小游戏文件系统外部管理缓存。 |
 | WebGL Threads Support | `false` | 小游戏为单线程运行，所有回调必须回到 Unity PlayerLoop。 |
 
-由于 Managed Stripping 为 `High`，所有由 DI 解析的带参构造函数都必须直接在构造函数上标注 `[VContainer.Inject]` 或 `[UnityEngine.Scripting.Preserve]`（仅标注在类上不足以保留带参构造函数）。
+显式声明 VContainer 解析的构造函数，包括无参构造函数，并在构造函数上标注 `[UnityEngine.Scripting.Preserve]` 或 `[VContainer.Inject]`。类级 `[Preserve]` 只能保留默认构造函数。
+
+保持 High 裁剪，分别将新导出的微信和抖音小游戏导入对应开发者工具。确认模拟器显示游戏名和主工程同步后的启动文案，检查控制台是否有 VContainer 异常。Unity PlayMode 通过和导出成功均不能证明裁剪后的玩家端能启动。
 
 ## FrameworkSettings 预设与平台覆盖资产
 

@@ -43,6 +43,13 @@ class GameCreationTests(unittest.TestCase):
             generate(self.source / 'nested', self.profile)
         self.assertFalse((self.source / 'nested').exists())
 
+    def test_starter_preserves_reflection_only_presenter_constructor(self):
+        generate(self.source, self.profile)
+        game = self.source / 'Assets/Game'
+        self.assertIn('RegisterWindow<StartupPresenter>', (game / 'Bootstrap/GameLifetimeScope.cs').read_text())
+        view = (game / 'Features/Startup/Scripts/StartupView.cs').read_text()
+        self.assertRegex(view, r'\[UnityEngine\.Scripting\.Preserve\]\s+public StartupPresenter\(\)')
+
     def test_new_games_are_independent_and_launch_the_selected_game(self):
         salts = []
         for folder in (self.source, self.output):

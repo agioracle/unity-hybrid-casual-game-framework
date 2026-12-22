@@ -26,6 +26,7 @@ In an initialized main game or target platform copy, run these checks inside Uni
 2. Run **PlayMode** tests whenever startup, UI, scenes, config loading, or save/purchase flows change.
 3. Run **HCGF → Validate Mini-Game Assets** (`MiniGameAssetValidator`). It checks IL2CPP DI constructor annotations (`[Inject]` / `[Preserve]`), DI boundary leaks (`IObjectResolver` / `IContainerBuilder`), default save salts, release mock policies, build scenes, stray `Resources/` folders, textures (>2048 px or Read/Write enabled), and long uncompressed audio.
 4. Repeat validation in each affected target platform copy after syncing.
+5. For a Create Game regression, change the startup text in the main game, export the configuration and sync. Export each affected target with High stripping. Check the game name and new text in its developer tool simulator. Record the console and screenshot separately from Editor test results.
 
 **Rules:**
 - Never run Unity `-batchmode` against a project currently open in an Editor, the clean authoring root, or checked-in `Samples/`.

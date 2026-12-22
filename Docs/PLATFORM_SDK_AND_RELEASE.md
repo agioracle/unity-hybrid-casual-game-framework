@@ -73,7 +73,9 @@ Switching to WeChat or Douyin configures WebGL `PlayerSettings` as follows:
 | WebGL Data Caching | `false` | Mini-game file systems manage caching externally. |
 | WebGL Threads Support | `false` | Mini-games run single-threaded; keep callbacks on the Unity PlayerLoop. |
 
-Because Managed Stripping is `High`, every DI-resolved parameterized constructor must carry `[VContainer.Inject]` or `[UnityEngine.Scripting.Preserve]` directly on the constructor (not only on the class).
+Declare the constructor VContainer resolves, even when it takes no arguments. Mark it directly with `[UnityEngine.Scripting.Preserve]` or `[VContainer.Inject]`. A class-level `[Preserve]` protects only the default constructor.
+
+Keep High stripping enabled. Open each fresh export in the matching WeChat or Douyin developer tool. Check the simulator for the game name and the startup text synced from the main game, and check the console for VContainer exceptions. PlayMode and export success alone cannot verify startup after stripping.
 
 ## FrameworkSettings presets and per-target overrides
 

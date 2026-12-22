@@ -51,7 +51,7 @@
 | 媒体资源 | Warning | 标记开启 `Read/Write` 或 `maxTextureSize > 2048` 的 Texture2D，以及时长超过 `2s` 的未压缩 PCM `AudioClip`。 |
 | `Resources/` 资源 | Error（第三方 SDK 路径为 Warning） | 禁止在 `Assets/**/Resources/` 下放置项目资源。 |
 | Build Settings 场景 | Error | 仅允许启用 `Assets/Game/Scenes/Boot.unity`；禁止将 `/Features/` 下的场景加入 Build Settings。 |
-| IL2CPP DI 构造函数 | Error | 要求 DI 角色类（`IExitableState`、`IPresenter`、`ISaveable`、`IBootStep`、`IGameEntry`、VContainer 入口点、命令处理器）及安装器/作用域中 `Register*<T>()` 目标的有参构造函数直接标注 `[VContainer.Inject]` 或 `[UnityEngine.Scripting.Preserve]`。 |
+| IL2CPP DI 构造函数 | Error | 扫描玩家程序集，包括编辑器也加载的程序集。检查 DI 角色和安装器中注册的类型，按 VContainer 的选择顺序检查标有 `[Inject]` 或参数最多的构造函数，包括非公开和隐式无参构造函数。类级 `[Preserve]` 仅保护默认构造函数。显式工厂注册本身不会触发反射构造检查。 |
 | DI 边界 | Error | 禁止在 `IInstaller`、`LifetimeScope` 和 `*ContainerBuilderExtensions` 之外持有或注入 `IObjectResolver`、`IContainerBuilder`。 |
 | Boot 组合与发布门禁 | 开发版 Warning，发布版 Error | 要求唯一 Boot 作用域、可检查的 `SaveSettings`/`PlatformSettings` 实例、非默认 `SaveSettings.integritySalt`（`"hcgf-change-me-per-game"`）、非空 `gameId`、远程 YooAsset 使用非本地 HTTPS 地址、有效广告位配置，以及发布策略要求的 `ProductionAdapterAttribute`。 |
 

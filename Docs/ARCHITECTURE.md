@@ -29,7 +29,7 @@ In a generated starter (`Assets/Game/Bootstrap/GameLifetimeScope.cs`, created fr
 
 - **Override `ConfigureGame`; keep `Configure` sealed.** Register exactly one `IGameEntry`.
 - **Keep `IContainerBuilder` and `IObjectResolver` inside the composition root.** Use typed factories or registries for deferred creation.
-- **Annotate every DI-resolved parameterized constructor** directly with `[UnityEngine.Scripting.Preserve]` or `[VContainer.Inject]`. Annotating only the class can allow IL2CPP stripping to remove the constructor.
+- Declare the constructor VContainer resolves, even when it takes no arguments. Mark it directly with `[UnityEngine.Scripting.Preserve]` or `[VContainer.Inject]`. A class-level `[Preserve]` protects only the default constructor.
 - **Do not assume preset defaults exist.** Check actual installers before injecting optional services. When physically trimming `HCGF.Bootstrap.Preset`, remove preset-dependent editor, test, and sample consumers too.
 
 ## Boot pipeline

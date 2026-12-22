@@ -42,6 +42,9 @@ namespace Game.Features.Startup
 
     public sealed class StartupPresenter : Presenter<StartupView, string>
     {
+        [UnityEngine.Scripting.Preserve]
+        public StartupPresenter() { }
+
         protected override UniTask OnOpenAsync(string message, CancellationToken ct)
         {
             View.ShowMessage(message);

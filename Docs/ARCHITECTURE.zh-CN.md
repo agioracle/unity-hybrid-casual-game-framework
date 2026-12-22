@@ -29,7 +29,7 @@ HCGF 使用 VContainer 作为依赖注入（DI）容器。全局唯一的根 `Li
 
 - **重写 `ConfigureGame`，保持 `Configure` 为 `sealed`。** 全工程仅注册一个 `IGameEntry`。
 - **将 `IContainerBuilder` 和 `IObjectResolver` 限制在组合根内。** 延迟创建对象请使用强类型工厂或注册表。
-- **为每个由 DI 解析的带参构造函数直接标注** `[UnityEngine.Scripting.Preserve]` 或 `[VContainer.Inject]`。仅标注在类上时，Unity IL2CPP 裁剪仍可能移除构造函数。
+- 显式声明 VContainer 解析的构造函数，包括无参构造函数，并在构造函数上标注 `[UnityEngine.Scripting.Preserve]` 或 `[VContainer.Inject]`。类级 `[Preserve]` 只能保留默认构造函数。
 - **不要假定预设默认值一定存在。** 注入可选服务前请检查实际安装器。物理裁剪 `HCGF.Bootstrap.Preset` 时，需一并移除依赖预设的编辑器、测试和示例引用。
 
 ## 启动管线

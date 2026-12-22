@@ -885,10 +885,53 @@ namespace HCGF.Tests
             public UnattributedInstallerService(IEventBus bus) { _ = bus; }
         }
 
+        private sealed class ImplicitPresenter : Presenter<ViewBase> { }
+
+        [UnityEngine.Scripting.Preserve]
+        private sealed class PreservedDefault { }
+
+        private sealed class MixedConstructors
+        {
+            [UnityEngine.Scripting.Preserve]
+            public MixedConstructors() { }
+            internal MixedConstructors(IEventBus bus) { }
+        }
+
+        private sealed class ExplicitInjection
+        {
+            [Inject]
+            internal ExplicitInjection() { }
+            public ExplicitInjection(IEventBus bus) { }
+        }
+
+        [Test]
+        public void Il2CppDiValidator_AuditsTheSelectedConstructorIncludingImplicitDefaults()
+        {
+            Assert.IsFalse(MiniGameAssetValidator.AuditTypeForIl2CppDi(typeof(ImplicitPresenter), out var reason));
+            StringAssert.Contains(nameof(ImplicitPresenter), reason);
+            Assert.IsTrue(MiniGameAssetValidator.AuditTypeForIl2CppDi(typeof(PreservedDefault), out _, true));
+            Assert.IsFalse(MiniGameAssetValidator.AuditTypeForIl2CppDi(typeof(MixedConstructors), out _, true));
+            Assert.IsTrue(MiniGameAssetValidator.AuditTypeForIl2CppDi(typeof(ExplicitInjection), out _, true));
+        }
+
+        [Test]
+        public void Il2CppDiValidator_IncludesRuntimeAssembliesSharedWithEditor()
+        {
+            var enumerate = typeof(MiniGameAssetValidator).GetMethod("EnumerateProjectRuntimeTypes",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            var types = new HashSet<Type>((IEnumerable<Type>)enumerate.Invoke(null, null));
+            CollectionAssert.Contains(types, typeof(EventBus));
+            CollectionAssert.DoesNotContain(types, typeof(MiniGameAssetValidator));
+            CollectionAssert.DoesNotContain(types, typeof(ImplicitPresenter));
+        }
+
+        private sealed class FactoryOnlyService { }
+
         private sealed class SampleTestInstaller : IInstaller
         {
             public void Install(IContainerBuilder builder)
             {
+                builder.Register(_ => new FactoryOnlyService(), Lifetime.Transient);
                 builder.Register<UnattributedInstallerService>(Lifetime.Singleton).As<ICustomUnattributedService>();
             }
         }
@@ -905,6 +948,7 @@ namespace HCGF.Tests
             // 1. IL scanner discovers UnattributedInstallerService inside SampleTestInstaller.Install
             var registered = MiniGameAssetValidator.DiscoverInstallerRegisteredTypes(new[] { typeof(SampleTestInstaller) });
             CollectionAssert.Contains(registered, typeof(UnattributedInstallerService));
+            CollectionAssert.DoesNotContain(registered, typeof(FactoryOnlyService));
             Assert.IsFalse(MiniGameAssetValidator.AuditTypeForIl2CppDi(
                 typeof(UnattributedInstallerService),
                 out var customErr,
