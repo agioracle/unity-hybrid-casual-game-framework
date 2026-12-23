@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using Cysharp.Threading.Tasks;
+using HCGF.Cloud;
+using HCGF.Session;
 using HCGF.Core;
 using HCGF.Core.Events;
 using HCGF.Core.Identity;
@@ -37,6 +39,7 @@ namespace HCGF.Tests
             private readonly Dictionary<string, string> _headers;
             private readonly Dictionary<string, PurchaseObservation> _observations = new Dictionary<string, PurchaseObservation>();
             private PurchaseObservation _lastObservation;
+            public Func<UniTask<OperationResult>> SwitchDuringVerification;
             public bool LoseFulfillmentResponse;
             public bool LoseSpendResponse;
             public AuthoritativeReceipt ReadOverride;
@@ -57,6 +60,12 @@ namespace HCGF.Tests
             public async UniTask<VerifiedPurchase> VerifyAsync(PurchaseObservation observation, SaveScope owner, CancellationToken ct)
             {
                 var proof = await _http.PostJsonAsync<ObservationBody, VerifiedPurchase>("v1/purchases/verify", new ObservationBody { observation = observation }, headers: _headers, cancellationToken: ct);
+                if (SwitchDuringVerification != null)
+                {
+                    var login = SwitchDuringVerification;
+                    SwitchDuringVerification = null;
+                    Check((await login()).Succeeded, "switch while recovery verification is in flight");
+                }
                 _observations[proof.transactionId] = observation; _lastObservation = observation; return proof;
             }
             public async UniTask<PurchaseAuthorityReceipt> FulfillAsync(VerifiedPurchase purchase, CancellationToken ct)
@@ -100,16 +109,40 @@ namespace HCGF.Tests
                 draft.coins = remote.coins; draft.lives = remote.lives; draft.entitlements = remote.entitlements; return true;
             }
         }
-        private static async UniTask ValidatePurchasesAsync(IHttpService http, string token, SaveScope owner, IPlayerSession session)
+        private static async UniTask ValidatePurchasesAsync(IHttpService http, SaveScope owner, SessionSettings sessionSettings)
         {
-            var settings = new SaveSettings { autoSaveInterval = 0 }; var store = new Store(); var channel = new ReferenceStore(http, token);
+            var settings = new SaveSettings { autoSaveInterval = 0 }; var store = new Store();
+            var session = new PlayerSession(store, sessionSettings, store);
+            session.InitializeLocal();
+            var auth = new ReferenceAuthenticator(http, owner);
+            ReferenceStore channel;
             using (var save = new SaveService(store, new JsonUtilitySerializer(), new EventBus(), settings, store, session))
             {
+                var binding = new ActiveAccountBinding(store, settings);
+                binding.Restore(session, save);
                 var model = new AuthorityModel(); save.Register(model); save.LoadAll();
+                var accounts = new AccountSessionCoordinator(save, session, binding, auth);
+                Check((await accounts.LoginAsync()).Succeeded, "login as purchase owner");
+                channel = new ReferenceStore(http, auth.AccessToken);
                 var purchases = new PurchaseService(save, session, store, channel, channel, channel, new AuthorityPlanner(model), settings, channel);
                 channel.LoseFulfillmentResponse = true;
                 Check((await purchases.PurchaseAsync("coins")).Status == OperationStatus.PendingRecovery && model.Coins == 0, "lost authority response leaves local mirror unchanged");
-                Check((await channel.ReadAsync()).revision == 1, "server committed grant despite response loss");
+                var pending = await channel.QueryPendingAsync(owner, default);
+                Check((await channel.ReadAsync()).revision == 1 && pending.Count == 1, "server committed grant despite response loss");
+                var attempt = pending[0].attemptId;
+                purchases.AcceptNewPurchases = false;
+                auth.Scope = new SaveScope(owner.GameId, owner.PlatformId, "account:other");
+                channel.SwitchDuringVerification = () => accounts.LoginAsync();
+                Check((await purchases.RecoverAsync()).Status == OperationStatus.PendingRecovery && session.Current.Scope == auth.Scope,
+                    "late proof fenced after account switch");
+                var other = new ReferenceStore(http, auth.AccessToken);
+                Check(model.Coins == 0 && !save.CommittedSnapshot.recovery.Exists(r => r.id == attempt) &&
+                    (await other.ReadAsync()).revision == 0 && (await other.QueryPendingAsync(auth.Scope, default)).Count == 0,
+                    "second owner has neither grant nor pending order");
+                auth.Scope = owner;
+                Check((await accounts.LoginAsync()).Succeeded && save.CommittedSnapshot.recovery.Exists(r => r.id == attempt && r.blocksReset) &&
+                    (await channel.QueryPendingAsync(owner, default))[0].attemptId == attempt, "original order remains unconfirmed for first owner");
+                channel = new ReferenceStore(http, auth.AccessToken);
             }
             using (var save = new SaveService(store, new JsonUtilitySerializer(), new EventBus(), settings, store, session))
             {
@@ -117,7 +150,10 @@ namespace HCGF.Tests
                 var purchases = new PurchaseService(save, session, store, channel, channel, channel, new AuthorityPlanner(model), settings, channel) { AcceptNewPurchases = false };
                 Check((await purchases.RecoverAsync()).Succeeded && model.Coins == 100, "restart recovers original verified purchase once");
                 Check((await channel.QueryPendingAsync(owner, default)).Count == 0, "store confirmation follows durable mirror");
-                Check((await purchases.RecoverAsync()).Succeeded && model.Coins == 100 && (await channel.ReadAsync()).revision == 1, "recovery replay does not grant again");
+                var replay = await purchases.RecoverAsync();
+                var remote = await channel.ReadAsync();
+                Check(replay.Succeeded && model.Coins == 100 && remote.revision == 1 &&
+                    JsonUtility.FromJson<AuthorityData>(remote.snapshot).coins == model.Coins, "recovery replay does not grant again");
                 var spend = new SpendBody { operationId = Guid.NewGuid().ToString("N"), baseRevision = 1 };
                 var first = await channel.SpendAsync(spend); var second = await channel.SpendAsync(spend);
                 Check(first.status == "Applied" && first.ownerScope == owner.StorageId && JsonUtility.ToJson(first) == JsonUtility.ToJson(second), "authority spend exact retry");

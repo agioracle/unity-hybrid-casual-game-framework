@@ -17,13 +17,19 @@ public static class ManageModulesProbe
     private static object Field(string name) => typeof(ManageModulesWindow).GetField(name, Flags).GetValue(window);
     private static void Invoke() => typeof(ManageModulesWindow).GetMethod("Run", Flags).Invoke(window, new object[] { applying });
 
+    private static bool authors;
+    public static void RunAuthors() { authors = true; Run(); }
+
     public static void Run()
     {
         if (!EditorApplication.ExecuteMenuItem("HCGF/Manage Modules"))
             throw new InvalidOperationException("Missing Manage Modules menu");
         window = EditorWindow.GetWindow<ManageModulesWindow>();
         before = File.ReadAllText("game-profile.json");
-        ((List<string>)Field("additions")).AddRange(new[] { "quests", "ads", "iap", "cloud", "economy", "toast", "remote", "localization", "entitlements" });
+        if (authors) Debug.Log("HCGF_CATALOG " + JsonUtility.ToJson(Field("catalog")));
+        ((List<string>)Field("additions")).AddRange(authors ? new[] { "score", "wallet" } :
+            new[] { "quests", "ads", "iap", "cloud", "economy", "toast", "remote", "localization", "entitlements" });
+        if (authors) ((List<string>)Field("additions")).Add("unpublished");
         deadline = EditorApplication.timeSinceStartup + 90;
         EditorApplication.LockReloadAssemblies();
         EditorApplication.update += Tick;
@@ -36,6 +42,15 @@ public static class ManageModulesProbe
         {
             if (EditorApplication.timeSinceStartup > deadline) throw new TimeoutException();
             if ((bool)typeof(ManageModulesWindow).GetField("busy", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null)) return;
+            if (authors && ((List<string>)Field("additions")).Remove("unpublished"))
+            {
+                if (Field("preview") != null || File.ReadAllText("game-profile.json") != before ||
+                    !(Field("error") is string rejection))
+                    throw new InvalidOperationException("Unknown module passed preview");
+                Debug.Log("HCGF_REJECT " + rejection);
+                Invoke();
+                return;
+            }
             if (Field("error") is string error) throw new InvalidOperationException(error);
             if (!applying)
             {
@@ -43,17 +58,23 @@ public static class ManageModulesProbe
                     Directory.Exists("Assets/Template/Modules/Economy")) throw new InvalidOperationException("Invalid preview");
                 var report = Field("preview");
                 var reasons = (string[])report.GetType().GetField("dependencies").GetValue(report);
-                if (reasons.Length != 1 ||
+                if (authors)
+                {
+                    if (reasons.Length != 0) throw new InvalidOperationException("Unexpected dependencies");
+                    Debug.Log("HCGF_SELECTION " + string.Join(",", (string[])report.GetType().GetField("added").GetValue(report)));
+                }
+                else if (reasons.Length != 1 ||
                     !Array.Exists(reasons, s => s == "Account\n    Required by Cloud save, In-app purchases"))
                     throw new InvalidOperationException("Incorrect incremental dependencies: " + string.Join(", ", reasons));
                 applying = true;
                 Invoke();
                 return;
             }
-            if (!File.ReadAllText("game-profile.json").Contains("\"iap\"") || !Directory.Exists("Assets/Template/Modules/Economy"))
+            if (!File.ReadAllText("game-profile.json").Contains(authors ? "\"wallet\"" : "\"iap\"") || !Directory.Exists("Assets/Template/Modules/Economy"))
                 throw new InvalidOperationException("Apply failed");
             string installer = File.ReadAllText("Assets/Game/Bootstrap/SelectionInstaller.cs");
-            if (!installer.Contains("RemoteConfigInstaller") || !installer.Contains("TableInstaller") || !installer.Contains("LocalizationInstaller"))
+            if (authors ? !installer.Contains("ScoreInstaller") :
+                !installer.Contains("RemoteConfigInstaller") || !installer.Contains("TableInstaller") || !installer.Contains("LocalizationInstaller"))
                 throw new InvalidOperationException("Missing independent config installers");
             Debug.Log("HCGF module installation verified");
             EditorApplication.update -= Tick;

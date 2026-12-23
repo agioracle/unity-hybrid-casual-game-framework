@@ -5,6 +5,8 @@ using HCGF.Core.Storage;
 using HCGF.Core.Identity;
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("HCGF.Tests")]
+// CloudSaveCoordinator still uses OwnedSaveWriter. Purchases also attaches protected records.
+// Account switching and guest import use only the public account capability.
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("HCGF.Cloud")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("HCGF.Purchases")]
 
@@ -41,6 +43,7 @@ namespace HCGF.Save
     /// <summary>A synchronous detached draft. Never await or perform external effects while preparing it.</summary>
     public sealed class SaveBatch
     {
+        internal readonly OperationTiming Timing = OperationTiming.Begin();
         internal readonly object Owner;
         internal readonly string BaseCommitId;
         internal readonly Dictionary<ISnapshotSaveable, Draft> Drafts = new Dictionary<ISnapshotSaveable, Draft>();
@@ -85,11 +88,19 @@ namespace HCGF.Save
             if (Consumed) throw new InvalidOperationException("Batch has already been submitted.");
             if (model == null || !_isRegistered(model)) throw new InvalidOperationException("Batch model is not registered in this save session.");
             if (Drafts.TryGetValue(model, out var existing)) return (T)existing.Value;
-            var capture = ((ISnapshotSaveable)model).Capture(_serializer);
-            if (capture.Revision != model.Revision) throw new InvalidOperationException("Model changed during capture.");
-            var value = _serializer.Deserialize<T>(capture.Payload) ?? throw new InvalidOperationException("Serializer produced an empty draft.");
-            Drafts.Add(model, new Draft(capture.Revision, value, () => _serializer.Serialize(value)));
-            return value;
+            var start = Timing.Stamp();
+            var status = TimingResult.Failed;
+            try
+            {
+                var capture = ((ISnapshotSaveable)model).Capture(_serializer);
+                if (capture.Revision != model.Revision) throw new InvalidOperationException("Model changed during capture.");
+                var value = _serializer.Deserialize<T>(capture.Payload) ?? throw new InvalidOperationException("Serializer produced an empty draft.");
+                if (capture.Revision != model.Revision) throw new InvalidOperationException("Model changed during draft decoding.");
+                Drafts.Add(model, new Draft(capture.Revision, value, () => _serializer.Serialize(value)));
+                status = TimingResult.Ok;
+                return value;
+            }
+            finally { Timing.End(start, TimingStage.Edit, status); }
         }
         internal sealed class Draft
         {
@@ -145,6 +156,7 @@ namespace HCGF.Save
         private bool _installFailed;
         private List<Action> _pendingNotifications;
         private List<Action> _completedNotifications;
+        private OperationTiming _timing;
         internal bool RecoveryRequired => _installFailed || _journal.RecoveryRequired;
         internal bool IsBusy => _busy;
         internal SaveCommitCoordinator(SnapshotJournal journal, ISerializer serializer, List<ISnapshotSaveable> models)
@@ -160,9 +172,14 @@ namespace HCGF.Save
             if (batch != null && (batch.Owner != this || batch.Consumed || batch.BaseCommitId != _journal.CommittedId))
                 throw new InvalidOperationException("Stale, foreign or already consumed save batch.");
             _busy = true;
+            long prepare = 0;
             try
             {
+                _timing = batch?.Timing ?? OperationTiming.Begin();
+                var copy = _timing.Stamp();
                 var candidate = _journal.CreateCandidate();
+                _timing.End(copy, TimingStage.Copy);
+                prepare = _timing.Stamp();
                 if (batch?.RecoveryRecord != null)
                 {
                     candidate.recovery.RemoveAll(r => r.kind == batch.RecoveryRecord.kind && r.id == batch.RecoveryRecord.id);
@@ -237,13 +254,20 @@ namespace HCGF.Save
                 foreach (var capture in captures)
                     if (capture.Model.Revision != capture.Revision) throw new InvalidOperationException("Model changed during save capture.");
                 if (batch != null) batch.Consumed = true;
+                _timing.End(prepare, TimingStage.Prepare);
+                prepare = 0;
+                var result = _journal.CommitInternal(candidate, batch?.RemoteEntries != null, _timing);
                 _pendingCaptures = captures; _pendingInstalls = installs;
                 _pendingNotifications = batch?.Notifications;
-                var result = batch?.RemoteEntries != null ? _journal.CommitReplica(candidate) : _journal.Commit(candidate);
                 Complete(result);
                 return result;
             }
-            finally { _busy = false; NotifyCompleted(); }
+            finally
+            {
+                if (prepare != 0) _timing.End(prepare, TimingStage.Prepare, TimingResult.Failed);
+                _busy = false;
+                NotifyCompleted();
+            }
         }
         internal SaveCommitResult Recover()
         {
@@ -269,7 +293,7 @@ namespace HCGF.Save
                 catch { _installFailed = true; throw; }
                 // Notifications cannot turn durable success into a retryable business failure.
                 foreach (var pair in _pendingInstalls)
-                    try { pair.Key.Publish(); } catch (Exception ex) { Log.Warning("Save", "Committed model notification failed: " + ex.Message); }
+                    try { pair.Key.Publish(); } catch (Exception) { WarnNotificationFailure(); }
                 _completedNotifications = _pendingNotifications;
             }
             _pendingCaptures = null; _pendingInstalls = null;
@@ -280,8 +304,24 @@ namespace HCGF.Save
             var notifications = _completedNotifications;
             _completedNotifications = null;
             if (notifications == null) return;
+            // A callback can synchronously submit another batch.
+            var timing = _timing;
+            var start = timing.Stamp();
+            var status = TimingResult.Ok;
             foreach (var notify in notifications)
-                try { notify(); } catch (Exception ex) { Log.Warning("Save", "Committed operation notification failed: " + ex.Message); }
+                try { notify(); }
+                catch (Exception)
+                {
+                    status = TimingResult.Failed;
+                    WarnNotificationFailure();
+                }
+            timing.End(start, TimingStage.Notify, status);
+        }
+        private static void WarnNotificationFailure()
+        {
+            // Exception messages are application data. A custom logger can also throw.
+            try { Log.Warning("Save", "Post-commit notification failed. The snapshot is committed."); }
+            catch (Exception) { }
         }
         private void EnsureWritable()
         {

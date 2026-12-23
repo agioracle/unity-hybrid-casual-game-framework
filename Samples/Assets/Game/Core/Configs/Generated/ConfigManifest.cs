@@ -8,9 +8,11 @@ namespace Game.Core.Configs
         public const string @LevelsLocation = "Configs/Tables/levels";
         public const string @ShopLocation = "Configs/Tables/shop";
         public const string @PreviewsLocation = "Configs/Tables/previews";
+        public const string @ResultAdsLocation = "Configs/Tables/result_ads";
         public TextAsset @levelsJson;
         public TextAsset @shopJson;
         public TextAsset @previewsJson;
+        public TextAsset @resultAdsJson;
         public TextAsset @locEnJson;
         public TextAsset @locZhJson;
 
@@ -21,6 +23,7 @@ namespace Game.Core.Configs
                 case @LevelsLocation: return @levelsJson;
                 case @ShopLocation: return @shopJson;
                 case @PreviewsLocation: return @previewsJson;
+                case @ResultAdsLocation: return @resultAdsJson;
                 default: return null;
             }
         }

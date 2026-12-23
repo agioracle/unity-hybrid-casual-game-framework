@@ -48,6 +48,8 @@ namespace Game.Bootstrap
                     _configs.Register(ConfigManifest.ShopLocation, ShopConfigTable.Parse);
                 if (_manifest.previewsJson != null)
                     _configs.Register(ConfigManifest.PreviewsLocation, RewardPreviewTable.Parse);
+                if (_manifest.resultAdsJson != null)
+                    _configs.Register(ConfigManifest.ResultAdsLocation, ResultAdTable.Parse);
                 if (_manifest.locEnJson != null)
                     _loc.LoadLanguageTable("en", LocalizationTableDto.ParseToDictionary(_manifest.locEnJson));
                 if (_manifest.locZhJson != null)

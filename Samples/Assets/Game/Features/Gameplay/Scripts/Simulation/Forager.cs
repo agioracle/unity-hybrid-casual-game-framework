@@ -39,9 +39,9 @@ namespace Game.Gameplay.Simulation
         private readonly Transform _target;
         private readonly float _interval;
         private float _untilDecision;
-        private float _eatCooldown;
-        public int Food { get; private set; }
-        public float Hunger { get; private set; }
+        private ForagerNeeds _needs;
+        public int Food => _needs.Food;
+        public float Hunger => _needs.Hunger;
 
         public Forager(Transform self, Transform target, int food, float hunger, float interval = 0.2f)
         {
@@ -50,8 +50,7 @@ namespace Game.Gameplay.Simulation
             _self = self;
             _target = target;
             _interval = interval;
-            Food = Mathf.Max(0, food);
-            Hunger = Mathf.Clamp01(hunger);
+            _needs = new ForagerNeeds(food, hunger);
             _brain = new UtilityReasoner<Sense>(
                 new Behavior(null, null, new FixedConsideration<Sense>(0.2f)),
                 new Behavior(null, Chase, new CurveConsideration<Sense>(s => s.Distance, 0, 20, t => t)),
@@ -59,13 +58,7 @@ namespace Game.Gameplay.Simulation
                     new CurveConsideration<Sense>(s => s.Food, 0, 1, t => t)));
         }
 
-        private void Eat()
-        {
-            if (Food == 0) return;
-            Food--;
-            _eatCooldown = Mathf.Max(1f, 2 * _interval);
-            Hunger = Mathf.Max(0, Hunger - 0.3f);
-        }
+        private void Eat() => _needs.TryEat(_interval);
 
         private void Chase(float dt)
         {
@@ -77,13 +70,12 @@ namespace Game.Gameplay.Simulation
         public void Step(float dt)
         {
             if (!_self) return;
-            Hunger = Mathf.Min(1, Hunger + dt * 0.01f);
-            _eatCooldown -= dt;
+            _needs.Tick(dt);
             _untilDecision -= dt;
             if (_untilDecision <= 0)
             {
                 var distance = _target ? Vector3.Distance(_self.position, _target.position) : 0;
-                _brain.Decide(new Sense(distance, Hunger, _eatCooldown > 0 ? 0 : Food));
+                _brain.Decide(new Sense(distance, Hunger, _needs.AvailableFood));
                 _untilDecision = Mathf.Max(0, _untilDecision + _interval);
             }
             _brain.Tick(dt);

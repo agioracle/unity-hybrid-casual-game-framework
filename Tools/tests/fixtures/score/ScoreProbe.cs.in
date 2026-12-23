@@ -1,0 +1,145 @@
+using System.Collections;
+using System.IO;
+using System.Linq;
+using Cysharp.Threading.Tasks;
+using HCGF.Core.Identity;
+using HCGF.Core.Storage;
+using HCGF.Save;
+using HCGF.Template.Economy;
+using HCGF.UI;
+using NUnit.Framework;
+using UnityEngine;
+using VContainer;
+#if !TRIMMED
+using Game.Features.Idle;
+using Game.Features.Merge;
+using Game.Features.Score;
+using HCGF.Template.Score;
+#endif
+
+namespace Game.Tests.PlayMode
+{
+    public sealed partial class StarterPlayTests
+    {
+        // Transfer the isolated test adapter verbatim between Editor processes, including both
+        // snapshot slots and guest identity. No game code can see this test-only archive.
+        [System.Serializable]
+        private sealed class Archive { public string[] keys, values; }
+        private static string ArchivePath => Path.Combine(Application.dataPath, "..", "score-test.json");
+        private SnapshotJournal _reader;
+        private SaveSnapshot _expected;
+
+        private void RestoreStore()
+        {
+            if (!File.Exists(ArchivePath)) return;
+            var archive = JsonUtility.FromJson<Archive>(File.ReadAllText(ArchivePath));
+            Assert.AreEqual(archive.keys.Length, archive.values.Length);
+            Assert.AreEqual(archive.keys.Length, archive.keys.Distinct().Count());
+            for (int i = 0; i < archive.keys.Length; i++)
+                Storage.SetString(archive.keys[i], archive.values[i]);
+        }
+
+        private void ExportStore(int pass)
+        {
+            // Check persisted data after drain, including the last pass which has no next boot.
+            _reader.Load();
+            Assert.IsFalse(_reader.RecoveryRequired);
+            var persisted = _reader.Committed;
+            Assert.AreEqual(_expected.scopeId, persisted.scopeId);
+            Assert.AreEqual(_expected.epoch, persisted.epoch);
+            Assert.GreaterOrEqual(persisted.generation, _expected.generation);
+            CollectionAssert.AreEquivalent(_expected.entries.Select(e => JsonUtility.ToJson(e)),
+                persisted.entries.Select(e => JsonUtility.ToJson(e)));
+            var retained = persisted.entries.Single(e => e.saveKey == "score.best");
+            Debug.Log("HCGF_SCORE " + pass + " " + JsonUtility.ToJson(retained));
+            var keys = Storage.Keys.ToArray();
+            Assert.AreEqual(2, keys.Count(k => k.StartsWith("hcgf.snapshot." + persisted.scopeId + ".")));
+            File.WriteAllText(ArchivePath, JsonUtility.ToJson(new Archive {
+                keys = keys, values = keys.Select(k => Storage.GetString(k)).ToArray()
+            }));
+        }
+
+        private IEnumerator CheckScore(IObjectResolver root, int pass)
+        {
+#if !SCREEN
+            Assert.IsNull(System.Type.GetType("Game.Features.Score.ScoreView, Game.Features"));
+#endif
+            var save = root.Resolve<ISaveService>();
+            _reader = new SnapshotJournal(Storage, root.Resolve<IPlayerSession>().Current.Scope,
+                root.Resolve<SaveSettings>().integritySalt);
+            var wallet = root.Resolve<InventoryModel>();
+            Assert.AreEqual(@BALANCE@ + pass, wallet.Get("tickets"));
+            var entry = save.CommittedSnapshot?.entries.SingleOrDefault(e => e.saveKey == "score.best");
+            int previous = pass == 0 ? @BEFORE@ : @AFTER@;
+            Assert.NotNull(entry);
+            Assert.AreEqual("{\"points\":" + previous + "}", entry.payload);
+#if DISABLED
+            Assert.IsFalse(root.TryResolve<ScoreProgress>(out _));
+            Assert.IsFalse(root.TryResolve<MergeScoring>(out _));
+            Assert.IsFalse(root.TryResolve<IdleScoring>(out _));
+            Assert.Zero(root.Resolve<RunScore>().Value);
+#elif TRIMMED
+            Assert.IsNull(System.Type.GetType("HCGF.Template.Score.RunScore, HCGF.Template.Score"));
+            Assert.IsNull(System.Type.GetType("Game.Features.Score.ScoreProgress, Game.Features"));
+#else
+            var run = root.Resolve<RunScore>();
+            Assert.Zero(run.Value);
+            var merge = root.Resolve<MergeScoring>();
+            Assert.Throws<System.InvalidOperationException>(() => merge.Merge(new[] { 1, 2 }, 0));
+            Assert.Zero(run.Value);
+            var cells = new[] { 1, 1 };
+            merge.Merge(cells, 0);
+            CollectionAssert.AreEqual(new[] { 2, 0 }, cells);
+            Assert.AreEqual(2, run.Value);
+#if SCREEN
+            var ui = root.Resolve<IUIService>();
+            for (int open = 0; open < 2; open++)
+            {
+                yield return ui.OpenAsync<ScorePresenter>().ToCoroutine();
+                Assert.AreEqual("2", Object.FindObjectOfType<ScoreView>().GetComponentInChildren<UnityEngine.UI.Text>().text);
+                yield return ui.CloseAsync<ScorePresenter>().ToCoroutine();
+                Assert.IsFalse(ui.IsOpen<ScorePresenter>());
+            }
+#endif
+            run.Reset();
+            var idle = root.Resolve<IdleScoring>();
+            idle.Tick(10000);
+            int produced = pass == 0 ? @AFTER@ : 1;
+#if RUN_ONLY
+            produced = 20; // Even a higher run cannot update an unregistered personal best.
+#endif
+            var end = 10000 + 60 * produced;
+            idle.Tick(end);
+            idle.Tick(end - 60);
+            idle.Tick(end);
+            Assert.AreEqual(produced, run.Value);
+
+#if RUN_ONLY
+            Assert.IsFalse(root.TryResolve<ScoreProgress>(out _));
+#else
+            var progress = root.Resolve<ScoreProgress>();
+            Assert.AreEqual(previous, progress.Best);
+            // A failed personal best must not become visible or prevent a retry.
+            var failed = save.BeginBatch();
+            progress.PrepareRecord(failed, run);
+            Storage.Status = SaveCommitStatus.NotCommitted;
+            Assert.AreEqual(SaveCommitStatus.NotCommitted, save.Commit(failed).Status);
+            Storage.Status = SaveCommitStatus.Committed;
+            Assert.AreEqual(previous, progress.Best);
+            var batch = save.BeginBatch();
+            progress.PrepareRecord(batch, run);
+            Assert.AreEqual(SaveCommitStatus.Committed, save.Commit(batch).Status);
+            Assert.AreEqual(@AFTER@, progress.Best);
+#endif
+#endif
+            root.Resolve<IEconomyService>().Grant("tickets", 1);
+            Assert.AreEqual(@BALANCE@ + pass + 1, wallet.Get("tickets"));
+            _expected = save.CommittedSnapshot;
+#if DISABLED || TRIMMED || RUN_ONLY
+            var retained = _expected.entries.Single(e => e.saveKey == "score.best");
+            Assert.AreEqual(JsonUtility.ToJson(entry), JsonUtility.ToJson(retained));
+#endif
+            yield break;
+        }
+    }
+}

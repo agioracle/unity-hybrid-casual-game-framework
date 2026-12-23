@@ -25,7 +25,7 @@ Generator 2.3 支持独立安装 `TableInstaller`（`IConfigService`）与 `Loca
 
 ### 本地配置表与 Remote Config 的区别
 
-静态策划数据（关卡、道具、商店目录）放在本地配置表中；线上 A/B 实验或热调参数使用 **Remote Config**（`RemoteConfigInstaller`，模块 ID 为 `remote-config`）。即使 `configSource` 为 `none`，也可单独启用 Remote Config，且远程覆盖值不会修改已生成的本地表。拉取策略与类型化读取接口（`GetInt`、`GetFloat`、`GetBool`、`GetString`）见 [HCGF.Config 说明](../Packages/com.hcgf.framework/Runtime/Config/README.zh-CN.md)。
+静态策划数据（关卡、道具、商店目录）放在本地配置表中；线上 A/B 实验或热调参数使用 **Remote Config**（`RemoteConfigInstaller`，建项模块 ID 为 `remote`）。即使 `configSource` 为 `none`，也可单独启用 Remote Config，且远程覆盖值不会修改已生成的本地表。拉取策略与类型化读取接口（`GetInt`、`GetFloat`、`GetBool`、`GetString`）见 [HCGF.Config 说明](../Packages/com.hcgf.framework/Runtime/Config/README.zh-CN.md)。
 
 ## Unity 菜单与 CLI 命令
 

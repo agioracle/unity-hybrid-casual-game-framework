@@ -2,12 +2,86 @@ using System;
 using Inspector = HCGF.Editor.FrameworkSettingsInspector;
 using HCGF.Core.Modules;
 using NUnit.Framework;
+using HCGF.Assets;
+using HCGF.Bootstrap;
+using Cysharp.Threading.Tasks;
 using VContainer;
 
 namespace HCGF.Tests
 {
     public sealed class ModuleCompositionTests
     {
+        private sealed class Pressure : IMemoryPressureService
+        {
+            private readonly System.Collections.Generic.List<IMemoryReleasable> _responders =
+                new System.Collections.Generic.List<IMemoryReleasable>();
+            public int Calls, Collectors;
+            public void Register(IMemoryReleasable item) => _responders.Add(item);
+            public void Unregister(IMemoryReleasable item) => _responders.Remove(item);
+            public void SetGarbageCollector(Action action)
+            {
+                Assert.IsNotNull(action);
+                Collectors++;
+            }
+            public UniTask TrimMemoryAsync(int level)
+            {
+                foreach (var item in _responders) { item.ReleaseMemory(level); Calls++; }
+                return UniTask.CompletedTask;
+            }
+        }
+
+        private sealed class PresetProbe : FrameworkLifetimeScope
+        {
+            protected override void ConfigureGame(IContainerBuilder builder) { }
+            protected override void InstallPlatformOverrides(IContainerBuilder builder, HCGF.Platform.PlatformSettings settings) { }
+            public void Install(IContainerBuilder builder) => InstallFrameworkModules(builder);
+            public static void Wire(IContainerBuilder builder) => RegisterMemoryResponders(builder);
+            public void ReleaseSettings() => UnityEngine.Object.DestroyImmediate(Settings);
+        }
+
+        [Test]
+        public void PresetRegistersTwoRespondersOnceAndResolvesAtBuild()
+        {
+            var go = new UnityEngine.GameObject("inactive preset");
+            go.SetActive(false);
+            var scope = go.AddComponent<PresetProbe>();
+            try
+            {
+                var builder = new ContainerBuilder();
+                new HCGF.Core.CoreInstaller().Install(builder);
+                scope.Install(builder);
+                var pressure = new Pressure();
+                builder.RegisterInstance<IMemoryPressureService>(pressure);
+                builder.ValidateModules();
+                Assert.Zero(pressure.Collectors);
+                using var root = builder.Build();
+                Assert.AreEqual(1, pressure.Collectors);
+                for (int round = 1; round <= 2; round++)
+                {
+                    root.Resolve<IMemoryPressureService>().TrimMemoryAsync(1).GetAwaiter().GetResult();
+                    Assert.AreEqual(2 * round, pressure.Calls);
+                }
+            }
+            finally
+            {
+                scope.ReleaseSettings();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void ManuallyTrimmedAssemblyCanOmitAudioPoolAndPlatform()
+        {
+            var builder = new ContainerBuilder();
+            PresetProbe.Wire(builder);
+            var pressure = new Pressure();
+            builder.RegisterInstance<IMemoryPressureService>(pressure);
+            using var root = builder.Build();
+            root.Resolve<IMemoryPressureService>().TrimMemoryAsync(1).GetAwaiter().GetResult();
+            Assert.Zero(pressure.Calls);
+            Assert.Zero(pressure.Collectors);
+        }
+
         [Test]
         public void SettingsInspector_DetectsHostAndGivesTargetMarkerPriority()
         {
@@ -159,10 +233,32 @@ namespace HCGF.Tests
         {
             var builder = new ContainerBuilder(); builder.RegisterInstance<IA>(new A()); builder.RegisterModule("a", new[] { typeof(IA) });
             Assert.Throws<InvalidOperationException>(() => builder.RegisterModule("a", new[] { typeof(IA) }));
-            Assert.Throws<InvalidOperationException>(() => builder.RegisterModule("other", new[] { typeof(IA) }));
+            var conflict = Assert.Throws<InvalidOperationException>(() => builder.RegisterModule("other", new[] { typeof(IA) }));
+            StringAssert.Contains("other", conflict.Message);
+            StringAssert.Contains(typeof(IA).FullName, conflict.Message);
             builder.RegisterModule("selected", new[] { typeof(IA) }, replaceProviders: true);
             using var root = builder.Build(); Assert.AreEqual("selected", root.Resolve<IModuleCatalog>().ProviderOf(typeof(IA)));
         }
+        [Test]
+        public void ModuleChecksExposedContractsWithoutExecutingFactoriesAndAcceptsParentServices()
+        {
+            var calls = 0;
+            var b = new ContainerBuilder();
+            b.Register<A>(_ => { calls++; return new A(); }, Lifetime.Singleton).As<IA>();
+            b.RegisterModule("hidden", new[] { typeof(IA) }, new[] { typeof(A) });
+            var error = Assert.Throws<InvalidOperationException>(() => b.Build());
+            StringAssert.Contains("hidden", error.Message);
+            StringAssert.Contains(typeof(A).FullName, error.Message);
+            Assert.Zero(calls);
+
+            var parent = new ContainerBuilder();
+            parent.RegisterInstance<IA>(new A());
+            using var root = parent.Build();
+            using var child = root.CreateScope(builder =>
+                builder.RegisterModule("child", Array.Empty<Type>(), new[] { typeof(IA) }));
+            Assert.AreSame(root.Resolve<IA>(), child.Resolve<IA>());
+        }
+
         [Test]
         public void CyclesAndDeclarationsWithoutRegistrationsFailClosed()
         {

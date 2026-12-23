@@ -14,6 +14,10 @@
 
 任何销售消耗品或永久权益的游戏都应安装 `HCGF.Purchases`。纯广告游戏无需安装此模块。
 
+渠道就绪、目录查询和空间预算回调应只读。服务在同步检查期间拒绝嵌套新购，写入新意图前会复查会话和存档 epoch。进度重置后请重新确认商品。若服务已接管交易，`RecoverAsync` 仍可等待同一归属的交易，停售也不阻止恢复。
+
+历史商品查询返回后和履约前均复查原会话。即使待处理列表重复返回本地账本中的交易，每轮恢复也只尝试确认该交易一次。确认丢失可在下一轮重试。
+
 ## 配置与安装
 
 1. 先安装 Session、Save 与 [`AccountSessionInstaller`](../Cloud/README.zh-CN.md)。
@@ -33,6 +37,7 @@
 | `PurchaseService` | 实现 `HCGF.Core.IPurchaseService`（`PurchaseAsync`、`RecoverAsync`、`AcceptNewPurchases`）与 `IPurchaseReadiness`（`NewPurchaseReadiness`、`RecoveryReadiness`）。 |
 | `OperationResult` / `OperationStatus` | 定义在 `HCGF.Core`：`Completed`、`Rejected`、`PendingRecovery`、`Unavailable`、`Cancelled`，附带 `Reason` 与 `Receipt`。 |
 | `IPurchaseCatalog` / `IPurchaseStorageBudget` | 映射商品到 `PurchaseProduct`（`FindCurrent`、`FindHistorical`）。可选的 `IPurchaseStorageBudget` 可覆盖默认 64 KiB 的单笔待处理快照预留额。 |
+| `ISaveCapacity` | 可选。默认预算用 `RemainingBytes` 预判新购。缺少探针或采用自定义商品预算时，按实际提交判定。购买意图和预留空间一同提交成功才允许派发。恢复不受该预判限制。 |
 | `IPurchaseChannel` / `IPurchaseVerifier` | 商店下单、单笔/待处理查询、订单确认（`ConfirmAsync`）及可信校验（`VerifyAsync` 返回 `VerifiedPurchase`）。 |
 | `IPurchaseFulfillmentPlanner` | 同步的离线 `SaveBatch` 草稿编辑：`PrepareLocal` 处理本地发奖，`PrepareAuthoritativeMirror` 应用服务端权威镜像。 |
 | `IPurchaseAuthority` / `PurchaseAuthorityReceipt` | 服务端原子绑定归属、去重并发奖，返回带版本号的完整镜像（`revision`、`snapshot`）。 |
@@ -71,6 +76,7 @@ public sealed class ShopPurchaseHelper
 
 ## 规则
 
+- 按原账号、商店和环境恢复订单。未核验的待处理项不能替换已保存的凭证。发奖通知触发切号时，切回原账号并调用 `RecoverAsync` 完成确认。
 - 必须先持久化 `Dispatching` 意图与存储预留，再调用 `IPurchaseChannel.DispatchAsync`；快照剩余容量不足时会在调用商店前返回 `Unavailable`（`purchase_capacity`）。
 - 必须在同一 `SaveBatch` 中提交奖励、权益与交易账本（`hcgf.purchase.transaction`），之后才能调用 `IPurchaseChannel.ConfirmAsync`。在 `PrepareLocal` 与 `PrepareAuthoritativeMirror` 中只能修改 `SaveBatch` 草稿，严禁执行 I/O、派发事件或确认商店订单。
 - 将 `OperationStatus.PendingRecovery` 视为未决状态，必须在原已认证归属下调用 `RecoverAsync` 恢复，切勿重复调用 `PurchaseAsync`。取消 UI 的 `CancellationToken` 只会返回 `PendingRecovery`（`ui_wait_cancelled`），不会中止后台已接管的发奖流程。

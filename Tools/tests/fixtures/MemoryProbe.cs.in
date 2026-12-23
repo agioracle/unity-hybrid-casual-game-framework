@@ -1,0 +1,162 @@
+// Staged only in disposable games. Exercise the real generated scope's build callback.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using Game.Bootstrap;
+using HCGF.Assets;
+using HCGF.Audio;
+using HCGF.Bootstrap;
+using HCGF.Core;
+using HCGF.Core.Events;
+using HCGF.Core.Storage;
+using HCGF.Platform;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using VContainer;
+using VContainer.Unity;
+using Object = UnityEngine.Object;
+
+namespace Game.Tests.PlayMode
+{
+    public sealed class StarterPlayTestsMemory : IsolatedGameTest
+    {
+        private sealed class Lease : IDisposable
+        {
+            public int Releases;
+            public void Dispose() => Releases++;
+        }
+
+        private sealed class Backend : IAssetService, IPlatformService, IDisposable
+        {
+            private readonly GameObject _prefab = new GameObject("memory-probe");
+            private readonly AudioClip _clip = AudioClip.Create("sfx", 256, 1, 8000, false);
+            public readonly Dictionary<string, Lease> Leases = new Dictionary<string, Lease>();
+            public UniTaskCompletionSource Pending;
+            public int Unloads, Collections, SfxLoads;
+            public bool IsInitialized => true;
+            public bool IsLocationValid(string location) => true;
+            public long GetDownloadBytes(params string[] tags) => 0;
+            public UniTask InitializeAsync(IProgress<float> progress, CancellationToken ct) => UniTask.CompletedTask;
+            public UniTask<bool> DownloadAsync(string[] tags, IProgress<float> progress, CancellationToken ct) => throw new NotSupportedException();
+            public UniTask<GameObject> InstantiateAsync(string location, Transform parent, CancellationToken ct) => throw new NotSupportedException();
+            public UniTask<AssetLease<T>> LoadAsync<T>(string location, CancellationToken ct) where T : Object
+            {
+                var lease = Leases[location] = new Lease();
+                if (typeof(T) == typeof(AudioClip)) SfxLoads++;
+                return UniTask.FromResult(new AssetLease<T>(typeof(T) == typeof(AudioClip) ? _clip as T : _prefab as T, lease));
+            }
+            public UniTask UnloadUnusedAsync() { Unloads++; return Pending?.Task ?? UniTask.CompletedTask; }
+            public PlatformKind Kind => PlatformKind.Editor;
+            public bool IsMiniGame => false;
+            public string AppVersion => "probe";
+            public string SystemLanguage => "en";
+            public Rect GetSafeArea() => Screen.safeArea;
+            public UniTask InitializeAsync(CancellationToken ct) => UniTask.CompletedTask;
+            public UniTask<AuthUser> LoginAsync(CancellationToken ct) => throw new NotSupportedException();
+            public UniTask<bool> ShareAsync(SharePayload payload, CancellationToken ct) => throw new NotSupportedException();
+            public void TriggerGC() => Collections++;
+            public void SetTargetFrameRate(int fps) { }
+            public void SetKeepScreenOn(bool keepOn) { }
+            public void Dispose() { Object.Destroy(_prefab); Object.Destroy(_clip); }
+        }
+
+        private sealed class Fault : IMemoryReleasable
+        {
+            public void ReleaseMemory(int level) => throw new InvalidOperationException("Responder probe");
+        }
+
+        private sealed class Wiring : IMemoryPressureService
+        {
+            private readonly List<IMemoryReleasable> _responders = new List<IMemoryReleasable>();
+            public int Collectors, Calls;
+            public void Register(IMemoryReleasable item) => _responders.Add(item);
+            public void Unregister(IMemoryReleasable item) => _responders.Remove(item);
+            public void SetGarbageCollector(Action callback)
+            {
+                Assert.IsNotNull(callback);
+                Collectors++;
+            }
+            public UniTask TrimMemoryAsync(int level)
+            {
+                foreach (var item in _responders) { item.ReleaseMemory(level); Calls++; }
+                return UniTask.CompletedTask;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator TrimKeepsActiveObjectsAndReleasesCaches()
+        {
+            // The real Boot container must register each responder exactly once, even if trimming is idempotent.
+            var wiring = new Wiring();
+            using (LifetimeScope.Enqueue(b => b.RegisterInstance<IMemoryPressureService>(wiring)))
+                yield return SceneManager.LoadSceneAsync("Boot");
+            var scope = Object.FindObjectOfType<GameLifetimeScope>();
+            Assert.IsNotNull(scope);
+            Assert.AreSame(wiring, scope.Container.Resolve<IMemoryPressureService>());
+            Assert.AreEqual(1, wiring.Collectors);
+            for (int round = 1; round <= 2; round++)
+            {
+                wiring.TrimMemoryAsync(1).GetAwaiter().GetResult();
+                Assert.AreEqual(2 * round, wiring.Calls);
+            }
+            // Reuse serialized settings and both real installation stages, without starting a second game.
+            var builder = new ContainerBuilder();
+            new CoreInstaller().Install(builder);
+            foreach (var name in new[] { "InstallFrameworkModules", "ConfigureGame" })
+                typeof(GameLifetimeScope).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(scope, new object[] { builder });
+            using var backend = new Backend();
+            builder.RegisterInstance<IKeyValueStorage>(Storage);
+            builder.RegisterInstance<ISaveSnapshotStore>(Storage);
+            builder.RegisterInstance<IAssetService>(backend);
+            builder.RegisterInstance<IPlatformService>(backend);
+            using (var root = builder.Build())
+            {
+                var bus = root.Resolve<IEventBus>();
+                var pool = root.Resolve<IGameObjectPool>();
+                var audio = root.Resolve<IAudioService>();
+                var mem = root.Resolve<IMemoryPressureService>();
+                var active = pool.RentAsync("busy", Vector3.zero, Quaternion.identity).GetAwaiter().GetResult();
+                pool.PrewarmAsync("idle", 1).GetAwaiter().GetResult();
+                audio.PreloadSfxAsync("clip").GetAwaiter().GetResult();
+                var clip = backend.Leases["clip"];
+                var fault = new Fault();
+                mem.Register(fault);
+                LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("InvalidOperationException: Responder probe"));
+                backend.Pending = new UniTaskCompletionSource();
+                var trim = mem.TrimMemoryAsync(1);
+                mem.Unregister(fault);
+                mem.TrimMemoryAsync(1).GetAwaiter().GetResult();
+                Assert.AreEqual(1, backend.Unloads);
+                Assert.AreEqual(0, backend.Collections);
+                backend.Pending.TrySetResult();
+                trim.GetAwaiter().GetResult();
+                backend.Pending = null;
+                Assert.AreEqual(1, backend.Collections, "Missing platform GC after unload");
+                yield return null;
+                yield return null;
+                Assert.AreEqual(1, backend.Leases["idle"].Releases);
+                Assert.AreEqual(0, backend.Leases["busy"].Releases);
+                Assert.IsTrue(active.Instance.activeSelf);
+                Assert.IsTrue(active.TryReturn());
+                Assert.AreEqual(1, clip.Releases);
+                bus.Publish(new MemoryWarningEvent(1));
+                Assert.AreEqual(2, backend.Collections);
+                Assert.AreEqual(2, backend.Unloads);
+                Assert.AreEqual(1, clip.Releases);
+                audio.PlaySfx("clip");
+                Assert.AreEqual(2, backend.SfxLoads);
+                ((IDisposable)mem).Dispose();
+                bus.Publish(new MemoryWarningEvent(1));
+                Assert.AreEqual(2, backend.Unloads);
+            }
+            var shutdown = scope.ShutdownAsync();
+            yield return shutdown.ToCoroutine();
+        }
+    }
+}

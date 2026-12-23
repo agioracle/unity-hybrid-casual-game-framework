@@ -2,11 +2,15 @@
 
 [简体中文](ARCHITECTURE.zh-CN.md)
 
+HCGF 1.0 evolution (phases 0–3, 4A–4C, 5A–5C and 6 implemented) · [Target](ARCHITECTURE_TARGET.md) · [Plan](ARCHITECTURE_ROADMAP.md) · [Rules](ARCHITECTURE_RULES.md) · [Acceptance](ARCHITECTURE_ACCEPTANCE.md)
+
 This guide explains how an HCGF game composes services, boots, handles player actions, persists data, recovers purchases, and shuts down. Read it before adding features, custom boot steps, save models, or commerce flows.
 
 ## Composition root and DI
 
 HCGF uses VContainer as its dependency injection (DI) container. A single root `LifetimeScope` lives in `Assets/Game/Scenes/Boot.unity` (the only enabled build scene) and persists across gameplay scenes via `DontDestroyOnLoad`.
+
+**Memory pressure patch for existing games.** After updating the framework package, inspect `GameLifetimeScope.InstallFrameworkModules`. If the override skips the base installer and has no equivalent wiring, add `RegisterMemoryResponders(builder);` once at the end. Avoid duplicate registration when calling the base or keeping a custom callback. This connects installed pools, the audio cache and platform GC after container construction. Do not rerun creation. In older games without tables that still rely on an implicit constructor, declare `[UnityEngine.Scripting.Preserve] public StartupMessage() { }` in `StartupMessage` and repeat asset validation.
 
 Two base scopes are available:
 
@@ -23,9 +27,11 @@ Two base scopes are available:
 4. Runs `builder.ValidateModules()` and verifies that an `IGameEntry` is registered.
 5. Registers `BootPipeline` as the VContainer `IAsyncStartable` entry point and adds the `"hcgf.boot"` shutdown step (order `1100`).
 
-In a generated starter (`Assets/Game/Bootstrap/GameLifetimeScope.cs`, created from `Tools/creation/templates/Game/Bootstrap/GameLifetimeScope.cs`), `InstallFrameworkModules` registers Platform, Session, Save, Assets, UI, and `SafeAreaBootStep`. `ConfigureGame` calls `InstallSelection(builder)` to install resolved modules from `game-profile.json`—including `AudioInstaller` and `NetworkInstaller`, which are always included even when no optional feature modules are selected. See the [sample scope](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) for a full game wiring kits, states, and simulations, and [Modules](MODULES.md) for the module catalog.
+In a generated starter (`Assets/Game/Bootstrap/GameLifetimeScope.cs`, created from `Tools/creation/templates/Game/Bootstrap/GameLifetimeScope.cs`), `InstallFrameworkModules` registers Platform, Session, Save, Assets, UI, and `SafeAreaBootStep`. `ConfigureGame` calls `InstallSelection(builder)` to install resolved modules from `game-profile.json`—including `AudioInstaller` and `NetworkInstaller`, which are always included even when no optional feature modules are selected. See the sample scope (`Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs`) for a full game wiring kits, states, and simulations, and [Modules](MODULES.md) for the module catalog.
 
 ### Composition rules
+
+`ValidateModules` reads declarations and checks cycles without running factories. During container construction the account installers check that the selected `ISaveService` singleton implements `IAccountSaveService`. Additional account save or concrete registrations must resolve to that instance. A custom implementation can register solely as `ISaveService`. Existing constructors and default installers remain supported.
 
 - **Override `ConfigureGame`; keep `Configure` sealed.** Register exactly one `IGameEntry`.
 - **Keep `IContainerBuilder` and `IObjectResolver` inside the composition root.** Use typed factories or registries for deferred creation.
@@ -117,7 +123,7 @@ Keep all async work on the Unity PlayerLoop using `UniTask` and `CancellationTok
 
 Package `Packages/com.hcgf.framework` is version `0.2.0`, while its [frozen API baseline](../Tools/verification/contracts/api-baseline.json) is `version: 1` (`status: frozen`, contract `1.0.0`). Contract verification protects public/protected APIs, interface SPIs, fixed source consumers, and serialized identities independently of package version.
 
-[ContractCheck.cs](../Tools/verification/contracts/ContractCheck.cs) enforces seven Roslyn semantic rules during contract verification:
+[ContractCheck.cs](../Tools/verification/contracts/ContractCheck.cs) enforces eight Roslyn semantic rules during contract verification:
 
 | Rule | Scope | Enforced constraint |
 |---|---|---|
@@ -128,5 +134,6 @@ Package `Packages/com.hcgf.framework` is version `0.2.0`, while its [frozen API 
 | `HCGF005` | All checked assemblies | Never call `IGameStateMachine.ChangeStateAsync` inside `EnterAsync` or `ExitAsync`; use `DeferStateChange`. |
 | `HCGF006` | `Game.*`, `HCGF.Template.*` | Never call legacy `HCGF.Platform.IIapService`; use `IPurchaseService`. |
 | `HCGF007` | All checked assemblies | Never open an `IPresenter<TArgs>` with single-type `OpenAsync<TPresenter>`; use `OpenAsync<TPresenter, TArgs>`. |
+| `HCGF008` | Game features and Game.Core | Keep implementations private to each feature across all checked game assemblies. Put shared contracts in `Game.Core` and wire them in Bootstrap. Game.Core must not depend on features, bootstrap or template implementations. |
 
 See [Testing](TESTING.md) for how to run dependency, sample, and contract verification.

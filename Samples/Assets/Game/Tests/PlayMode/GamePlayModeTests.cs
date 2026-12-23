@@ -47,6 +47,14 @@ namespace Game.Tests.PlayMode
                 UnityEditor.SessionState.SetBool("HCGF.Showcase.Sandbox", true);
                 var scope = await BootStarterAsync();
                 var root = scope.Container;
+                var steps = root.Resolve<System.Collections.Generic.IEnumerable<HCGF.Core.Lifecycle.IBootStep>>();
+                var order = new System.Collections.Generic.Dictionary<string, int>();
+                foreach (var step in steps) order[step.GetType().Name] = step.Order;
+                Assert.Less(order["PlatformBootStep"], order["AdsBootStep"]);
+                Assert.Less(order["PlatformBootStep"], order["SafeAreaBootStep"]);
+                Assert.Less(order["PlatformBootStep"], order["SessionBootStep"]);
+                Assert.Less(order["SessionBootStep"], order["SaveBootStep"]);
+                Assert.Less(order["SaveBootStep"], order["StoreRecovery"]);
                 var account = root.Resolve<HCGF.Cloud.AccountSessionCoordinator>();
                 var context = account.CaptureRequest();
                 var purchases = root.Resolve<HCGF.Purchases.PurchaseService>();
@@ -208,28 +216,555 @@ namespace Game.Tests.PlayMode
             Assert.AreEqual(before - 5, wallet.Get(ItemIds.Energy));
         }
 
-        private sealed class CountingProvider : IAdProvider
+        [UnityTest]
+        public IEnumerator Promise_FailedImpressionStaysClosedAfterReopen() => UniTask.ToCoroutine(async () =>
+        {
+            var provider = new DeferredProvider();
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            var flow = root.Resolve<IGameFlowNavigator>();
+            var wallet = root.Resolve<InventoryModel>();
+            var before = wallet.Get(ItemIds.Coin);
+            var win = new LevelOutcomeArgs(true, 10, "lost-response");
+            await flow.ShowResultAsync(win);
+            var button = Object.FindObjectOfType<ResultPopupView>().ClaimX3AdButton;
+            button.onClick.Invoke();
+            Assert.AreEqual(1, provider.Shows);
+            provider.Response.TrySetResult(AdResult.Failed);
+            await UniTask.Yield();
+            Assert.IsFalse(button.interactable);
+            await flow.GoHomeAsync();
+            await flow.ShowResultAsync(win);
+            button = Object.FindObjectOfType<ResultPopupView>().ClaimX3AdButton;
+            Assert.IsFalse(button.gameObject.activeInHierarchy);
+            button.onClick.Invoke();
+            Assert.AreEqual(1, provider.Shows);
+            Assert.AreEqual(before + 10, wallet.Get(ItemIds.Coin));
+        });
+
+        [UnityTest]
+        public IEnumerator Promise_PopupShowsTotalAndRequiresChangedOfferConfirmation() => UniTask.ToCoroutine(async () =>
+        {
+            var provider = new CountingProvider();
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            var wallet = root.Resolve<InventoryModel>();
+            var before = wallet.Get(ItemIds.Coin);
+            var outcome = new LevelOutcomeArgs(true, 10, "new-external");
+            await root.Resolve<IGameFlowNavigator>().ShowResultAsync(outcome);
+            var view = Object.FindObjectOfType<ResultPopupView>();
+            var button = view.ClaimX3AdButton;
+            var label = button.GetComponentInChildren<UnityEngine.UI.Text>();
+            StringAssert.Contains("30", label.text);
+            Assert.AreEqual(before + 10, wallet.Get(ItemIds.Coin));
+            root.Resolve<IRemoteConfigService>().ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                { [GameRemoteKeys.ResultAdMultiplier] = "5" });
+            button.onClick.Invoke();
+            Assert.Zero(provider.Shows);
+            StringAssert.Contains("50", label.text);
+            Assert.IsTrue(button.interactable);
+            button.onClick.Invoke();
+            await WaitForHomeAsync(root.Resolve<IGameStateMachine>());
+            Assert.AreEqual(1, provider.Shows);
+            Assert.AreEqual(before + 50, wallet.Get(ItemIds.Coin));
+        });
+
+        [UnityTest]
+        public IEnumerator Policy_ReopenedClaimNeverUsesTodaysQuote() => UniTask.ToCoroutine(async () =>
+        {
+            var provider = new CountingProvider();
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            var remote = root.Resolve<IRemoteConfigService>();
+            var flow = root.Resolve<IGameFlowNavigator>();
+            var rewards = root.Resolve<IResultRewardService>();
+            var loc = root.Resolve<ILocalizationService>();
+            var wallet = root.Resolve<InventoryModel>();
+            var before = wallet.Get(ItemIds.Coin);
+            void Set(string rate) => remote.ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                { [GameRemoteKeys.ResultAdMultiplier] = rate });
+            foreach (var issued in new[] { true, false })
+            {
+                Set("4");
+                var id = issued ? root.Resolve<ProgressionModel>().BeginAttempt() : "legacy-result";
+                var outcome = new LevelOutcomeArgs(true, 10, id);
+                await flow.ShowResultAsync(outcome);
+                Assert.IsTrue((await rewards.ClaimAdAsync(id)).Succeeded);
+                await flow.GoHomeAsync();
+                Set("9");
+                await flow.ShowResultAsync(outcome);
+                var popup = Object.FindObjectOfType<ResultPopupView>();
+                var expected = loc.Format("result.reward_mult", 40L, 4);
+                Assert.AreEqual(expected, popup.RewardText.text);
+                Assert.AreNotEqual("result.ad_claimed", expected);
+                Assert.IsFalse(popup.ClaimX3AdButton.interactable);
+                await flow.GoHomeAsync();
+            }
+            Assert.AreEqual(2, provider.Shows);
+            Assert.AreEqual(before + 80, wallet.Get(ItemIds.Coin));
+        });
+
+        [UnityTest]
+        public IEnumerator Policy_IssuedRunFreezesUntilNextAttempt() => UniTask.ToCoroutine(async () =>
+        {
+            var provider = new CountingProvider();
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            var config = root.Resolve<IRemoteConfigService>();
+            Assert.IsFalse(config.IsFetched);
+            var model = root.Resolve<ProgressionModel>();
+            var progress = root.Resolve<IProgressionService>();
+            var rewards = root.Resolve<IResultRewardService>();
+            var inventory = root.Resolve<InventoryModel>();
+            var before = inventory.Get(ItemIds.Coin);
+            Assert.AreEqual(3, root.Resolve<IConfigService>().Get<ResultAdTable>().FindByKey("default").multiplier);
+            var first = new LevelOutcomeArgs(true, 10, model.BeginAttempt());
+            Assert.AreEqual("table", model.AttemptAdPolicy.Value.Source);
+            config.ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                { [GameRemoteKeys.ResultAdMultiplier] = "5" });
+            Assert.IsTrue((await progress.CompleteLevelAsync(first)).Succeeded);
+            Assert.AreEqual(3, rewards.AdMultiplier);
+            Assert.IsTrue((await rewards.ClaimAdAsync(first.OutcomeId)).Succeeded);
+            Assert.AreEqual(before + 30, inventory.Get(ItemIds.Coin));
+            config.ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                { [GameRemoteKeys.ResultAdMultiplier] = "v1:7:5:253402300799" });
+            var second = new LevelOutcomeArgs(true, 10, model.BeginAttempt());
+            Assert.AreEqual(7, model.AttemptAdPolicy.Value.Revision);
+            Assert.AreEqual(3, model.LastAdPolicy.Value.Multiplier);
+            config.ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                { [GameRemoteKeys.ResultAdMultiplier] = "2", [GameRemoteKeys.ResultRewardEnabled] = "false" });
+            Assert.IsTrue((await progress.CompleteLevelAsync(second)).Succeeded);
+            Assert.AreEqual(5, rewards.AdMultiplier);
+            Assert.IsFalse((await rewards.ClaimAdAsync(second.OutcomeId)).Succeeded);
+            Assert.AreEqual(1, provider.Shows);
+            config.ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                { [GameRemoteKeys.ResultRewardEnabled] = "true" });
+            // A frozen multiplier must not freeze the emergency switch inside the final provider probe.
+            provider.OnProbe = () => config.ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                { [GameRemoteKeys.ResultRewardEnabled] = "false" });
+            Assert.IsFalse((await rewards.ClaimAdAsync(second.OutcomeId)).Succeeded);
+            Assert.AreEqual(1, provider.Shows);
+            Assert.AreEqual(before + 40, inventory.Get(ItemIds.Coin));
+            provider.OnProbe = null;
+            config.ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                { [GameRemoteKeys.ResultRewardEnabled] = "true" });
+            Assert.IsTrue((await rewards.ClaimAdAsync(second.OutcomeId)).Succeeded);
+            Assert.AreEqual(2, provider.Shows);
+            Assert.AreEqual(before + 80, inventory.Get(ItemIds.Coin));
+            config.ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                { [GameRemoteKeys.ResultAdMultiplier] = "" });
+            model.BeginAttempt();
+            Assert.AreEqual("table", model.AttemptAdPolicy.Value.Source);
+            Assert.AreEqual(3, model.AttemptAdPolicy.Value.Multiplier);
+            Assert.AreEqual(5, rewards.AdMultiplier);
+            config.ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                { [GameRemoteKeys.ResultAdMultiplier] = "v1:8:10:1" });
+            model.BeginAttempt();
+            Assert.AreEqual("expired", model.AttemptAdPolicy.Value.Fallback);
+            Assert.AreEqual(3, model.AttemptAdPolicy.Value.Multiplier);
+        });
+
+        private class CountingProvider : IAdProvider
         {
             public int Shows;
             public UniTask InitializeAsync(CancellationToken ct) => UniTask.CompletedTask;
-            public bool IsRewardedReady(string placement) => true;
-            public bool IsInterstitialReady(string placement) => false;
-            public UniTask<AdResult> ShowRewardedAsync(string placement, CancellationToken ct)
-            { Shows++; return UniTask.FromResult(AdResult.Rewarded); }
-            public UniTask<AdResult> ShowInterstitialAsync(string placement, CancellationToken ct) => UniTask.FromResult(AdResult.NotReady);
+            public System.Action OnProbe, OnShow;
+            public bool IsRewardedReady(string placement) { OnProbe?.Invoke(); return true; }
+            public int Interstitials;
+            public string LastPlacement;
+            public bool InterstitialReady, ThrowOnShow;
+            public UniTaskCompletionSource<AdResult> Close;
+            public bool IsInterstitialReady(string placement) { OnProbe?.Invoke(); return InterstitialReady; }
+            public virtual UniTask<AdResult> ShowRewardedAsync(string placement, CancellationToken ct)
+            { Shows++; OnShow?.Invoke(); return UniTask.FromResult(AdResult.Rewarded); }
+            public UniTask<AdResult> ShowInterstitialAsync(string placement, CancellationToken ct)
+            {
+                Interstitials++;
+                LastPlacement = placement;
+                if (ThrowOnShow) throw new System.InvalidOperationException("ad adapter unavailable");
+                return Close?.Task ?? UniTask.FromResult(AdResult.Dismissed);
+            }
             public void ShowBanner(string placement) { }
             public void HideBanner() { }
         }
 
 
+        [UnityTest]
+        public IEnumerator Decision_AdRemovalKeepsOptInAndPreventsForcedAds() => UniTask.ToCoroutine(async () =>
+        {
+            var provider = new CountingProvider { InterstitialReady = true };
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            var save = root.Resolve<ISaveService>();
+            var batch = save.BeginBatch();
+            root.Resolve<MonetizationModel>().PrepareEntitlement(batch, "remove_ads");
+            Assert.AreEqual(SaveCommitStatus.Committed, save.Commit(batch).Status);
+            root.Resolve<IProgressionService>().CompleteLevel(true, 10);
+            var flow = root.Resolve<IGameFlowNavigator>();
+            var result = new LevelOutcomeArgs(true, 10);
+            await flow.ShowResultAsync(result);
+            var decide = root.Resolve<IResultDecisions>().ForResult(result);
+            Assert.AreEqual("no_ads", decide(true).Reason);
+            Assert.AreEqual(ResultAction.RewardEntry, decide(false).Action);
+            Assert.Zero(provider.Shows);
+            var view = Object.FindObjectOfType<ResultPopupView>();
+            var button = view.ClaimX3AdButton;
+            button.onClick.Invoke();
+            if (button != null) button.onClick.Invoke();
+            await WaitForHomeAsync(root.Resolve<IGameStateMachine>());
+            Assert.AreEqual(1, provider.Shows);
+            Assert.IsTrue(root.Resolve<IResultRewardService>().HasAdReward(result.OutcomeId));
+            Assert.Zero(provider.Interstitials);
+        });
+
+        [UnityTest]
+        public IEnumerator Decision_WalletCanFillBetweenQuoteAndProviderDispatch() =>
+            UniTask.ToCoroutine(() => CheckBonusCapacityAsync(false));
+
+        [UnityTest]
+        public IEnumerator Decision_FinalCapacityUsesConfirmedMultiplier() =>
+            UniTask.ToCoroutine(() => CheckBonusCapacityAsync(true));
+
+        private async UniTask CheckBonusCapacityAsync(bool changeMultiplier)
+        {
+            var provider = new CountingProvider();
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            var config = root.Resolve<IRemoteConfigService>();
+            void SetMultiplier(string value) => config.ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                { [GameRemoteKeys.ResultAdMultiplier] = value });
+            var limit = changeMultiplier ? long.MaxValue - 10 : long.MaxValue;
+            if (changeMultiplier) SetMultiplier("5");
+            var outcome = new LevelOutcomeArgs(true, 10);
+            await root.Resolve<IGameFlowNavigator>().ShowResultAsync(outcome);
+            var wallet = root.Resolve<InventoryModel>();
+            var probes = 0;
+            provider.OnProbe = () =>
+            {
+                if (++probes != 2) return;
+                // The new 2x bonus would fit. The 5x bonus accepted by the player would overflow.
+                if (changeMultiplier) SetMultiplier("2");
+                root.Resolve<IEconomyService>().Grant(ItemIds.Coin, limit - wallet.Get(ItemIds.Coin));
+            };
+            var view = Object.FindObjectOfType<ResultPopupView>();
+            view.ClaimX3AdButton.onClick.Invoke();
+            view.ContinueButton.onClick.Invoke();
+            await WaitForHomeAsync(root.Resolve<IGameStateMachine>());
+            Assert.AreEqual(limit, wallet.Get(ItemIds.Coin));
+            Assert.Zero(provider.Shows);
+            Assert.IsFalse(root.Resolve<IResultRewardService>().HasAdReward(outcome.OutcomeId));
+        }
+
+        [UnityTest]
+        public IEnumerator Decision_StopInsideFinalProviderProbePreventsBothAds() => UniTask.ToCoroutine(async () =>
+        {
+            var provider = new CountingProvider { InterstitialReady = true };
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            var config = root.Resolve<IRemoteConfigService>();
+            var flow = root.Resolve<IGameFlowNavigator>();
+            var fsm = root.Resolve<IGameStateMachine>();
+            root.Resolve<IProgressionService>().CompleteLevel(true, 10);
+            foreach (var reward in new[] { false, true })
+            {
+                await flow.ShowResultAsync(new LevelOutcomeArgs(reward, reward ? 5 : 0));
+                var view = Object.FindObjectOfType<ResultPopupView>();
+                var probes = 0;
+                provider.OnProbe = () =>
+                {
+                    // One decision probe followed by the platform's final check under the display lock.
+                    if (++probes == 2) config.ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                        { [reward ? GameRemoteKeys.ResultRewardEnabled : "ads.interstitial_enabled"] = "false" });
+                };
+                if (reward) view.ClaimX3AdButton.onClick.Invoke();
+                if (view != null && view.ContinueButton.interactable) view.ContinueButton.onClick.Invoke();
+                await WaitForHomeAsync(fsm);
+                provider.OnProbe = null;
+                Assert.AreEqual(2, probes);
+            }
+            Assert.Zero(provider.Shows);
+            Assert.Zero(provider.Interstitials);
+        });
+
+        [UnityTest]
+        public IEnumerator Decision_RewardStopAtClickDoesNotFallBackOrLoseBaseCoins() => UniTask.ToCoroutine(async () =>
+        {
+            var provider = new CountingProvider { InterstitialReady = true };
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            root.Resolve<IProgressionService>().CompleteLevel(true, 0);
+            var before = root.Resolve<InventoryModel>().Get(ItemIds.Coin);
+            var outcome = new LevelOutcomeArgs(true, 17);
+            await root.Resolve<IGameFlowNavigator>().ShowResultAsync(outcome);
+            var view = Object.FindObjectOfType<ResultPopupView>();
+            Assert.IsTrue(view.ClaimX3AdButton.gameObject.activeSelf);
+            Assert.Zero(provider.Shows);
+            root.Resolve<IRemoteConfigService>().ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                { [GameRemoteKeys.ResultRewardEnabled] = "false" });
+            view.ClaimX3AdButton.onClick.Invoke();
+            Assert.Zero(provider.Shows);
+            Assert.IsFalse(root.Resolve<IUIService>().IsOpen<ShopPopupPresenter>());
+            view.ContinueButton.onClick.Invoke();
+            await WaitForHomeAsync(root.Resolve<IGameStateMachine>());
+            Assert.Zero(provider.Interstitials);
+            Assert.AreEqual(before + 17, root.Resolve<InventoryModel>().Get(ItemIds.Coin));
+        });
+
+#if UNITY_EDITOR
+        [UnityTest]
+        public IEnumerator Decision_ConfirmedAdRemovalCannotBePurchasedTwice() => UniTask.ToCoroutine(async () =>
+        {
+            UnityEditor.SessionState.SetBool("HCGF.Showcase.Sandbox", true);
+            var root = (await BootStarterAsync()).Container;
+            var flow = root.Resolve<IGameFlowNavigator>();
+            root.Resolve<IProgressionService>().CompleteLevel(true, 10);
+            await flow.ShowResultAsync(new LevelOutcomeArgs(false, 0));
+            Object.FindObjectOfType<ResultPopupView>().ClaimX3AdButton.onClick.Invoke();
+            var ui = root.Resolve<IUIService>();
+            await UniTask.WaitUntil(() => ui.IsOpen<ShopPopupPresenter>()).Timeout(System.TimeSpan.FromSeconds(4));
+            var button = Object.FindObjectOfType<ShopPopupView>().NoAdsButton;
+            var model = root.Resolve<MonetizationModel>();
+            button.onClick.Invoke();
+            await UniTask.WaitUntil(() => model.HasNoAds.CurrentValue).Timeout(System.TimeSpan.FromSeconds(4));
+            Assert.IsFalse(button.interactable);
+            button.onClick.Invoke();
+            var repeat = await root.Resolve<IShopService>().TryPurchaseOfferAsync("remove_ads");
+            await ui.CloseAsync<ShopPopupPresenter>();
+            await flow.GoHomeAsync();
+            Assert.AreEqual(1, model.TotalPurchases);
+            Assert.IsFalse(repeat.Succeeded);
+            Assert.IsTrue((await root.Resolve<HCGF.Core.IPurchaseService>().RecoverAsync()).Succeeded);
+            Assert.AreEqual(1, model.TotalPurchases);
+        });
+
+        [UnityTest]
+        public IEnumerator Decision_StaleShopConfirmationCannotCrossReset() => UniTask.ToCoroutine(async () =>
+        {
+            UnityEditor.SessionState.SetBool("HCGF.Showcase.Sandbox", true);
+            var root = (await BootStarterAsync()).Container;
+            var flow = root.Resolve<IGameFlowNavigator>();
+            await flow.OpenShopAsync();
+            var save = root.Resolve<ISaveService>();
+            var scope = root.Resolve<HCGF.Core.Identity.IPlayerSession>().Current.Scope;
+            var button = Object.FindObjectOfType<ShopPopupView>().NoAdsButton;
+            Assert.IsTrue(button.interactable);
+            Assert.AreEqual(SaveCommitStatus.Committed, save.ResetProgress(scope, save.CommittedSnapshot.epoch).Status);
+            button.onClick.Invoke();
+            await root.Resolve<IUIService>().CloseAsync<ShopPopupPresenter>();
+            var model = root.Resolve<MonetizationModel>();
+            Assert.Zero(model.TotalPurchases);
+            await flow.OpenShopAsync();
+            Object.FindObjectOfType<ShopPopupView>().NoAdsButton.onClick.Invoke();
+            await UniTask.WaitUntil(() => model.HasNoAds.CurrentValue).Timeout(System.TimeSpan.FromSeconds(4));
+            Assert.AreEqual(1, model.TotalPurchases);
+        });
+
+        [UnityTest]
+        public IEnumerator Decision_OfferNeedsSeparateShopConfirmationAndHonorsSalesStop() => UniTask.ToCoroutine(async () =>
+        {
+            UnityEditor.SessionState.SetBool("HCGF.Showcase.Sandbox", true);
+            var provider = new CountingProvider { InterstitialReady = true };
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            var store = root.Resolve<HCGF.Core.IPurchaseService>();
+            var model = root.Resolve<MonetizationModel>();
+            var flow = root.Resolve<IGameFlowNavigator>();
+            var ui = root.Resolve<IUIService>();
+            root.Resolve<IProgressionService>().CompleteLevel(true, 0);
+            var remote = root.Resolve<IRemoteConfigService>();
+            void OfferEnabled(bool enabled) => remote.ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                { [GameRemoteKeys.ResultOfferEnabled] = enabled.ToString() });
+            var loss = new LevelOutcomeArgs(false, 0);
+            await flow.ShowResultAsync(loss);
+            var decide = root.Resolve<IResultDecisions>().ForResult(loss);
+            OfferEnabled(false);
+            Assert.AreEqual("disabled", decide(false).Reason);
+            OfferEnabled(true);
+            Assert.AreEqual(ResultAction.OfferEntry, decide(false).Action);
+            var view = Object.FindObjectOfType<ResultPopupView>();
+            Assert.IsTrue(view.ClaimX3AdButton.gameObject.activeInHierarchy);
+            Assert.AreEqual(root.Resolve<ILocalizationService>().Get("home.shop"),
+                view.ClaimX3AdButton.GetComponentInChildren<UnityEngine.UI.Text>().text);
+            store.AcceptNewPurchases = false;
+            view.ClaimX3AdButton.onClick.Invoke();
+            await UniTask.Yield();
+            Assert.IsFalse(ui.IsOpen<ShopPopupPresenter>());
+            view.ContinueButton.onClick.Invoke();
+            await WaitForHomeAsync(root.Resolve<IGameStateMachine>());
+            Assert.Zero(provider.Interstitials);
+            store.AcceptNewPurchases = true;
+            await flow.ShowResultAsync(new LevelOutcomeArgs(false, 0));
+            view = Object.FindObjectOfType<ResultPopupView>();
+            view.ClaimX3AdButton.onClick.Invoke();
+            view.ClaimX3AdButton.onClick.Invoke();
+            await UniTask.WaitUntil(() => ui.IsOpen<ShopPopupPresenter>()).Timeout(System.TimeSpan.FromSeconds(4));
+            Assert.Zero(model.TotalPurchases);
+            Assert.Zero(provider.Shows);
+            var shop = Object.FindObjectOfType<ShopPopupView>();
+            shop.NoAdsButton.onClick.Invoke();
+            await UniTask.WaitUntil(() => model.HasNoAds.CurrentValue).Timeout(System.TimeSpan.FromSeconds(4));
+            Assert.AreEqual(1, model.TotalPurchases);
+            await ui.CloseAsync<ShopPopupPresenter>();
+            view.ContinueButton.onClick.Invoke();
+            await WaitForHomeAsync(root.Resolve<IGameStateMachine>());
+            Assert.Zero(provider.Interstitials);
+        });
+#endif
+
+        [UnityTest]
+        public IEnumerator PostLevel_FirstLossAndFirstWinGoHomeWithoutAds() => UniTask.ToCoroutine(async () =>
+        {
+            var provider = new CountingProvider { InterstitialReady = true };
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            var flow = root.Resolve<IGameFlowNavigator>();
+            foreach (var won in new[] { false, true })
+            {
+                await flow.ShowResultAsync(new LevelOutcomeArgs(won, won ? 10 : 0));
+                Object.FindObjectOfType<ResultPopupView>().ContinueButton.onClick.Invoke();
+                await WaitForHomeAsync(root.Resolve<IGameStateMachine>());
+                Assert.Zero(provider.Interstitials);
+            }
+            Assert.AreEqual(2, root.Resolve<IPlayerProgression>().CurrentLevel.CurrentValue);
+        });
+
+        [UnityTest]
+        public IEnumerator PostLevel_SecondContinueCannotLeaveBeforeHostClose() => UniTask.ToCoroutine(async () =>
+        {
+            var provider = new CountingProvider { InterstitialReady = true, Close = new UniTaskCompletionSource<AdResult>() };
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            root.Resolve<IProgressionService>().CompleteLevel(true, 0);
+            var flow = root.Resolve<IGameFlowNavigator>();
+            var fsm = root.Resolve<IGameStateMachine>();
+            await flow.ShowResultAsync(new LevelOutcomeArgs(false, 0));
+            var button = Object.FindObjectOfType<ResultPopupView>().ContinueButton;
+            button.onClick.Invoke();
+            button.onClick.Invoke();
+            await UniTask.Yield();
+            var held = fsm.Current is ResultState && root.Resolve<IUIService>().IsOpen<ResultPopupPresenter>();
+            provider.Close.TrySetResult(AdResult.Dismissed);
+            await WaitForHomeAsync(fsm);
+            Assert.IsTrue(held, "A second click left the result while the provider was open.");
+            Assert.AreEqual("post_level", provider.LastPlacement);
+            Assert.AreEqual(AdResult.Cooldown, await root.Resolve<IMonetizationService>().TryShowInterstitialAsync());
+            Assert.AreEqual(1, provider.Interstitials);
+        });
+
+        [UnityTest]
+        public IEnumerator PostLevel_SupersededTutorialCannotUseNextResultsEligibility() => UniTask.ToCoroutine(async () =>
+        {
+            var provider = new CountingProvider { InterstitialReady = true };
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            var flow = root.Resolve<IGameFlowNavigator>();
+            var fsm = root.Resolve<IGameStateMachine>();
+            await flow.ShowResultAsync(new LevelOutcomeArgs(true, 10));
+            // The sample's GM command can settle a newer run while the old popup is open.
+            root.Resolve<IProgressionService>().CompleteLevel(true, 10);
+            Object.FindObjectOfType<ResultPopupView>().ContinueButton.onClick.Invoke();
+            await WaitForHomeAsync(fsm);
+            Assert.Zero(provider.Interstitials);
+
+            await flow.ShowResultAsync(new LevelOutcomeArgs(false, 0));
+            Object.FindObjectOfType<ResultPopupView>().ContinueButton.onClick.Invoke();
+            await WaitForHomeAsync(fsm);
+            Assert.AreEqual(1, provider.Interstitials, "A fresh opening has its own opportunity.");
+        });
+
+        [UnityTest]
+        public IEnumerator PostLevel_LateCloseCannotNavigateAReopenedResult() => UniTask.ToCoroutine(async () =>
+        {
+            var provider = new CountingProvider { InterstitialReady = true, Close = new UniTaskCompletionSource<AdResult>() };
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            var flow = root.Resolve<IGameFlowNavigator>();
+            root.Resolve<IProgressionService>().CompleteLevel(true, 0);
+            await flow.ShowResultAsync(new LevelOutcomeArgs(false, 0));
+            Object.FindObjectOfType<ResultPopupView>().ContinueButton.onClick.Invoke();
+            try
+            {
+                await flow.GoHomeAsync();
+                await flow.ShowResultAsync(new LevelOutcomeArgs(true, 10));
+            }
+            finally { provider.Close.TrySetResult(AdResult.Dismissed); }
+            await UniTask.Yield();
+            var fsm = root.Resolve<IGameStateMachine>();
+            Assert.IsInstanceOf<ResultState>(fsm.Current);
+            var button = Object.FindObjectOfType<ResultPopupView>().ContinueButton;
+            Assert.IsTrue(button.interactable);
+            button.onClick.Invoke();
+            await WaitForHomeAsync(fsm);
+            Assert.AreEqual(1, provider.Interstitials, "The late host close starts the kit cooldown.");
+        });
+
+        [UnityTest]
+        public IEnumerator PostLevel_KitChecksDoNotChangePlatformEntryPoints() => UniTask.ToCoroutine(async () =>
+        {
+            var provider = new CountingProvider { InterstitialReady = true };
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            var progress = root.Resolve<IProgressionService>();
+            progress.CompleteLevel(true, 0);
+            progress.CompleteLevel(true, 10);
+            var kit = root.Resolve<IMonetizationService>();
+            var platform = root.Resolve<IAdsService>();
+            var settings = root.Resolve<MonetizationSettings>();
+            var config = root.Resolve<IRemoteConfigService>();
+            void Enable(bool enabled) => config.ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                { [settings.interstitialRemoteConfigKey] = enabled.ToString() });
+
+            Enable(false);
+            Assert.AreEqual(AdResult.Dismissed, await kit.TryShowInterstitialAsync());
+            Assert.Zero(provider.Interstitials);
+            // Compatibility probes only. Real result flows always go through the kit.
+            Assert.AreEqual(AdResult.Dismissed, await platform.TryShowInterstitialAsync());
+            Assert.AreEqual(AdResult.Cooldown, await platform.TryShowInterstitialAsync());
+            Assert.AreEqual(1, provider.Interstitials);
+            Enable(true);
+            Assert.AreEqual(AdResult.Dismissed, await kit.TryShowInterstitialAsync());
+            Assert.AreEqual(2, provider.Interstitials, "Kit must not stack the platform cooldown");
+            var save = root.Resolve<ISaveService>();
+            var batch = save.BeginBatch();
+            root.Resolve<MonetizationModel>().PrepareEntitlement(batch, settings.noAdsEntitlementId);
+            Assert.AreEqual(SaveCommitStatus.Committed, save.Commit(batch).Status);
+            Assert.AreEqual(AdResult.Dismissed, await kit.TryShowInterstitialAsync());
+            Assert.AreEqual(2, provider.Interstitials);
+            Assert.AreEqual(AdResult.Dismissed, await platform.ShowInterstitialAsync());
+            Assert.AreEqual(3, provider.Interstitials);
+        });
+
+        [UnityTest]
+        public IEnumerator PostLevel_UnavailableOrFaultedProviderStillReturnsHome() => UniTask.ToCoroutine(async () =>
+        {
+            var provider = new CountingProvider();
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            root.Resolve<IProgressionService>().CompleteLevel(true, 0);
+            foreach (var ready in new[] { false, true })
+            {
+                provider.InterstitialReady = ready;
+                provider.ThrowOnShow = true;
+                await root.Resolve<IGameFlowNavigator>().ShowResultAsync(new LevelOutcomeArgs(true, 10));
+                Object.FindObjectOfType<ResultPopupView>().ContinueButton.onClick.Invoke();
+                await WaitForHomeAsync(root.Resolve<IGameStateMachine>());
+                Assert.AreEqual(ready ? 1 : 0, provider.Interstitials);
+                Assert.Zero(provider.Shows, "No fallback to a rewarded ad.");
+            }
+        });
+
+        private static async UniTask WaitForHomeAsync(IGameStateMachine fsm)
+        {
+            var end = Time.realtimeSinceStartup + 10f;
+            while (!(fsm.Current is HomeState) && Time.realtimeSinceStartup < end) await UniTask.Yield();
+            Assert.IsInstanceOf<HomeState>(fsm.Current);
+        }
+
         private static async UniTask<GameLifetimeScope> BootStarterAsync()
         {
             await SceneManager.LoadSceneAsync("Boot", LoadSceneMode.Single);
             var scope = Object.FindObjectOfType<GameLifetimeScope>();
-            var fsm = scope.Container.Resolve<IGameStateMachine>();
-            var end = Time.realtimeSinceStartup + 10f;
-            while (!(fsm.Current is HomeState) && Time.realtimeSinceStartup < end) await UniTask.Yield();
-            Assert.IsInstanceOf<HomeState>(fsm.Current);
+            await WaitForHomeAsync(scope.Container.Resolve<IGameStateMachine>());
             return scope;
         }
 
@@ -250,6 +785,47 @@ namespace Game.Tests.PlayMode
             var charged = before - wallet.Get(ItemIds.Gem);
             Assert.AreEqual(offer.costAmount, charged);
             StringAssert.Contains(charged.ToString(), label, $"Displayed [{label}], actual cost {charged}, gems {before}->{wallet.Get(ItemIds.Gem)}");
+        });
+
+        private sealed class LegacyPurchases : HCGF.Core.IPurchaseService
+        {
+            public bool AcceptNewPurchases { get; set; } = true;
+            public int Requests;
+            public UniTask<HCGF.Core.OperationResult> PurchaseAsync(string productId, CancellationToken ct)
+            {
+                Requests++;
+                return UniTask.FromResult(default(HCGF.Core.OperationResult));
+            }
+            public UniTask<HCGF.Core.OperationResult> RecoverAsync(CancellationToken ct)
+                => UniTask.FromResult(default(HCGF.Core.OperationResult));
+        }
+
+        [UnityTest]
+        public IEnumerator ShopWithoutProbeKeepsLegacyServiceAndShowsUnknown() => UniTask.ToCoroutine(async () =>
+        {
+            var legacy = new LegacyPurchases();
+            using var install = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<HCGF.Core.IPurchaseService>(legacy));
+            var root = (await BootStarterAsync()).Container;
+            Assert.AreSame(legacy, root.Resolve<HCGF.Core.IPurchaseService>());
+            var ui = root.Resolve<IUIService>();
+            await ui.OpenAsync<ShopPopupPresenter>();
+            var button = Object.FindObjectOfType<ShopPopupView>().NoAdsButton;
+            var text = root.Resolve<ILocalizationService>().Get("shop.no_ads_unknown");
+            Assert.AreNotEqual("shop.no_ads_unknown", text);
+            Assert.AreEqual(text, button.GetComponentInChildren<UnityEngine.UI.Text>().text);
+            Assert.IsTrue(button.interactable);
+            // Sales may be suspended after rendering the offer and before the click.
+            legacy.AcceptNewPurchases = false;
+            button.onClick.Invoke();
+            Assert.AreEqual(0, legacy.Requests);
+            Assert.IsFalse(button.interactable);
+            Assert.IsFalse((await root.Resolve<IShopService>().TryPurchaseOfferAsync("remove_ads")).Succeeded);
+            Assert.AreEqual(0, legacy.Requests);
+            await ui.CloseAsync<ShopPopupPresenter>();
+            legacy.AcceptNewPurchases = true;
+            await ui.OpenAsync<ShopPopupPresenter>();
+            Object.FindObjectOfType<ShopPopupView>().NoAdsButton.onClick.Invoke();
+            Assert.AreEqual(1, legacy.Requests);
         });
 
         [UnityTest]
@@ -393,7 +969,7 @@ namespace Game.Tests.PlayMode
             var rewards = root.Resolve<IResultRewardService>();
             var expected = before + outcome.BaseCoins * rewards.AdMultiplier;
             var writes = Storage.Writes.Count;
-            Storage.Status = SaveCommitStatus.NotCommitted;
+            provider.OnShow = () => Storage.Status = SaveCommitStatus.NotCommitted;
             var claim = rewards.ClaimAdAsync(outcome.OutcomeId);
             while (!claim.Status.IsCompleted() && Time.realtimeSinceStartup < deadline) yield return null;
             Assert.IsTrue(claim.Status.IsCompleted());
@@ -431,11 +1007,117 @@ namespace Game.Tests.PlayMode
             Assert.AreEqual(1, count);
         }
 
+        private sealed class DeferredProvider : CountingProvider
+        {
+            public readonly UniTaskCompletionSource<AdResult> Response = new UniTaskCompletionSource<AdResult>();
+            public override UniTask<AdResult> ShowRewardedAsync(string placement, CancellationToken ct)
+            {
+                Shows++; OnShow?.Invoke();
+                return Response.Task.AttachExternalCancellation(ct);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Decision_EarnedBonusWaitsForRoomWithoutRedispatch() => UniTask.ToCoroutine(async () =>
+        {
+            var provider = new DeferredProvider();
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            var outcome = new LevelOutcomeArgs(true, 10);
+            await root.Resolve<IGameFlowNavigator>().ShowResultAsync(outcome);
+            var wallet = root.Resolve<InventoryModel>();
+            var economy = root.Resolve<IEconomyService>();
+            var rewards = root.Resolve<IResultRewardService>();
+            var bonus = outcome.BaseCoins * (rewards.AdMultiplier - 1L);
+            var claim = rewards.ClaimAdAsync(outcome.OutcomeId);
+            Assert.AreEqual(1, provider.Shows);
+            economy.Grant(ItemIds.Coin, long.MaxValue - wallet.Get(ItemIds.Coin));
+            root.Resolve<IRemoteConfigService>().ApplyOverrides(new System.Collections.Generic.Dictionary<string, string>
+                { [GameRemoteKeys.ResultRewardEnabled] = "false", [GameRemoteKeys.ResultAdMultiplier] = "2" });
+            provider.Response.TrySetResult(AdResult.Rewarded);
+            var pending = await claim;
+            Assert.AreEqual(HCGF.Core.OperationStatus.PendingRecovery, pending.Status);
+            Assert.AreEqual("result:" + outcome.OutcomeId, pending.Receipt);
+            Assert.IsFalse(rewards.HasAdReward(outcome.OutcomeId));
+            Assert.AreEqual(long.MaxValue, wallet.Get(ItemIds.Coin));
+            Assert.IsTrue(economy.TrySpend(ItemIds.Coin, bonus));
+            var deadline = Time.realtimeSinceStartup + 5f;
+            while (!rewards.HasAdReward(outcome.OutcomeId) && Time.realtimeSinceStartup < deadline)
+                await UniTask.Yield();
+            Assert.IsTrue(rewards.HasAdReward(outcome.OutcomeId));
+            Assert.IsTrue((await rewards.ClaimAdAsync(outcome.OutcomeId)).Succeeded);
+            Assert.AreEqual(long.MaxValue, wallet.Get(ItemIds.Coin));
+            Assert.AreEqual(1, provider.Shows);
+        });
+
+        [UnityTest]
+        public IEnumerator Combat_RentalSurvivesPressureAndReusesAcrossResults() => UniTask.ToCoroutine(async () =>
+        {
+            var root = (await BootStarterAsync()).Container;
+            var pool = root.Resolve<IGameObjectPool>();
+            var flow = root.Resolve<IGameFlowNavigator>();
+            const string address = GameplayHudPresenter.FloatingDamageLocation;
+            using var first = await pool.RentAsync(address, Vector3.zero, Quaternion.identity);
+            await flow.ShowResultAsync(new LevelOutcomeArgs(true, 10));
+            await root.Resolve<IMemoryPressureService>().TrimMemoryAsync(1);
+            await UniTask.NextFrame();
+            Assert.IsTrue(first.Instance != null && first.Instance.activeInHierarchy);
+            await flow.GoHomeAsync();
+            Assert.IsTrue(first.TryReturn());
+            using var next = await pool.RentAsync(address, Vector3.zero, Quaternion.identity);
+            Assert.AreSame(first.Instance, next.Instance);
+            Assert.IsFalse(first.TryReturn());
+            await flow.ShowResultAsync(new LevelOutcomeArgs(true, 20));
+            Assert.IsTrue(next.Instance.activeInHierarchy);
+            Assert.IsTrue(next.TryReturn());
+            await flow.GoHomeAsync();
+        });
+
+        [UnityTest]
+        public IEnumerator Result_LateClaimCannotNavigateSupersededWindow() => UniTask.ToCoroutine(async () =>
+        {
+            var provider = new DeferredProvider();
+            using var ads = VContainer.Unity.LifetimeScope.Enqueue(b => b.RegisterInstance<IAdProvider>(provider));
+            var root = (await BootStarterAsync()).Container;
+            var flow = root.Resolve<IGameFlowNavigator>();
+            var first = new LevelOutcomeArgs(true, 10);
+            await flow.ShowResultAsync(first);
+            var popup = Object.FindObjectOfType<ResultPopupView>();
+            var text = popup.RewardText.text;
+            popup.ClaimX3AdButton.onClick.Invoke();
+            popup.ClaimX3AdButton.onClick.Invoke();
+            Assert.AreEqual(1, provider.Shows);
+            root.Resolve<IEventBus>().Publish(new LocalSaveRecoveredEvent("unrelated"));
+            var inFlightEnabled = popup.ClaimX3AdButton.interactable;
+            var next = new LevelOutcomeArgs(true, 20);
+            Assert.IsTrue((await root.Resolve<IProgressionService>().CompleteLevelAsync(next)).Succeeded);
+            root.Resolve<IEventBus>().Publish(new LocalSaveRecoveredEvent("other-commit"));
+            var staleButtonEnabled = popup.ClaimX3AdButton.interactable;
+            provider.Response.TrySetResult(AdResult.Rewarded);
+            await UniTask.Yield();
+            Assert.IsTrue(root.Resolve<IAdRewardHistory>().HasRewardedOperation("result:" + first.OutcomeId));
+            Assert.IsFalse(root.Resolve<IResultRewardService>().HasAdReward(next.OutcomeId));
+            Assert.IsFalse(inFlightEnabled, "Recovery cannot unlock an in-flight claim.");
+            Assert.IsFalse(staleButtonEnabled, "An unrelated recovery cannot reactivate the old reward.");
+            Assert.AreEqual(text, popup.RewardText.text);
+            Assert.IsTrue(popup.ContinueButton.interactable);
+            popup.ContinueButton.onClick.Invoke();
+            await WaitForHomeAsync(root.Resolve<IGameStateMachine>());
+            await flow.ShowResultAsync(next);
+            Assert.IsTrue(Object.FindObjectOfType<ResultPopupView>().ClaimX3AdButton.interactable);
+            Assert.AreEqual(1, provider.Shows);
+        });
+
         [UnityTest]
         public IEnumerator RewardedAd_RecoversAfterLeavingResultWithoutAnotherClick()
+            => LeaveResultDuringSettlement(new CountingProvider());
+
+        [UnityTest]
+        public IEnumerator RewardedAd_LateProviderAfterCloseSettlesOnce()
+            => LeaveResultDuringSettlement(new DeferredProvider());
+
+        private IEnumerator LeaveResultDuringSettlement(CountingProvider provider)
         {
-            // Isolated SDKs have no ad unit configured. Replace only the provider for this case.
-            var provider = new CountingProvider();
             using var ads = VContainer.Unity.LifetimeScope.Enqueue(builder => builder.RegisterInstance<IAdProvider>(provider));
             yield return SceneManager.LoadSceneAsync("Boot", LoadSceneMode.Single);
             var root = Object.FindObjectOfType<GameLifetimeScope>().Container;
@@ -454,15 +1136,30 @@ namespace Game.Tests.PlayMode
             var button = Object.FindObjectOfType<ResultPopupView>().ClaimX3AdButton;
             Assert.IsTrue(button.gameObject.activeInHierarchy);
             var writes = Storage.Writes.Count;
-            Storage.Status = SaveCommitStatus.NotCommitted;
+            provider.OnShow = () => Storage.Status = SaveCommitStatus.NotCommitted;
             button.onClick.Invoke();
-            while (Storage.Writes.Count == writes && Time.realtimeSinceStartup < deadline) yield return null;
-            Assert.Greater(Storage.Writes.Count, writes);
+            while (provider.Shows == 0 && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.AreEqual(1, provider.Shows);
+            if (!(provider is DeferredProvider))
+            {
+                while (Storage.Writes.Count == writes && Time.realtimeSinceStartup < deadline) yield return null;
+                Assert.Greater(Storage.Writes.Count, writes);
+            }
             Assert.IsFalse(rewards.HasAdReward(outcome.OutcomeId));
             var home = nav.GoHomeAsync();
             while (!home.Status.IsCompleted() && Time.realtimeSinceStartup < deadline) yield return null;
             Assert.IsTrue(home.Status.IsCompleted());
             home.GetAwaiter().GetResult();
+            if (provider is DeferredProvider late)
+            {
+                Assert.IsTrue(ui.IsOpen<HomePresenter>());
+                writes = Storage.Writes.Count;
+                Assert.IsTrue(late.Response.TrySetResult(AdResult.Rewarded));
+                Assert.IsFalse(late.Response.TrySetResult(AdResult.Rewarded));
+                while (Storage.Writes.Count == writes && Time.realtimeSinceStartup < deadline) yield return null;
+                Assert.Greater(Storage.Writes.Count, writes);
+            }
+            Assert.IsFalse(rewards.HasAdReward(outcome.OutcomeId));
             Storage.Status = SaveCommitStatus.Committed;
             while (!rewards.HasAdReward(outcome.OutcomeId) && Time.realtimeSinceStartup < deadline) yield return null;
             Assert.IsTrue(rewards.HasAdReward(outcome.OutcomeId));

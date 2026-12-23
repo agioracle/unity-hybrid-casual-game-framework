@@ -67,6 +67,14 @@ namespace Game.Core.Configs
     }
 
     [Serializable]
+    public sealed partial class @ResultAdRule
+    {
+        public string @platform = "";
+        public int @multiplier = 0;
+        internal @ResultAdRule Copy() => (@ResultAdRule)MemberwiseClone();
+    }
+
+    [Serializable]
     public sealed partial class @LevelConfigTable
     {
         private @LevelConfigEntry[] _rows = Array.Empty<@LevelConfigEntry>();
@@ -148,6 +156,31 @@ namespace Game.Core.Configs
                 }
                 if (string.IsNullOrWhiteSpace(row.@id)) throw new ArgumentException("Empty RewardPreviewTable key.");
                 table._index.Add(row.@id, row);
+            }
+            ValidateParsed(table); return table;
+        }
+    }
+
+    [Serializable]
+    public sealed partial class @ResultAdTable
+    {
+        private @ResultAdRule[] _rows = Array.Empty<@ResultAdRule>();
+        public @ResultAdRule[] @rules => Array.ConvertAll(_rows, row => row.Copy());
+        [Serializable] private sealed class Raw { public @ResultAdRule[] @rules; }
+        static partial void ValidateParsed(@ResultAdTable table);
+        private readonly System.Collections.Generic.Dictionary<string, @ResultAdRule> _index = new System.Collections.Generic.Dictionary<string, @ResultAdRule>();
+        internal bool ContainsKey(string key) => _index.ContainsKey(key);
+        public @ResultAdRule FindByKey(string key) => _index.TryGetValue(key, out var value) ? value.Copy() : null;
+        public static @ResultAdTable Parse(TextAsset asset)
+        {
+            if (asset == null || string.IsNullOrWhiteSpace(asset.text)) throw new ArgumentException("Config asset is empty.");
+            var raw = JsonUtility.FromJson<Raw>(asset.text);
+            if (raw?.@rules == null || Array.Exists(raw.@rules, row => row == null)) throw new ArgumentException("Config rows are missing or null.");
+            var table = new @ResultAdTable { _rows = raw.@rules };
+            foreach (var row in table._rows)
+            {
+                if (string.IsNullOrWhiteSpace(row.@platform)) throw new ArgumentException("Empty ResultAdTable key.");
+                table._index.Add(row.@platform, row);
             }
             ValidateParsed(table); return table;
         }

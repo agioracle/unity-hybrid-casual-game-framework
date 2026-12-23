@@ -3,6 +3,8 @@ using Cysharp.Threading.Tasks;
 using Game.Core.Configs;
 using HCGF.Audio;
 using HCGF.Core;
+using HCGF.Core.Identity;
+using HCGF.Save;
 using HCGF.Config;
 using HCGF.Platform;
 using HCGF.Template.Monetization;
@@ -27,6 +29,11 @@ namespace Game.Features.Shop
         private readonly IHapticsService _haptics;
         private readonly IUIService _ui;
 
+        private readonly IPlayerSession _session;
+        private readonly ISaveService _save;
+        private PlayerSessionSnapshot _owner;
+        private long? _epoch;
+
         [UnityEngine.Scripting.Preserve]
         public ShopPopupPresenter(
             IShopService shop,
@@ -37,7 +44,22 @@ namespace Game.Features.Shop
             IAudioService audio,
             IHapticsService haptics,
             IUIService ui, System.Collections.Generic.IEnumerable<IPurchaseService> purchases)
+            : this(shop, monetization, loc, toast, flying, audio, haptics, ui, purchases, null, null) { }
+
+        [UnityEngine.Scripting.Preserve]
+        public ShopPopupPresenter(
+            IShopService shop,
+            MonetizationModel monetization,
+            ILocalizationService loc,
+            IToastService toast,
+            IFlyingRewardService flying,
+            IAudioService audio,
+            IHapticsService haptics,
+            IUIService ui, System.Collections.Generic.IEnumerable<IPurchaseService> purchases,
+            IPlayerSession session, ISaveService save)
         {
+            _session = session;
+            _save = save;
             _shop = shop;
             foreach (var service in purchases) _purchases = service;
             _monetization = monetization;
@@ -63,6 +85,8 @@ namespace Game.Features.Shop
 
         protected override UniTask OnOpenAsync(CancellationToken cancellationToken)
         {
+            _owner = _session?.Current ?? default;
+            _epoch = _save?.CommittedSnapshot?.epoch;
             _monetization.HasNoAds.Subscribe(_ => RefreshOffers()).AddTo(OpenBindings);
             return UniTask.CompletedTask;
         }
@@ -90,25 +114,55 @@ namespace Game.Features.Shop
 
             var owned = _monetization.HasNoAds.CurrentValue;
             var available = _purchases != null && noAds != null;
-            var ready = available && (!(_purchases is IPurchaseReadiness state) || state.NewPurchaseReadiness.IsReady);
+            var readiness = available && !owned ? (_purchases as IPurchaseReadiness)?.NewPurchaseReadiness : null;
+            // Legacy services still handle explicit requests, but cannot advertise readiness.
+            var canRequest = available && _purchases.AcceptNewPurchases && (readiness?.IsReady ?? true);
             View.NoAdsButton.gameObject.SetActive(owned || available);
-            View.NoAdsButton.interactable = !owned && ready;
-            SetButtonText(View.NoAdsButton, _loc.Get(owned ? "shop.owned" : ready ? noAds.titleKey : "operation.unavailable"));
+            View.NoAdsButton.interactable = !owned && canRequest;
+            var label = owned ? "shop.owned" : !canRequest ? "operation.unavailable" :
+                readiness.HasValue ? noAds.titleKey : "shop.no_ads_unknown";
+            SetButtonText(View.NoAdsButton, _loc.Get(label));
+        }
+
+        private bool QuoteIsCurrent()
+        {
+            if (_session == null) return true; // Original constructor for standalone presenters.
+            if (!_owner.IsReady || !_session.IsCurrent(_owner) || !_save.IsLoaded) return false;
+            var snapshot = _save.CommittedSnapshot;
+            return snapshot?.scopeId == _owner.Scope.StorageId && snapshot.epoch == _epoch;
         }
 
         private async UniTaskVoid BuyAsync(string offerId, Color burstColor)
         {
             var token = OpenToken;
-            var quote = System.Array.Find(_displayed, item => item.id == offerId);
-            var ok = await _shop.PurchaseQuotedAsync(quote, token);
             if (token.IsCancellationRequested) return;
+            var quote = System.Array.Find(_displayed, item => item.id == offerId);
+            if (quote?.isNoAdsIap == true)
+            {
+                if (!View.NoAdsButton.interactable) return;
+                View.NoAdsButton.interactable = false;
+                if (_purchases == null || !_purchases.AcceptNewPurchases ||
+                    (_purchases is IPurchaseReadiness probe && !probe.NewPurchaseReadiness.IsReady))
+                {
+                    if (!token.IsCancellationRequested) RefreshOffers();
+                    return;
+                }
+            }
+            if (token.IsCancellationRequested || !QuoteIsCurrent()) return;
+            if (_save?.RecoveryRequired == true)
+            {
+                _toast.Show(_loc.Get("operation.pending"));
+                return;
+            }
+            var ok = await _shop.PurchaseQuotedAsync(quote, token);
+            if (token.IsCancellationRequested || !QuoteIsCurrent()) return;
             if (ok.Reason == "quote_changed")
             {
                 RefreshOffers();
                 _toast.Show(_loc.Get("shop.changed"));
                 return;
             }
-            if (ok.Status == OperationStatus.Unavailable) RefreshOffers();
+            if (ok.Status == OperationStatus.Unavailable || quote?.isNoAdsIap == true) RefreshOffers();
             if (ok.Succeeded)
             {
                 _haptics.Play(HapticStyle.Success);

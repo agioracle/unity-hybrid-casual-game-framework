@@ -111,6 +111,8 @@ Manage Modules adds uninstalled modules to a generator `2.3` main game. It canno
 
 ### Command line
 
+The preview token covers the module catalog. Preview again after any change to `Tools/creation/game_modules.json`, even a description edit, or after upgrading to this version of the installer.
+
 Close the main Editor and run from the main game root. Pass the `token` returned by the preview command to `--apply` with the exact same `--add` list:
 
 ```sh
@@ -127,11 +129,14 @@ Manage Modules reads verified kit sources from `Tools/creation/offline/`, adds m
 To create a separate hybrid copy from a closed generator `2.3` main game that has `ads` and no `account`, run `Tools/upgrade_game.py` from an **uninitialized framework checkout of the same generator version**:
 
 ```sh
+python3 Tools/upgrade_game.py ../Orbit --compatibility --cloud
 python3 Tools/upgrade_game.py ../Orbit --cloud
 python3 Tools/upgrade_game.py ../Orbit --cloud --output ../OrbitHybrid
 ```
 
-- Omit `--output` to preview `profile` and `changes` without writing.
+- Check `supported` in the read-only report first. Stop on `missing_historical_baseline`. Never edit the version to bypass the check. Omit `--output` for preview. Review `threeWay` for the same-version reconstruction, detected differences and proposed changes. Inspect `excluded` and `existingBrokenLinks` separately. Offline kit links may resolve only after installation.
+- Upgrades preserve existing READMEs, `Docs/`, `AGENTS.md` and `.agents/skills/`. Newly broken document links block publication. For links into omitted `Samples/` or `.github/workflows/`, review both languages and replace affected links with inline paths or valid destinations before previewing again. The tool preserves customizations and intentional deletions. If the development build guard was changed or removed, review provider changes and resolve the conflict to keep simulated purchases out of release builds.
+- Recover interrupted creation, addition or sync first. Keep the old project and local SDK inputs. Copies omit `TargetPlatforms/`, `.hcgf/` and other agent settings. Rebuild separate targets, restore required SDK inputs and verify game logic, old saves and pending orders. After fulfillment reconcile before fixing forward. Block downgrade until old clients can read new saves.
 - Omit `--cloud` to add only `iap` + `entitlements` (plus automatic `account`) without cloud save.
 - `--output` must point to a new directory outside the source game.
 - The tool preserves `gameId`, `integritySalt`, `Assets/Settings/`, `ProjectSettings/`, `Sources/`, custom game files, and existing `.meta` GUIDs. If a managed script (such as `SelectionInstaller.cs`) was customized, it aborts and asks for a manual merge. After upgrading, rebuild target platform copies and test save migration and purchase recovery.

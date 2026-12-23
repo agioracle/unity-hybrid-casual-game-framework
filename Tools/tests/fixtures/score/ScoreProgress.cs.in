@@ -1,0 +1,29 @@
+using HCGF.Save;
+using HCGF.Template.Score;
+
+namespace Game.Features.Score
+{
+    [System.Serializable]
+    public sealed class BestRun { public int points; }
+
+    // Only the game owns durable progress. Neither gameplay consumer depends on it.
+    public sealed class ScoreProgress : SaveableModel<BestRun>
+    {
+        [UnityEngine.Scripting.Preserve]
+        public ScoreProgress() { }
+
+        public override string SaveKey => "score.best";
+        // Deliberately non-default metadata so a reconstructed entry cannot pass for the original.
+        public override string ModuleId => "game.score";
+        public override int SchemaVersion => 2;
+        public override SaveResetPolicy ResetPolicy => SaveResetPolicy.ResetProgress;
+        public override bool SyncEligible => false;
+        public int Best => Data.points;
+
+        public void PrepareRecord(SaveBatch batch, RunScore run)
+        {
+            var draft = batch.Edit(this);
+            draft.points = System.Math.Max(draft.points, run.Value);
+        }
+    }
+}

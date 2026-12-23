@@ -1,0 +1,18 @@
+using HCGF.Template.Score;
+
+namespace Game.Features.Merge
+{
+    public sealed class MergeScoring
+    {
+        private readonly RunScore _score;
+
+        [UnityEngine.Scripting.Preserve]
+        public MergeScoring(RunScore score) => _score = score;
+
+        public void Merge(int[] cells, int left)
+        {
+            new MergePair(cells, left).Execute();
+            _score.Add(cells[left]);
+        }
+    }
+}

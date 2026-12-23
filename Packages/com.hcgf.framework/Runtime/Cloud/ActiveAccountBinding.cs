@@ -23,7 +23,8 @@ namespace HCGF.Cloud
             if (journal.RecoveryRequired) throw new InvalidOperationException("Account binding requires recovery.");
             Journal = journal;
         }
-        public void Restore(IPlayerSessionController session, SaveService save)
+        public void Restore(IPlayerSessionController session, SaveService save) => Restore(session, (ISaveService)save);
+        internal void Restore(IPlayerSessionController session, ISaveService save)
         {
             if (Journal != null) return;
             var local = session.Current;
@@ -41,12 +42,25 @@ namespace HCGF.Cloud
         internal SaveCommitResult CommitOwner(SaveScope target, string operationId)
         {
             if (Journal == null) throw new InvalidOperationException("Account binding boot step was not run.");
-            if (Journal.RecoveryRequired) return Journal.RecoverPending();
+            if (Journal.RecoveryRequired)
+            {
+                var pendingId = Journal.PendingCommitId;
+                return new SaveCommitResult(RecoverOwner(target, operationId) ? SaveCommitStatus.Committed :
+                    SaveCommitStatus.Indeterminate, pendingId);
+            }
             var candidate = Journal.CreateCandidate();
             candidate.recovery.RemoveAll(r => r.kind == "hcgf.account-migration" && r.id == "binding");
             candidate.recovery.Add(new ProtectedSaveRecord { kind = "hcgf.account-migration", id = "binding",
                 payload = JsonUtility.ToJson(new ActiveAccountRecord { owner = target.OwnerId, migrationId = operationId }) });
             return Journal.Commit(candidate);
+        }
+
+        internal bool RecoverOwner(SaveScope target, string operationId)
+        {
+            if (Journal.RecoveryRequired && Journal.RecoverPending().Status != SaveCommitStatus.Committed) return false;
+            var entry = Journal.Committed?.recovery.Find(r => r.kind == "hcgf.account-migration" && r.id == "binding");
+            var record = entry == null ? null : JsonUtility.FromJson<ActiveAccountRecord>(entry.payload);
+            return record != null && record.version == 1 && record.owner == target.OwnerId && record.migrationId == operationId;
         }
     }
 }

@@ -25,7 +25,7 @@ Adding source files alone does not enable tables or localization. Use **HCGF →
 
 ### Local tables vs. Remote Config
 
-Use local tables for static design data (levels, items, shop catalog) and **Remote Config** (`RemoteConfigInstaller`, module ID `remote-config`) for live A/B or tuning overrides. Remote Config works even when `configSource` is `none`, and its overrides never mutate generated tables. See [HCGF.Config README](../Packages/com.hcgf.framework/Runtime/Config/README.md) for fetch policy and typed getters (`GetInt`, `GetFloat`, `GetBool`, `GetString`).
+Use local tables for static design data (levels, items, shop catalog) and **Remote Config** (`RemoteConfigInstaller`, Create Game ID `remote`) for live A/B or tuning overrides. Remote Config works even when `configSource` is `none`, and its overrides never mutate generated tables. See [HCGF.Config README](../Packages/com.hcgf.framework/Runtime/Config/README.md) for fetch policy and typed getters (`GetInt`, `GetFloat`, `GetBool`, `GetString`).
 
 ## Unity menu and CLI commands
 

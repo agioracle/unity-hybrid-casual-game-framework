@@ -68,8 +68,12 @@ namespace HCGF.Bootstrap
             if (_started) throw new InvalidOperationException("BootPipeline can only start once.");
             _started = true;
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _lifetime.Token);
-            try { await RunAsync(linked.Token); }
-            finally { _finished.TrySetResult(); }
+            var timing = OperationTiming.Begin();
+            var start = timing.Stamp();
+            var result = TimingResult.Failed;
+            try { await RunAsync(linked.Token, timing); result = TimingResult.Ok; }
+            catch (OperationCanceledException) { result = TimingResult.Cancelled; throw; }
+            finally { timing.End(start, TimingStage.Boot, result); _finished.TrySetResult(); }
         }
 
         public void StopAccepting()
@@ -93,7 +97,7 @@ namespace HCGF.Bootstrap
             _lifetime.Dispose();
         }
 
-        private async UniTask RunAsync(CancellationToken cancellation)
+        private async UniTask RunAsync(CancellationToken cancellation, OperationTiming timing)
         {
             cancellation.ThrowIfCancellationRequested();
             var totalWeight = 0f;
@@ -111,38 +115,36 @@ namespace HCGF.Bootstrap
                 Log.Info("Boot", $"[{i + 1}/{_steps.Count}] {step.Description} (order={step.Order})");
                 _bus.Publish(new BootProgressEvent(baseProgress, step.Description));
 
-                // Cysharp.Threading.Tasks.Progress.Create invokes synchronously on the caller thread
-                // (avoids System.Progress<T>'s SynchronizationContext.Post allocation and out-of-order delivery).
-                var progress = Cysharp.Threading.Tasks.Progress.Create<float>(p =>
-                {
-                    var clamped = float.IsNaN(p) ? 0f : p < 0f ? 0f : p > 1f ? 1f : p;
-                    _bus.Publish(new BootProgressEvent(baseProgress + span * clamped, step.Description));
-                });
-
                 cancellation.ThrowIfCancellationRequested();
-                await ExecuteWithRetryAsync(step, progress, cancellation);
+                await ExecuteWithRetryAsync(step, baseProgress, span, cancellation);
                 cancellation.ThrowIfCancellationRequested();
                 completedWeight += stepWeight;
             }
 
             cancellation.ThrowIfCancellationRequested();
             _bus.Publish(new BootProgressEvent(1f, "Ready"));
+            // Ready listeners may synchronously request shutdown.
+            cancellation.ThrowIfCancellationRequested();
             Log.Info("Boot", "All boot steps succeeded -> starting IGameEntry");
+            var entry = timing.Stamp();
+            var status = TimingResult.Failed;
             try
             {
                 await _gameEntry.OnBootCompletedAsync(cancellation);
                 cancellation.ThrowIfCancellationRequested();
                 _bus.Publish(new GameEntryCompletedEvent());
+                status = TimingResult.Ok;
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException) { status = TimingResult.Cancelled; throw; }
             catch (Exception error)
             {
                 _bus.Publish(new BootFailedEvent(nameof(IGameEntry), error));
                 throw;
             }
+            finally { timing.End(entry, TimingStage.Entry, status); }
         }
 
-        private async UniTask ExecuteWithRetryAsync(IBootStep step, IProgress<float> progress, CancellationToken ct)
+        private async UniTask ExecuteWithRetryAsync(IBootStep step, float start, float span, CancellationToken ct)
         {
             var attempts = 0;
             var maxRetries = step.Retryable ? Math.Max(0, _settings.MaxStepRetries) : 0;
@@ -153,7 +155,16 @@ namespace HCGF.Bootstrap
                 attempts++;
                 try
                 {
-                    await step.ExecuteAsync(progress, ct);
+                    // Progress is scoped to this attempt. A late callback cannot overwrite the next step or Ready.
+                    var active = true;
+                    var progress = Cysharp.Threading.Tasks.Progress.Create<float>(p =>
+                    {
+                        if (!active || ct.IsCancellationRequested) return;
+                        var clamped = float.IsNaN(p) ? 0f : p < 0f ? 0f : p > 1f ? 1f : p;
+                        _bus.Publish(new BootProgressEvent(start + span * clamped, step.Description));
+                    });
+                    try { await step.ExecuteAsync(progress, ct); }
+                    finally { active = false; }
                     return;
                 }
                 catch (OperationCanceledException)

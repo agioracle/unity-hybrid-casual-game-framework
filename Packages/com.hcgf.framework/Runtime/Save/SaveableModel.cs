@@ -88,10 +88,49 @@ namespace HCGF.Save
 
         protected void MarkDirty() { Revision = checked(Revision + 1); IsDirty = true; }
 
+        private bool? _directCapture;
+
+        private bool CanCaptureDirectly()
+        {
+            // A nested DTO may have serialization callbacks of its own. Only skip the
+            // projection round trip for flat data. Unknown shapes keep the original path.
+            try
+            {
+                if (typeof(TData).BaseType != typeof(object) || !typeof(TData).IsSerializable ||
+                    ((Action)OnBeforeSave).Method?.DeclaringType != typeof(SaveableModel<TData>)) return false;
+                const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                var members = typeof(TData).GetFields(fields);
+                foreach (var field in members)
+                {
+                    var type = field.FieldType;
+                    // Preserve the codec's normalization of floating point and unsupported field types.
+                    var code = Type.GetTypeCode(type);
+                    if (code != TypeCode.String && code != TypeCode.Boolean &&
+                        (code < TypeCode.SByte || code > TypeCode.UInt64)) return false;
+                }
+                return members.Length != 0;
+            }
+            // An optional optimization must not make saving depend on reflection metadata on AOT.
+            catch (NotSupportedException) { return false; }
+            catch (MemberAccessException) { return false; }
+            catch (TypeLoadException) { return false; }
+        }
+
         ModelCapture ISnapshotSaveable.Capture(ISerializer serializer)
         {
             var revision = Revision;
             var live = Data;
+            // Edit deserializes the captured bytes into its own detached draft. The default
+            // hook has nothing to project, so avoid cloning and encoding the same DTO twice.
+            // Inspect the bound virtual method once, including overrides inherited via a base class.
+            if (serializer is JsonUtilitySerializer && live?.GetType() == typeof(TData) &&
+                !(live is ISerializationCallbackReceiver) && (_directCapture ??= CanCaptureDirectly()))
+            {
+                var json = serializer.Serialize(live);
+                if (Revision != revision) throw new InvalidOperationException("Model mutated during capture: " + SaveKey);
+                return new ModelCapture(this, revision, json);
+            }
             // Legacy projection hooks operate on a detached DTO. They must not publish events or mutate services.
             Data = serializer.Deserialize<TData>(serializer.Serialize(live)) ?? throw new InvalidOperationException("Cannot clone model data.");
             try

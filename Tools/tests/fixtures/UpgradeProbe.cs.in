@@ -1,0 +1,28 @@
+var reward = scope.Container.Resolve<Game.Features.Score.ScoreReward>();
+var owner = scope.Container.Resolve<HCGF.Core.Identity.IPlayerSession>().Current.Scope.OwnerId;
+Assert.AreEqual("account:local-test", owner);
+Assert.IsTrue(Storage.Restored);
+Assert.AreEqual(10, reward.Coins);
+Assert.IsTrue(reward.Claimed);
+var mirror = scope.Container.Resolve<HCGF.Template.Monetization.MonetizationModel>();
+var orders = scope.Container.Resolve<HCGF.Purchases.PurchaseService>();
+if (pass == 0)
+{
+    Assert.AreEqual(0, mirror.TotalPurchases);
+    HCGF.Core.OperationResult result = default;
+    yield return orders.PurchaseAsync("remove_ads").ToCoroutine(value => result = value);
+    Assert.AreEqual(HCGF.Core.OperationStatus.PendingRecovery, result.Status);
+    Assert.AreEqual("confirmation_unavailable", result.Reason);
+    Assert.IsNotEmpty(result.Receipt);
+}
+else
+{
+    Debug.Log("HCGF second boot ready");
+    orders.AcceptNewPurchases = false;
+    HCGF.Core.OperationResult result = default;
+    yield return orders.RecoverAsync().ToCoroutine(value => result = value);
+    Assert.IsTrue(result.Succeeded);
+    Debug.Log("HCGF idempotent recovery");
+}
+Assert.IsTrue(mirror.HasNoAds.CurrentValue);
+Assert.AreEqual(1, mirror.TotalPurchases);

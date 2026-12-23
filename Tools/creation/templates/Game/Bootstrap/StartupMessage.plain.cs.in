@@ -2,6 +2,9 @@ namespace Game.Bootstrap
 {
     public sealed class StartupMessage
     {
+        [UnityEngine.Scripting.Preserve]
+        public StartupMessage() { }
+
         public string Read() => "Framework ready";
     }
 }

@@ -78,7 +78,7 @@ Each `(scope, method, path, body, fault-id)` tuple triggers once and persists in
 ## Tests and Unity protocol verification
 
 - **Python suite (34 tests):** [test_protocol.py](test_protocol.py) (15 tests), [test_purchases.py](test_purchases.py) (9 tests), and [test_http_service.py](test_http_service.py) (10 subprocess HTTP + restart tests).
-- **Unity end-to-end runner:** `python3 Tools/verification/verify_cloud_protocol.py` ([verify_cloud_protocol.py](../verification/verify_cloud_protocol.py)) launches a temporary server with both test flags and runs `HCGF.Tests.ReferenceProtocolValidation.Run` over real `UnityWebRequest` on both isolated mini-game SDK projects.
+- **Unity end-to-end runner:** `python3 Tools/verification/verify_cloud_protocol.py` ([verify_cloud_protocol.py](../verification/verify_cloud_protocol.py)) launches a temporary server with both test flags and runs `HCGF.Tests.ReferenceProtocolValidation.Run` over real `UnityWebRequest` on both isolated mini-game SDK projects. Use `python3 Tools/verification/verify_cloud_protocol.py --desktop` without SDKs to test connection loss and recovery after import, fulfillment and authoritative spend commits in an isolated Samples copy.
 
 ## Rules
 

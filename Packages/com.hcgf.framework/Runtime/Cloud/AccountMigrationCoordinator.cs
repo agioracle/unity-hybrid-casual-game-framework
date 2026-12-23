@@ -47,15 +47,13 @@ namespace HCGF.Cloud
     {
         private const string Kind = "hcgf.account-migration";
         private const string RecordId = "binding";
-        private readonly SaveService _save;
+        private readonly IAccountSaveService _save;
         private readonly IPlayerSessionController _session;
-        private readonly ISaveSnapshotStore _store;
         private readonly IAccountMigrationTransport _transport;
-        private readonly string _integrityKey;
         private readonly ActiveAccountBinding _binding;
         private readonly IPurchaseHistoryGuard[] _historyGuards;
-        private SnapshotJournal _active => _binding.Journal;
         private PlayerSessionSnapshot _transition;
+        private string _pendingTarget;
         private bool _busy;
         private bool _stopping;
         [UnityEngine.Scripting.Preserve]
@@ -65,11 +63,15 @@ namespace HCGF.Cloud
         [UnityEngine.Scripting.Preserve]
         public AccountMigrationCoordinator(SaveService save, IPlayerSessionController session, ISaveSnapshotStore store,
             IAccountMigrationTransport transport, SaveSettings settings, ActiveAccountBinding binding, IEnumerable<IPurchaseHistoryGuard> historyGuards)
+            : this((IAccountSaveService)save, session, store, transport, settings, binding, historyGuards) { }
+        internal AccountMigrationCoordinator(IAccountSaveService save, IPlayerSessionController session, ISaveSnapshotStore store,
+            IAccountMigrationTransport transport, SaveSettings settings, ActiveAccountBinding binding, IEnumerable<IPurchaseHistoryGuard> historyGuards)
         {
             _historyGuards = (historyGuards ?? Array.Empty<IPurchaseHistoryGuard>()).ToArray();
             _save = save ?? throw new ArgumentNullException(nameof(save)); _session = session ?? throw new ArgumentNullException(nameof(session));
-            _store = store ?? throw new ArgumentNullException(nameof(store)); _transport = transport ?? throw new ArgumentNullException(nameof(transport));
-            _integrityKey = settings?.integritySalt ?? throw new ArgumentNullException(nameof(settings));
+            if (store == null) throw new ArgumentNullException(nameof(store));
+            _transport = transport ?? throw new ArgumentNullException(nameof(transport));
+            if (settings?.integritySalt == null) throw new ArgumentNullException(nameof(settings));
             _binding = binding ?? new ActiveAccountBinding(store, settings);
         }
         /// <summary>Call after local identity boot, before Save.LoadAll. The source freeze also prevents unsafe writes if Cloud is later removed.</summary>
@@ -85,14 +87,28 @@ namespace HCGF.Cloud
                 if (!guard.HistoryReadiness.IsReady) return new AccountMigrationResult(AccountMigrationStatus.Unavailable);
             var old = ReadRecord();
             if (old != null && old.phase != "Aborted") return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery, old.migrationId);
-            _save.SaveDirty(); var snapshot = _save.CommittedSnapshot;
+            try { _save.SaveDirty(); }
+            catch (Exception) { return new AccountMigrationResult(_save.RecoveryRequired ?
+                AccountMigrationStatus.PendingRecovery : AccountMigrationStatus.Unavailable); }
+            var snapshot = _save.CommittedSnapshot;
             if (snapshot.recovery.Exists(r => r.blocksReset) || !string.IsNullOrEmpty(snapshot.sync.pendingOperationId))
                 return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery);
-            if (_active == null) OpenActive(source.Scope);
+            if (source.Epoch != snapshot.epoch || snapshot.scopeId != source.Scope.StorageId ||
+                _session.Current.Generation != source.SessionGeneration ||
+                !target.Scope.IsValid || !target.Scope.OwnerId.StartsWith("account:", StringComparison.Ordinal) || target.Scope.OwnerId.Length <= 8)
+                return new AccountMigrationResult(AccountMigrationStatus.Unavailable);
+            try
+            {
+                _save.PrepareAccountScope(target.Scope, true);
+                _binding.Open(source.Scope);
+            }
+            catch (Exception) { return new AccountMigrationResult(AccountMigrationStatus.Unavailable); }
             var record = new AccountMigrationRecord { migrationId = Guid.NewGuid().ToString("N"), sourceOwner = source.Scope.OwnerId,
                 sourceScope = source.Scope.StorageId, sourceCommitId = snapshot.commitId, contentId = snapshot.syncContentId,
                 targetOwner = target.Scope.OwnerId, targetScope = target.Scope.StorageId, phase = "Prepared" };
-            if (!Persist(record)) return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery, record.migrationId);
+            var prepared = Persist(record);
+            if (prepared == SaveCommitStatus.NotCommitted) return new AccountMigrationResult(AccountMigrationStatus.Unavailable);
+            if (prepared != SaveCommitStatus.Committed) return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery, record.migrationId);
             _transition = _session.BeginTransition();
             return await ContinueAsync(source, target, AccountMigrationAction.Import, false, cancellationToken);
         }
@@ -101,10 +117,19 @@ namespace HCGF.Cloud
             AccountMigrationAction action = AccountMigrationAction.Query, bool keepRemote = false, CancellationToken cancellationToken = default)
         {
             if (_busy || _stopping || !_save.IsLoaded) return new AccountMigrationResult(AccountMigrationStatus.Unavailable);
+            if (_session.Current.Scope != sourceProof.Scope || _save.CommittedSnapshot?.epoch != sourceProof.Epoch)
+                return new AccountMigrationResult(AccountMigrationStatus.Unavailable);
+            // A prior migration must never finish an unrelated login or logout transition.
+            if (_session.Current.State == PlayerSessionState.Transitioning &&
+                (_transition.Generation != _session.Current.Generation || _transition.Scope != sourceProof.Scope))
+                return new AccountMigrationResult(AccountMigrationStatus.Unavailable);
             if (_save.RecoveryRequired)
             {
-                try { if (_save.RecoverCoordination(sourceProof.Scope).Status != SaveCommitStatus.Committed) return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery); }
+                if (_pendingTarget != null && _pendingTarget != target.Scope.StorageId)
+                    throw new InvalidOperationException("Migration retry targets a different account.");
+                try { if (_save.RecoverMigration(sourceProof.Scope).Status != SaveCommitStatus.Committed) return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery); }
                 catch (Exception) { return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery); }
+                _pendingTarget = null;
             }
             var record = ReadRecord();
             if (record == null) return new AccountMigrationResult(AccountMigrationStatus.Unavailable);
@@ -113,10 +138,11 @@ namespace HCGF.Cloud
                 _session.Current.Scope != source || source.StorageId != record.sourceScope)
                 throw new InvalidOperationException("Migration proofs do not belong to the captured source and target.");
             if (!Enum.IsDefined(typeof(AccountMigrationAction), action)) throw new ArgumentOutOfRangeException(nameof(action));
+            if (record.phase == "Aborted" && _session.Current.IsReady)
+                return new AccountMigrationResult(AccountMigrationStatus.GuestReady, record.migrationId);
             if (_session.Current.IsReady) _transition = _session.BeginTransition();
             else if (_session.Current.State != PlayerSessionState.Transitioning) return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery, record.migrationId);
-            else _transition = _session.Current;
-            if (_active == null) OpenActive(source);
+            _binding.Open(source);
             _busy = true;
             try
             {
@@ -126,14 +152,14 @@ namespace HCGF.Cloud
                 if (action == AccountMigrationAction.Abort || record.phase == "AbortRequested")
                 {
                     record.phase = "AbortRequested";
-                    if (!Persist(record)) return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery, record.migrationId);
+                    if (Persist(record) != SaveCommitStatus.Committed) return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery, record.migrationId);
                     action = AccountMigrationAction.Abort;
                 }
                 if (keepRemote && action == AccountMigrationAction.Import)
                 {
                     if (record.phase != "Conflict") throw new InvalidOperationException("KeepRemote requires an observed conflict.");
                     record.resolution = "keep_remote";
-                    if (!Persist(record)) return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery, record.migrationId);
+                    if (Persist(record) != SaveCommitStatus.Committed) return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery, record.migrationId);
                 }
                 var snapshot = _save.CommittedSnapshot;
                 if (snapshot.syncContentId != record.contentId) throw new InvalidOperationException("Frozen migration source content changed.");
@@ -148,9 +174,11 @@ namespace HCGF.Cloud
                     return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery, record.migrationId);
                 if (receipt?.status == "NotFound" && receipt.migrationId == record.migrationId)
                     return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery, record.migrationId);
-                ValidateReceipt(record, receipt);
+                try { ValidateReceipt(record, receipt); }
+                catch (InvalidOperationException) { return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery, record.migrationId); }
+                if (receipt.status == "Conflict") record.resolution = null;
                 record.receipt = receipt; record.phase = receipt.status;
-                if (!Persist(record)) return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery, record.migrationId);
+                if (Persist(record) != SaveCommitStatus.Committed) return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery, record.migrationId);
                 return record.phase == "Conflict" ? new AccountMigrationResult(AccountMigrationStatus.Conflict, record.migrationId) : TryFinish(record, source, target.Scope);
             }
             finally { _busy = false; }
@@ -175,25 +203,18 @@ namespace HCGF.Cloud
             _save.StageMigratedScope(target, remote.content.entries, remote.content.epoch, new SnapshotSyncMetadata {
                 remoteVersion = remote.version.ToString(CultureInfo.InvariantCulture), baseContentId = remote.contentId, acknowledgedContentId = remote.contentId },
                 new ProtectedSaveRecord { kind = Kind, id = record.migrationId, payload = JsonUtility.ToJson(record.receipt) });
-            if (_active.RecoveryRequired)
-            {
-                if (_active.PendingCommitId == null || _active.RecoverPending().Status != SaveCommitStatus.Committed)
-                    return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery, record.migrationId);
-            }
-            var candidate = _active.CreateCandidate();
-            candidate.recovery.RemoveAll(r => r.kind == Kind && r.id == RecordId);
-            candidate.recovery.Add(new ProtectedSaveRecord { kind = Kind, id = RecordId,
-                payload = JsonUtility.ToJson(new ActiveAccountRecord { owner = target.OwnerId, migrationId = record.migrationId }) });
-            var saved = _active.Commit(candidate);
+            var saved = _binding.CommitOwner(target, record.migrationId);
             if (saved.Status != SaveCommitStatus.Committed) return new AccountMigrationResult(AccountMigrationStatus.PendingRecovery, record.migrationId);
             _session.CompleteTransition(_transition, target, true); _save.RebindCurrentSession();
             return new AccountMigrationResult(AccountMigrationStatus.AccountReady, record.migrationId);
         }
-        private bool Persist(AccountMigrationRecord record)
+        private SaveCommitStatus Persist(AccountMigrationRecord record)
         {
             var scope = _session.Current.Scope;
-            return _save.CommitRecoveryRecord(scope, new ProtectedSaveRecord { kind = Kind, id = RecordId,
-                payload = JsonUtility.ToJson(record), blocksReset = record.phase != "Aborted", blocksWrites = record.phase != "Aborted" }).Status == SaveCommitStatus.Committed;
+            var status = _save.CommitMigration(scope, new ProtectedSaveRecord { kind = Kind, id = RecordId,
+                payload = JsonUtility.ToJson(record), blocksReset = record.phase != "Aborted", blocksWrites = record.phase != "Aborted" }).Status;
+            _pendingTarget = status == SaveCommitStatus.Indeterminate ? record.targetScope : null;
+            return status;
         }
         private AccountMigrationRecord ReadRecord()
         {
@@ -205,7 +226,6 @@ namespace HCGF.Cloud
                 throw new InvalidOperationException("Invalid migration recovery record.");
             return record;
         }
-        private void OpenActive(SaveScope guest) => _binding.Open(guest);
         private static void ValidateReceipt(AccountMigrationRecord record, AccountMigrationReceipt receipt)
         {
             if (receipt == null || receipt.migrationId != record.migrationId || receipt.sourceScope != record.sourceScope ||
@@ -215,6 +235,8 @@ namespace HCGF.Cloud
             if (receipt.status != "Aborted" && (receipt.remote == null || receipt.remote.scopeId != record.targetScope ||
                 !receipt.remote.exists || receipt.remote.version < 1 || receipt.remote.contentId != HttpCloudSaveTransport.Hash(receipt.remote.content)))
                 throw new InvalidOperationException("Migration target receipt is malformed.");
+            if (receipt.status == "Applied" && record.resolution != "keep_remote" && receipt.remote.contentId != record.contentId)
+                throw new InvalidOperationException("Import did not apply the frozen guest content.");
         }
     }
 }

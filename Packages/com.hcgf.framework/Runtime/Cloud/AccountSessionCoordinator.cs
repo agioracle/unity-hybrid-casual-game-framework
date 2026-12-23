@@ -29,7 +29,7 @@ namespace HCGF.Cloud
     /// <summary>Ordinary login/switch/logout. Guest asset import remains an explicit AccountMigrationCoordinator operation.</summary>
     public sealed class AccountSessionCoordinator
     {
-        private readonly SaveService _save;
+        private readonly IAccountSaveService _save;
         private readonly IPlayerSessionController _session;
         private readonly ActiveAccountBinding _binding;
         private readonly IAccountAuthenticator _authenticator;
@@ -42,6 +42,8 @@ namespace HCGF.Cloud
         private bool _busy, _stopping;
         [UnityEngine.Scripting.Preserve]
         public AccountSessionCoordinator(SaveService save, IPlayerSessionController session, ActiveAccountBinding binding, IAccountAuthenticator authenticator)
+            : this((IAccountSaveService)save, session, binding, authenticator) { }
+        internal AccountSessionCoordinator(IAccountSaveService save, IPlayerSessionController session, ActiveAccountBinding binding, IAccountAuthenticator authenticator)
         { _save = save ?? throw new ArgumentNullException(nameof(save)); _session = session ?? throw new ArgumentNullException(nameof(session));
           _binding = binding ?? throw new ArgumentNullException(nameof(binding)); _authenticator = authenticator ?? throw new ArgumentNullException(nameof(authenticator)); }
         public async UniTask<OperationResult> LoginAsync(CancellationToken cancellationToken = default)
@@ -77,14 +79,17 @@ namespace HCGF.Cloud
             try
             {
                 _save.SaveDirty();
-                _save.PrepareAccountScope(target); // No source mutation or owner publication before target validation succeeds.
-                _target = target; _pendingCredentials = account; _switchId = Guid.NewGuid().ToString("N");
+                _save.PrepareAccountScope(target, false); // No source mutation or owner publication before target validation succeeds.
+                var hadCredentials = _credentials != null && _session.IsCurrent(_credentialSession);
                 _transition = _session.BeginTransition(); // Fence all old callbacks before the active-owner write.
+                _target = target; _pendingCredentials = account; _switchId = Guid.NewGuid().ToString("N");
                 var result = _binding.CommitOwner(target, _switchId);
                 if (result.Status == SaveCommitStatus.NotCommitted)
                 {
                     _session.CompleteTransition(_transition, _transition.Scope, _transition.IsAuthenticated);
-                    _save.RebindCurrentSession(); _switchId = null; _pendingCredentials = null;
+                    _save.RebindCurrentSession();
+                    if (hadCredentials) _credentialSession = _session.Current;
+                    _switchId = null; _pendingCredentials = null;
                     return result.ToOperationResult();
                 }
                 if (result.Status != SaveCommitStatus.Committed) return new OperationResult(OperationStatus.PendingRecovery, "account_switch", _switchId);
@@ -97,7 +102,7 @@ namespace HCGF.Cloud
             if (_busy || _switchId == null || _stopping) return new OperationResult(OperationStatus.Unavailable, "no_pending_switch");
             try
             {
-                if (_binding.Journal.RecoveryRequired && _binding.Journal.RecoverPending().Status != SaveCommitStatus.Committed)
+                if (!_binding.RecoverOwner(_target, _switchId))
                     return new OperationResult(OperationStatus.PendingRecovery, "account_switch", _switchId);
                 return FinishSwitch();
             }

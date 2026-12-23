@@ -20,6 +20,12 @@ namespace HCGF.Core
         [Conditional("UNITY_EDITOR"), Conditional("DEVELOPMENT_BUILD"), Conditional("HCGF_LOG")]
         public static void Info(string tag, string message) => UnityEngine.Debug.Log($"[{tag}] {message}");
 
+        /// <summary>Editor and development players only. Disabling clears the in-memory window.</summary>
+        public static bool TimingsEnabled { get => OperationTiming.Enabled; set => OperationTiming.Enabled = value; }
+
+        /// <summary>Format bounded, payload-free operation timings on demand on the main thread.</summary>
+        public static string TimingReport() => OperationTiming.Report();
+
         public static void Warning(string tag, string message) => UnityEngine.Debug.LogWarning($"[{tag}] {message}");
 
         public static void Error(string tag, string message) => UnityEngine.Debug.LogError($"[{tag}] {message}");

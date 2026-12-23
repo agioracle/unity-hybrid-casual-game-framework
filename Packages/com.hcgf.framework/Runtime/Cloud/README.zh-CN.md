@@ -14,6 +14,10 @@
 
 当游戏需要实名/平台账号登录、账号切换、一次性游客进度导入或云端进度同步时安装 `HCGF.Cloud`。纯本地广告游戏无需安装这些安装器。
 
+**自定义装配。** 登录和迁移都需要 `IPlayerSessionController`。将实现 `IAccountSaveService` 的单例注册为 `ISaveService` 即可。两个安装器从游戏选用的同一实例获取账号能力，并共享一个绑定启动步骤。预建 `ActiveAccountBinding` 仅可省去登录对 `ISaveSnapshotStore` 和 `SaveSettings` 的依赖。迁移仍需两者。`ValidateModules` 仅读取注册声明。构建容器时，缺少账号能力、瞬态存档或额外注册指向不同实例都会被拒绝。
+
+游客导入前先检查来源、重置代次、未决交易和目标存档。目标有未同步进度时先登录该账号并对账，保留游客档。响应丢失后用原双方的凭证调用 `ContinueAsync` 查询同一迁移。冲突时显式选择保留远端或中止。
+
 ## 配置与安装
 
 在 `ConfigureGame` 中于 Session 和 Save 之后按需安装：
@@ -78,6 +82,7 @@ public sealed class CloudSyncHelper
 
 ## 规则
 
+- 迁移准备写入被明确拒绝时，游客仍可写入。准备完成后，使用原游客和目标账号恢复。只有发生冲突且明确选择 `keepRemote` 后，才允许采用不同的远端内容。若导入期间目标出现本地改动或更新的云版本，保留双方存档，核对目标进度后继续原迁移，禁止重新导入。
 - 保留 `account:` 与 `guest:` 前缀供 `SaveScope.OwnerId` 使用；切勿将短期平台登录码用作归属 ID。
 - 每次重启后必须先以新鲜凭证调用 `LoginAsync`，再调用 `CaptureRequest()`；`ActiveAccountBinding` 仅恢复离线归属，不恢复令牌或认证态。
 - 切勿将访问令牌写入存档、URL 或日志；`HttpCloudSaveTransport` 与 `HttpAccountMigrationTransport` 仅通过 HTTPS 的 `Authorization: Bearer` 头发送令牌。

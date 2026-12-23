@@ -50,6 +50,11 @@ class GameCreationTests(unittest.TestCase):
         view = (game / 'Features/Startup/Scripts/StartupView.cs').read_text()
         self.assertRegex(view, r'\[UnityEngine\.Scripting\.Preserve\]\s+public StartupPresenter\(\)')
 
+    def test_no_config_preserves_injected_startup_message(self):
+        generate(self.source, project_plan('com.test.startup', config='none'))
+        message = (self.source / 'Assets/Game/Bootstrap/StartupMessage.cs').read_text()
+        self.assertRegex(message, r'\[UnityEngine\.Scripting\.Preserve\]\s+public StartupMessage\(\)')
+
     def test_new_games_are_independent_and_launch_the_selected_game(self):
         salts = []
         for folder in (self.source, self.output):

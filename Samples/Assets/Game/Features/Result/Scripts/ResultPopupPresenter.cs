@@ -34,6 +34,12 @@ namespace Game.Features.Result
         private readonly AsyncCommandQueue _presentationQueue = new AsyncCommandQueue();
 
         private LevelOutcomeArgs _args;
+        private bool _continuing;
+        private bool _superseded;
+        private readonly IResultDecisions _decisions;
+        private Func<bool, ResultDecision> _decide;
+        private ResultAction _entry;
+        private bool _entryUsed;
 
         [UnityEngine.Scripting.Preserve]
         public ResultPopupPresenter(
@@ -48,7 +54,23 @@ namespace Game.Features.Result
             IFlyingRewardService flying,
             IToastService toast,
             IGameFlowNavigator navigator)
+            : this(bus, rewards, monetization, progression, loc, audio, haptics, recorder, flying, toast, navigator, null) { }
+
+        [UnityEngine.Scripting.Preserve]
+        public ResultPopupPresenter(
+            IEventBus bus,
+            IResultRewardService rewards,
+            IMonetizationService monetization,
+            IPlayerProgression progression,
+            ILocalizationService loc,
+            IAudioService audio,
+            IHapticsService haptics,
+            IGameRecorderService recorder,
+            IFlyingRewardService flying,
+            IToastService toast,
+            IGameFlowNavigator navigator, IResultDecisions decisions)
         {
+            _decisions = decisions;
             _bus = bus;
             _rewards = rewards;
             _monetization = monetization;
@@ -66,7 +88,7 @@ namespace Game.Features.Result
 
         protected override void OnBind()
         {
-            View.ClaimX3AdButton.OnClickAsObservable().Subscribe(_ => ClaimBonusAdAsync().Forget()).AddTo(Bindings);
+            View.ClaimX3AdButton.OnClickAsObservable().Subscribe(_ => ChooseEntryAsync().Forget()).AddTo(Bindings);
             if (View.ShareVideoButton != null)
             {
                 View.ShareVideoButton.OnClickAsObservable().Subscribe(_ => ShareVideoAsync().Forget()).AddTo(Bindings);
@@ -77,33 +99,51 @@ namespace Game.Features.Result
         protected override UniTask OnOpenAsync(LevelOutcomeArgs args, CancellationToken cancellationToken)
         {
             _args = args;
-            AdBonusMultiplier = _rewards.AdMultiplier;
+            _continuing = false;
+            _superseded = false;
+            _entryUsed = false;
+            _decide = _decisions?.ForResult(args);
+            // A later settlement can replace the model while this result is still visible.
+            _bus.Subscribe<LevelFinishedEvent>(_ =>
+            {
+                _superseded = true;
+                View.ClaimX3AdButton.interactable = false;
+                if (View.ShareVideoButton != null) View.ShareVideoButton.interactable = false;
+            }).AddTo(OpenBindings);
+            View.ContinueButton.interactable = true;
             void RefreshClaims()
             {
-                var earned = _rewards.HasAdReward(args.OutcomeId);
-                View.ClaimX3AdButton.interactable = !earned;
-                if (earned) View.RewardText.text = _loc.Format("result.reward_mult", args.BaseCoins * AdBonusMultiplier, AdBonusMultiplier);
-                if (View.ShareVideoButton == null) return;
-                var shared = _rewards.HasShareReward(args.OutcomeId);
-                View.ShareVideoButton.interactable = !shared;
-                if (shared) SetButtonText(View.ShareVideoButton, _loc.Get("result.shared"));
+                // A recovery notification may concern another operation. Only reflect confirmed claims.
+                if (_superseded || _continuing || OpenToken.IsCancellationRequested) return;
+                if (_rewards.HasAdReward(args.OutcomeId)) ShowConfirmedReward();
+                if (View.ShareVideoButton != null && _rewards.HasShareReward(args.OutcomeId))
+                {
+                    View.ShareVideoButton.interactable = false;
+                    SetButtonText(View.ShareVideoButton, _loc.Get("result.shared"));
+                }
             }
             _bus.Subscribe<LocalSaveRecoveredEvent>(_ => RefreshClaims()).AddTo(OpenBindings);
             _bus.Subscribe<RewardedAdCompletedEvent>(e =>
             {
                 if (e.Placement == "result_x3" && _rewards.HasAdReward(args.OutcomeId)) RefreshClaims();
             }).AddTo(OpenBindings);
-            var mult = AdBonusMultiplier;
 
             View.OutcomeText.text = args.Won ? _loc.Get("result.victory") : _loc.Get("result.defeat");
             View.RewardText.text = args.Won ? _loc.Format("result.reward_win", args.BaseCoins) : _loc.Get("result.reward_lose");
-            SetButtonText(View.ClaimX3AdButton, _loc.Format("result.watch_ad_mult", mult));
             SetButtonText(View.ContinueButton, _loc.Get("result.continue"));
-            var ready = args.Won && _monetization.IsRewardedReady("result_x3");
-            View.ClaimX3AdButton.gameObject.SetActive(ready);
-            if (args.Won && !ready && !_rewards.HasAdReward(args.OutcomeId))
-                WaitForAdAsync(OpenToken).Forget();
-            View.ClaimX3AdButton.interactable = !_rewards.HasAdReward(args.OutcomeId);
+            if (_rewards.HasAdReward(args.OutcomeId))
+            {
+                _entry = ResultAction.Skip;
+                View.ClaimX3AdButton.gameObject.SetActive(false);
+            }
+            else
+            {
+                AdBonusMultiplier = _rewards.AdMultiplier;
+                ShowOffer();
+                if (RefreshEntry() && !_rewards.HasAdReward(args.OutcomeId))
+                    WaitForAdAsync(OpenToken).Forget();
+                View.ClaimX3AdButton.interactable = !_rewards.HasAdReward(args.OutcomeId);
+            }
 
             if (View.ShareVideoButton != null)
             {
@@ -124,6 +164,7 @@ namespace Game.Features.Result
 
         protected override UniTask OnCloseAsync(CancellationToken cancellationToken)
         {
+            _decide = null;
             _presentationQueue.Cancel();
             return UniTask.CompletedTask;
         }
@@ -160,34 +201,89 @@ namespace Game.Features.Result
             }
         }
 
+        private void ShowOffer()
+        {
+            if (AdBonusMultiplier < 2 || _args.BaseCoins > long.MaxValue / AdBonusMultiplier) return;
+            var total = _args.BaseCoins * AdBonusMultiplier;
+            SetButtonText(View.ClaimX3AdButton, _loc.Format("result.watch_ad_mult", AdBonusMultiplier) + " (" + total + ")");
+        }
+
+        private void ShowConfirmedReward()
+        {
+            View.ClaimX3AdButton.interactable = false;
+            var rate = (_rewards as IClaimedResultMultiplier)?.GetClaimedMultiplier(_args);
+            View.RewardText.text = rate is int multiplier && multiplier >= 2 &&
+                _args.BaseCoins > 0 && _args.BaseCoins <= long.MaxValue / multiplier
+                ? _loc.Format("result.reward_mult", _args.BaseCoins * multiplier, multiplier)
+                : _loc.Get("result.ad_claimed");
+        }
+
+        private bool RefreshEntry()
+        {
+            var token = OpenToken;
+            var decision = _decide?.Invoke(false);
+            if (token.IsCancellationRequested) return false;
+            _entry = decision?.Action ?? (_args.Won && _monetization.IsRewardedReady("result_x3")
+                ? ResultAction.RewardEntry : ResultAction.Skip);
+            if (_entry == ResultAction.OfferEntry)
+                SetButtonText(View.ClaimX3AdButton, _loc.Get("home.shop"));
+            View.ClaimX3AdButton.gameObject.SetActive(_entry != ResultAction.Skip);
+            return _args.Won && _entry == ResultAction.Skip &&
+                (!decision.HasValue || decision.Value.Reason == "reward_not_ready");
+        }
+
         private async UniTask WaitForAdAsync(CancellationToken ct)
         {
             while (!await UniTask.Delay(500, ignoreTimeScale: true, cancellationToken: ct).SuppressCancellationThrow())
             {
-                if (!_monetization.IsRewardedReady("result_x3")) continue;
-                View.ClaimX3AdButton.gameObject.SetActive(true);
-                return;
+                if (_continuing || _superseded || !RefreshEntry()) return;
             }
         }
 
-        private async UniTaskVoid ClaimBonusAdAsync()
+        private async UniTaskVoid ChooseEntryAsync()
         {
-            if (AdBonusMultiplier != _rewards.AdMultiplier)
+            var token = OpenToken;
+            if (_continuing || _superseded || token.IsCancellationRequested ||
+                _entry == ResultAction.Skip || !View.ClaimX3AdButton.interactable) return;
+            // An explicit choice (including a refusal) consumes the opportunity for a forced ad.
+            _entryUsed = true;
+            View.ClaimX3AdButton.interactable = false;
+            var decision = _decide?.Invoke(false);
+            if (token.IsCancellationRequested || _superseded || _continuing) return;
+            if (decision.HasValue && decision.Value.Action != _entry)
             {
-                AdBonusMultiplier = _rewards.AdMultiplier;
-                SetButtonText(View.ClaimX3AdButton, _loc.Format("result.watch_ad_mult", AdBonusMultiplier));
+                View.ClaimX3AdButton.gameObject.SetActive(false);
+                return;
+            }
+            if (_entry == ResultAction.OfferEntry)
+            {
+                try { await _navigator.OpenShopAsync(token); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                catch (Exception error)
+                {
+                    Log.Warning("Result", "Shop unavailable: " + error.GetType().Name);
+                }
+                return;
+            }
+            var currentMultiplier = _rewards.AdMultiplier;
+            if (token.IsCancellationRequested || _superseded || _continuing) return;
+            if (AdBonusMultiplier != currentMultiplier)
+            {
+                AdBonusMultiplier = currentMultiplier;
+                ShowOffer();
+                View.ClaimX3AdButton.interactable = true;
                 return; // The player must accept the updated offer before dispatch.
             }
-            View.ClaimX3AdButton.interactable = false;
-            var mult = AdBonusMultiplier;
-            var token = OpenToken;
-            var claimed = await _rewards.ClaimAdAsync(_args.OutcomeId, token);
-            if (token.IsCancellationRequested) return;
+            var claimed = _rewards is IResultAdConfirmation confirmation
+                ? await confirmation.ConfirmAdAsync(_args.OutcomeId, AdBonusMultiplier, token)
+                : await _rewards.ClaimAdAsync(_args.OutcomeId, token);
+            // Settlement belongs to the original outcome. Only a still-current popup may react.
+            if (token.IsCancellationRequested || _superseded || _continuing) return;
             if (claimed.Succeeded)
             {
                 _haptics.Play(HapticStyle.Success);
                 _audio.PlaySfx("Audio/Sfx/reward", 0.8f);
-                View.RewardText.text = _loc.Format("result.reward_mult", _args.BaseCoins * mult, mult);
+                ShowConfirmedReward();
             }
             else if (claimed.Status != OperationStatus.Cancelled)
             {
@@ -200,11 +296,12 @@ namespace Game.Features.Result
 
         private async UniTaskVoid ShareVideoAsync()
         {
-            if (_rewards.HasShareReward(_args.OutcomeId) || View.ShareVideoButton == null) return;
+            if (_superseded || _continuing || View.ShareVideoButton == null || !View.ShareVideoButton.interactable ||
+                _rewards.HasShareReward(_args.OutcomeId)) return;
             View.ShareVideoButton.interactable = false;
             var token = OpenToken;
             var result = await _rewards.ShareAsync(_args.OutcomeId, _loc.Get("result.share_title"), token);
-            if (token.IsCancellationRequested) return;
+            if (token.IsCancellationRequested || _superseded || _continuing) return;
             if (result.Succeeded)
             {
                 _haptics.Play(HapticStyle.Success);
@@ -223,7 +320,21 @@ namespace Game.Features.Result
         private async UniTask ContinueToHomeAsync()
         {
             var token = OpenToken;
-            await _monetization.TryShowInterstitialAsync("post_level", token);
+            if (_continuing || token.IsCancellationRequested) return;
+            // A second click must not treat a busy ad slot as permission to leave early.
+            _continuing = true;
+            View.ContinueButton.interactable = false;
+            try
+            {
+                if (!_superseded && !_entryUsed && (_decide == null || _decide(true).Action == ResultAction.Interstitial)
+                    && !token.IsCancellationRequested)
+                    await _monetization.TryShowInterstitialAsync("post_level", token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+            catch (Exception error)
+            {
+                Log.Warning("Result", "Skipping unavailable interstitial: " + error.GetType().Name);
+            }
             if (!token.IsCancellationRequested) await _navigator.GoHomeAsync();
         }
 

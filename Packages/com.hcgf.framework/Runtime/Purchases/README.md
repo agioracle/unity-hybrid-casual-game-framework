@@ -14,6 +14,10 @@ Crash-recoverable, single-owner in-app purchase processor (`HCGF.Core.IPurchaseS
 
 Install `HCGF.Purchases` for any game that sells consumables or permanent entitlements. Ad-only games omit this module.
 
+Keep channel readiness, catalog and storage budget callbacks read-only. The service rejects nested orders during synchronous checks and rechecks the session and save epoch before writing a new intent. Ask the player to confirm again after a reset. `RecoverAsync` can still join an active transaction for the same owner and recovery remains available during a sales stop.
+
+Recheck the original session after historical catalog lookup and before fulfillment. A recovery pass confirms each transaction at most once, even when the pending list repeats a ledger entry. A later pass can retry a lost confirmation.
+
 ## Setup
 
 1. Install Session, Save, and [`AccountSessionInstaller`](../Cloud/README.md).
@@ -33,6 +37,7 @@ Install `HCGF.Purchases` for any game that sells consumables or permanent entitl
 | `PurchaseService` | Implements `HCGF.Core.IPurchaseService` (`PurchaseAsync`, `RecoverAsync`, `AcceptNewPurchases`) and `IPurchaseReadiness` (`NewPurchaseReadiness`, `RecoveryReadiness`). |
 | `OperationResult` / `OperationStatus` | Defined in `HCGF.Core`: `Completed`, `Rejected`, `PendingRecovery`, `Unavailable`, `Cancelled`, plus `Reason` and `Receipt`. |
 | `IPurchaseCatalog` / `IPurchaseStorageBudget` | Maps product IDs to `PurchaseProduct` (`FindCurrent`, `FindHistorical`). Optional `IPurchaseStorageBudget` overrides the default 64 KiB per-attempt snapshot reservation. |
+| `ISaveCapacity` | Optional. Default-budget sales consult `RemainingBytes` for readiness. Unknown capacity and custom product budgets rely on the actual commit. Dispatch requires a committed intent with its reservation. Recovery bypasses the estimate. |
 | `IPurchaseChannel` / `IPurchaseVerifier` | Store dispatch, attempt/pending queries, confirmation (`ConfirmAsync`), and trusted verification (`VerifyAsync`) returning `VerifiedPurchase`. |
 | `IPurchaseFulfillmentPlanner` | Synchronous detached `SaveBatch` edits: `PrepareLocal` for local products, `PrepareAuthoritativeMirror` for server-authoritative snapshots. |
 | `IPurchaseAuthority` / `PurchaseAuthorityReceipt` | Server-side atomic owner binding, deduplication, and grant returning a versioned mirror (`revision`, `snapshot`). |
@@ -71,6 +76,7 @@ public sealed class ShopPurchaseHelper
 
 ## Rules
 
+- Recover each attempt under its original owner, store and environment. A pending item cannot replace a saved receipt before verification. If a grant notification changes the session, return to the original account and run `RecoverAsync` to finish confirmation.
 - Persist the `Dispatching` intent and storage reservation before calling `IPurchaseChannel.DispatchAsync`; insufficient snapshot space returns `Unavailable` (`purchase_capacity`) before any store call.
 - Commit reward, entitlement, and transaction ledger (`hcgf.purchase.transaction`) in one `SaveBatch` before calling `IPurchaseChannel.ConfirmAsync`. Inside `PrepareLocal` and `PrepareAuthoritativeMirror`, only edit the detached `SaveBatch`—never perform I/O, fire events, or confirm with the store.
 - Treat `OperationStatus.PendingRecovery` as unresolved. Recover under the original authenticated owner with `RecoverAsync` instead of repeating `PurchaseAsync`. Canceling a UI `CancellationToken` returns `PendingRecovery` (`ui_wait_cancelled`) while the service finishes the owned operation.

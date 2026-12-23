@@ -11,6 +11,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from verification.architecture.core_inventory import classify
 from verification.common.reports import evidence_root
 from verification.common.unity import ROOT, UNITY
 
@@ -75,7 +76,7 @@ def main():
     try:
         refs = list(runtime.glob('*.dll')) + [roslyn / 'Microsoft.CodeAnalysis.dll', roslyn / 'Microsoft.CodeAnalysis.CSharp.dll']
         exe = evidence / 'ContractCheck.dll'
-        compile_args = ['-nologo', '-target:exe', '-out:' + str(exe)] + ['-r:' + str(p) for p in refs] + [str(ROOT / 'Tools/verification/contracts/ContractCheck.cs')]
+        compile_args = ['-nologo', '-target:exe', '-out:' + str(exe)] + ['-r:' + str(p) for p in refs] + [str(BASELINE.parent / f) for f in ('ContractCheck.cs', 'CoreInventory.cs')]
         rsp = evidence / 'compiler.rsp'; rsp.write_text('\n'.join('"' + x + '"' for x in compile_args) + '\n')
         subprocess.run([str(dotnet), str(roslyn / 'csc.dll'), '@' + str(rsp)], check=True)
         (evidence / 'ContractCheck.runtimeconfig.json').write_text(json.dumps({'runtimeOptions': {'tfm': 'net6.0', 'framework': {'name': 'Microsoft.NETCore.App', 'version': '6.0.21'}}}))
@@ -116,6 +117,7 @@ def main():
         if completed.returncode not in (0, 1): raise ValueError('Semantic analysis could not execute')
         result = json.loads((evidence / 'semantic.json').read_text())
         current = set(result.pop('api'))
+        result['coreTypes'] = classify(evidence / 'core-inventory.json', current)
         if result['status'] != 'Passed':
             (evidence / 'report.json').write_text(json.dumps(result, indent=2) + '\n')
             print(json.dumps(result, indent=2)); print('Evidence:', evidence)
@@ -127,7 +129,11 @@ def main():
         baseline = {x for x in json.loads(BASELINE.read_text())['api'] if x.split('|', 1)[0] in assemblies}
         removed, new_required = compare_api(baseline, current)
         result.update(status='Failed' if removed or new_required else 'Passed', removed=removed, newRequired=new_required,
-            candidateBaseline=hashlib.sha256(BASELINE.read_bytes()).hexdigest(), apiCount=len(current), project=str(project), checker=hashlib.sha256((ROOT/'Tools/verification/contracts/ContractCheck.cs').read_bytes()).hexdigest(),
+            candidateBaseline=hashlib.sha256(BASELINE.read_bytes()).hexdigest(), apiCount=len(current), baselineCount=len(baseline),
+            apiSha256=hashlib.sha256('\n'.join(sorted(current)).encode()).hexdigest(), project=str(project), checker=hashlib.sha256((ROOT/'Tools/verification/contracts/ContractCheck.cs').read_bytes()).hexdigest(),
+            checkedAssemblies=sorted(assemblies),
+            inventoryChecker=hashlib.sha256((ROOT/'Tools/verification/contracts/CoreInventory.cs').read_bytes()).hexdigest(),
+            classification=hashlib.sha256((ROOT/'Tools/verification/architecture/core_inventory.py').read_bytes()).hexdigest(),
             runner=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
         (evidence / 'report.json').write_text(json.dumps(result, indent=2) + '\n')
         print(json.dumps(result, indent=2)); print('Evidence:', evidence)

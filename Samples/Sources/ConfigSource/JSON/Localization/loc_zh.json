@@ -1,6 +1,7 @@
 {
   "entries": [
     {"key": "operation.pending", "value": "结果正在确认，请稍后恢复；不要重复操作。"},
+    {"key": "shop.no_ads_unknown", "value": "移除广告（状态未知）"},
     {"key": "operation.unavailable", "value": "此功能暂不可用，请稍后再试。"},
     { "key": "home.stage", "value": "第 {0} 关  (连胜 {1})" },
     { "key": "home.play", "value": "开始闯关 (5 体力)" },
@@ -34,6 +35,7 @@
     { "key": "result.reward_lose", "value": "强化攻击力后再战!" },
     { "key": "result.reward_x3", "value": "+{0} 金币 (三倍奖励!)" },
     { "key": "result.reward_mult", "value": "+{0} 金币 ({1}倍奖励!)" },
+    { "key": "result.ad_claimed", "value": "广告奖励已领取" },
     { "key": "result.watch_ad_x3", "value": "看广告领三倍奖励" },
     { "key": "result.watch_ad_mult", "value": "看广告领 {0} 倍奖励" },
     { "key": "result.share_video", "value": "分享录屏 (+{0} 金币)" },

@@ -1,0 +1,24 @@
+using HCGF.Core.Modules;
+using VContainer;
+using VContainer.Unity;
+
+namespace HCGF.Template.Score
+{
+    public sealed class RunScore
+    {
+        public int Value { get; private set; }
+        [UnityEngine.Scripting.Preserve]
+        public RunScore() { }
+        public void Add(int amount) => Value = checked(Value + amount);
+        public void Reset() => Value = 0;
+    }
+
+    public sealed class ScoreInstaller : IInstaller
+    {
+        public void Install(IContainerBuilder builder)
+        {
+            builder.RegisterModule("test.score", new[] { typeof(RunScore) });
+            builder.Register<RunScore>(Lifetime.Singleton);
+        }
+    }
+}

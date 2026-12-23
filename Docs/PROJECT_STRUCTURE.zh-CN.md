@@ -74,7 +74,7 @@ Packages/com.hcgf.framework  HCGF.* 运行时程序集
 3. 仅当出现第二个使用方时，再将复用组件提取到 `Assets/Game/Shared/`。
 4. 在 Build Settings 中只启用 `Assets/Game/Scenes/Boot.unity`（仅保留相机与 `GameLifetimeScope`），玩法场景统一通过 `ISceneService` 加载。
 5. 导入后的美术资源放入 `Assets/Game/Art/`，导出的运行时表放入 `Assets/Game/Data/`；美术原稿放在 `Sources/ArtSource/`，配置表与翻译源文件放在 `Sources/ConfigSource/`，均位于 `Assets/` 之外。
-6. 测试放在 `Assets/Game/Tests/Editor/`（EditMode）和 `Assets/Game/Tests/PlayMode/`（PlayMode）。完整的多功能目录结构可参考 [Samples/Assets/Game/README.zh-CN.md](../Samples/Assets/Game/README.zh-CN.md)。
+6. 测试放在 `Assets/Game/Tests/Editor/`（EditMode）和 `Assets/Game/Tests/PlayMode/`（PlayMode）。完整的多功能目录结构可参考 `Samples/Assets/Game/README.zh-CN.md`。
 
 ## 5. 工具边界
 

@@ -4,7 +4,7 @@
 
 Get from a clean HCGF checkout to a working game, verify a live data edit, run the generated PlayMode test, and sync a platform project. Written for Unity developers new to HCGF and coding agents initializing a game.
 
-To explore a complete reference game without creating a project, open [Samples](../Samples/README.md) directly in Unity **2022.3.62f3** and leave the framework root uninitialized.
+To explore a complete reference game without creating a project, open `Samples/README.md` directly in Unity **2022.3.62f3** and leave the framework root uninitialized.
 
 ## Key terms
 

@@ -88,6 +88,7 @@ python3 Tools/sync_profiles.py --add WeChat
 python3 Tools/sync_profiles.py
 
 # 5. Preview or create an upgraded IAA -> Hybrid copy (run from clean framework root of matching generator version)
+python3 Tools/upgrade_game.py ../MyAdGame --compatibility --cloud
 python3 Tools/upgrade_game.py ../MyAdGame --cloud
 python3 Tools/upgrade_game.py ../MyAdGame --cloud --output ../MyHybridGame
 ```
@@ -105,7 +106,12 @@ node Tools/tests/test_minigame_storage_bridge.js
 
 # Isolated Unity checks (evidence written to IsolatedProjects/VerificationLogs/)
 python3 Tools/verification/verify_sample.py
+# On an idle Mac with a trusted, separate baseline. Exit 2 requires reviewing the measurements.
+python3 Tools/verification/verify_performance.py --baseline /path/to/pre-change-framework
+python3 Tools/verification/verify_cloud_protocol.py --desktop  # Disposable Samples copy with loopback HTTP and SQLite
 python3 Tools/verification/verify_creation.py --case host --case standard
+python3 Tools/verification/verify_creation.py --case authors --case score  # Test-only kits and save retention in disposable copies
+python3 Tools/verification/verify_creation.py --release-zip /path/to/candidate.zip --case onboarding --case upgrade
 python3 Tools/verification/verify_four_platforms.py --release-zip /path/to/candidate.zip
 python3 Tools/verification/verify_combinations.py --list
 python3 Tools/verification/verify_contracts.py --project <compiled-isolated-project>
@@ -124,6 +130,7 @@ python3 Tools/verification/verify_contracts.py --project <compiled-isolated-proj
 | `HCGF005` | Never `await ChangeStateAsync` inside state `EnterAsync`/`ExitAsync` | Call `DeferStateChange<TState>(ct)` inside lifecycle hooks to avoid queue self-deadlock |
 | `HCGF006` | Never use legacy `IIapService` callbacks for real ownership | Use `IPurchaseService` (`PurchaseAsync`, `RecoverAsync`) with verified fulfillment and durable ledger |
 | `HCGF007` | Never open `Presenter<TView, TArgs>` without arguments | Call `IUIService.OpenAsync<TPresenter, TArgs>(args, ct)` matching the presenter's generic signature |
+| `HCGF008` | No direct references to a peer feature’s implementation in or across checked game assemblies or upward references from Game.Core | Put shared contracts in `Game.Core`, connect features in Bootstrap and use committed events for notifications |
 
 Additional implementation conventions:
 - **Composition & DI:** Override `ConfigureGame` (leave `Configure` sealed) and register exactly one `IGameEntry`. Use `MinimalFrameworkLifetimeScope` only for physically trimmed builds (supplying all required boot steps including `SafeAreaBootStep` and removing preset consumers). Keep `IContainerBuilder`/`IObjectResolver` inside composition roots and installers; inject explicit factories for deferred creation.
@@ -137,6 +144,7 @@ Additional implementation conventions:
 
 - **Config pipeline:** Use a single config format per project (`json` or `excel`) under `Sources/ConfigSource/`. Read tables via `IConfigService.Get<T>()` after config boot. Extend generated partial classes outside `Generated/`; never hand-edit generated C#, runtime table JSON, or `ConfigManifest` YAML. Always re-export and check with `export_configs.py --check --bindings`.
 - **Scoped saves & atomic batches:** Register every `SaveableModel<TData>` with `RegisterSaveable<T>()`, a unique non-empty `SaveKey`, and a `JsonUtility`-compatible serializable DTO (no dictionaries, nested lists/arrays, `decimal`, `DateTime`, or property-only fields unless a custom `ISerializer` is registered). Expose read-only R3 projections. Use `Mutate` for single-model updates and `ISaveService.BeginBatch()` → `batch.Edit(model)` → `Commit(batch)` with a stable claim ID for linked costs, claims, quest progress, and rewards. Never grant required rewards in event listeners or call legacy `Load`/`Save`/`Reset` on registered models.
+- **Save adapters:** Keep `ISaveService` compatible. Probe `ISaveCapacity` and `IDeferredLocalCommit` on the selected save. Login and guest import require the same singleton to implement `IAccountSaveService`. Use the `online` and `hybrid` combinations to verify replacement without friend access.
 - **Recovery & snapshots:** Treat `SaveCommitStatus.Indeterminate` and `OperationStatus.PendingRecovery` as unresolved: keep receipts, block duplicate dispatch, and recover under the original owner. Never infer payment or grant success from cached memory/storage. Preserve A/B snapshot generations, unknown module records, migration markers, and reset epochs.
 - **Identity, cloud & commerce:** Keep App, WeChat, and Douyin identities independent. Native IAA supports guest sessions; IAP and cloud sync require account ownership and reconciliation. Set `SyncEligible = false` on commercial/entitlement mirrors, change reset/sync policies only via explicit schema migration, and never silently overwrite local or remote data on cloud CAS conflicts. Check runtime readiness separately from module metadata; keep `IPurchaseHistoryGuard`, transaction IDs, and pending order recovery active even during a sales stop; persist rejections before advancing recovery; closing UI must never drop an observed ad reward or owned purchase.
 - **Release gates:** Mock/development adapters must never approve production sales. Before release, verify a unique save integrity salt, production providers, non-local HTTPS CDN (when using Host/Web YooAsset), `HCGF → Validate Mini-Game Assets` (textures Read/Write off, ≤ 2048 px and ≤ 1024 px preferred for mini-games; audio > 2 s compressed), and single-threaded WebGL with `ExplicitlyThrownExceptionsOnly`.

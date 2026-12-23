@@ -31,7 +31,10 @@ builder.RegisterSaveable<PlayerProgressModel>();
 | Type | Purpose |
 |---|---|
 | `SaveableModel<TData>` | Base class for persistent models. Override `SaveKey`, optional `ModuleId` (`"game"`), `SchemaVersion` (`1`), `ResetPolicy` (`Preserve`), `SyncEligible` (`true`), `Validate`, `Migrate`, `OnLoaded`, `OnBeforeSave`. |
-| `ISaveService` / `SaveService` | Loads, saves, and coordinates snapshots (`LoadAll`, `SaveDirty`, `SaveAll`, `BeginBatch`, `Commit`, `RecoverPending`, `ResetProgress`, `DeferLocalCommit`, `CommittedSnapshot`). |
+| `ISaveService` / `SaveService` | Loads, saves, and coordinates snapshots (`LoadAll`, `SaveDirty`, `SaveAll`, `BeginBatch`, `Commit`, `RecoverPending`, `ResetProgress`, `CommittedSnapshot`). |
+| `ISaveCapacity` | Optional remaining byte estimate after reservations. |
+| `IDeferredLocalCommit` | Optional. `DeferLocalCommit` captures ownership before dispatch and permits settlement during drain. |
+| `IAccountSaveService` | Required for login or migration. Extends `ISaveService` with target validation, migration records and recovery, staging and session rebinding. |
 | `SaveBatch` | Synchronous detached draft for atomic multi-model edits (`Edit<T>`, `NotifyAfterCommit`). |
 | `SaveCommitResult` | Outcome of a commit: `Status` (`Committed`, `NotCommitted`, `Indeterminate`), `CommitId`, `CapacityExceeded`, and `ToOperationResult()`. |
 | `SnapshotJournal` | Two-slot A/B storage journal (`hcgf.snapshot.<storageId>.0` / `.1`) with HMAC signing and `reservationBytes` capacity checks. |

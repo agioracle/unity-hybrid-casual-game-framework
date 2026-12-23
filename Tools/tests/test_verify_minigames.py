@@ -187,7 +187,14 @@ snapshot_kib=64 backend=memory samples=100 p50_ms=1.002 p95_ms=2.000 p99_ms=3.00
             p.write_text(f'<test-run result="Passed" total="{total}" passed="{passed}" failed="{failed}" skipped="{skipped}"/>')
             self.assertEqual('Failed',v.test_result(p,code)['status'])
         p.write_text('<test-run result="Passed" total="2" passed="2" failed="0" skipped="0"/>')
-        self.assertEqual('Passed',v.test_result(p,0)['status'])
+        self.assertEqual('Failed',v.test_result(p,0)['status'])
+        good = '<test-case fullname="Tests.Probe.First" result="Passed"/>'
+        second = good.replace('First', 'Second')
+        for other in ('', good, second.replace('Passed', 'Skipped'), second.replace('Passed', 'Failed'), second):
+            with self.subTest(other=other):
+                p.write_text('<test-run result="Passed" total="2" passed="2" failed="0" skipped="0">' +
+                             good + other + '</test-run>')
+                self.assertEqual('Passed' if other == second else 'Failed', v.test_result(p, 0)['status'])
 
     def test_missing_sample_never_falls_back_to_host_game(self):
         (self.root / 'Assets/Game').mkdir(parents=True)
@@ -207,7 +214,7 @@ snapshot_kib=64 backend=memory samples=100 p50_ms=1.002 p95_ms=2.000 p99_ms=3.00
 
     def test_unfiltered_sdk_suite_needs_an_executed_platform_case(self):
         xml = self.root / 'tests.xml'
-        xml.write_text('<test-run result="Passed" total="1" passed="1"><test-case fullname="Tests.WeChatSdkEditModeTests.Boot" />'
+        xml.write_text('<test-run result="Passed" total="1" passed="1"><test-case fullname="Tests.WeChatSdkEditModeTests.Boot" result="Passed"/>'
                        '<output>DouyinSdkEditModeTests</output></test-run>')
         self.assertEqual('Passed', v.test_result(xml, 0, sdk='wechat')['status'])
         self.assertEqual('Failed', v.test_result(xml, 0, sdk='douyin')['status'])

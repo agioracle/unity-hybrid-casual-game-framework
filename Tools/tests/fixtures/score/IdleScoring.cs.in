@@ -1,0 +1,22 @@
+using HCGF.Core;
+using HCGF.Template.Score;
+
+namespace Game.Features.Idle
+{
+    public sealed class IdleScoring
+    {
+        private readonly RunScore _score;
+        private long _anchor;
+
+        [UnityEngine.Scripting.Preserve]
+        public IdleScoring(RunScore score) => _score = score;
+
+        public void Tick(long now)
+        {
+            if (now <= _anchor) return;
+            var tick = OfflineRegenClock.Evaluate(0, int.MaxValue, 60, _anchor, now);
+            _score.Add(checked((int)tick.NewAmount));
+            _anchor = tick.NewAnchorUtc;
+        }
+    }
+}

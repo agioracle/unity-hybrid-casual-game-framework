@@ -149,6 +149,21 @@
           "description": "道具编号,数量（多项用 | 分隔）"
         }
       ]
+    },
+    {
+      "name": "ResultAdRule",
+      "fields": [
+        {
+          "name": "platform",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "multiplier",
+          "type": "int",
+          "default": 0
+        }
+      ]
     }
   ],
   "tables": [
@@ -181,6 +196,16 @@
       "location": "Configs/Tables/previews",
       "manifestField": "previewsJson",
       "key": "id"
+    },
+    {
+      "name": "ResultAdTable",
+      "row": "ResultAdRule",
+      "member": "rules",
+      "file": "result_ads.json",
+      "constant": "ResultAdsLocation",
+      "location": "Configs/Tables/result_ads",
+      "manifestField": "resultAdsJson",
+      "key": "platform"
     }
   ],
   "localization": {

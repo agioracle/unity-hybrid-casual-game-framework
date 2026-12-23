@@ -9,10 +9,14 @@ import sys
 import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from verification.common.unity import ROOT, UNITY, run_process, VERSION
-from verification.common.reports import evidence_root, test_result
+from verification.common.reports import control_digest, digest, evidence_root, test_result
 from verification.common.workspace import workspace
 
 RUNTIME = ROOT / 'Packages/com.hcgf.framework/Runtime'
+RESULT_POLICY = 'Samples/Assets/Game/Core/Contracts/ResultDecision.cs'
+CONTROL_INPUTS = (RESULT_POLICY, 'Packages/com.hcgf.framework/Runtime', 'Packages/com.hcgf.framework/Tests',
+                  'Assets/Template/Modules', 'Assets/Packages', 'Packages/packages-lock.json',
+                  'ProjectSettings/ProjectVersion.txt', 'Tools/tests/compositions', 'Tools/verification/verify_combinations.py')
 PROFILES = {
     'LocalConfig': ('Config', 'HCGF.Config.Remote', ('ConfigInstaller', 'ConfigService', 'RemoteConfigAndLocalization')),
     'RemoteConfig': ('Config', 'HCGF.Assets', ('RemoteConfig',)),
@@ -48,7 +52,7 @@ CASES = {
     'iaa': (['Core', 'Bootstrap', 'Session', 'Save', 'Platform', 'RemoteConfig'], ['Monetization'], ['SaveFixture', 'IaaTests', 'RunnerTests']),
     'local-config': (['Core', 'Bootstrap', 'CustomAssets', 'LocalConfig'], [], ['LocalConfigTests']),
     'custom-assets': (['Core', 'Bootstrap', 'CustomAssets'], [], ['CustomAssetsTests']),
-    'merge': (['Core', 'Bootstrap', 'Session', 'Save'], [], ['SaveFixture', 'MergeTests']),
+    'merge': (['Core', 'Bootstrap', 'Session', 'Save'], [], ['SaveFixture', 'MergePair', 'MergeTests']),
     'iap': (['Core', 'Bootstrap', 'Session', 'Save', 'Purchases'], ['Monetization/Entitlements'], ['SaveFixture', 'IapTests']),
     'liveops': (['Core', 'Bootstrap', 'Session', 'Save'], ['LiveOps'], ['SaveFixture', 'LiveOpsTests']),
     'online': (['Core', 'Bootstrap', 'Session', 'Save', 'Network', 'Cloud'], [], ['SaveFixture', 'OnlineTests']),
@@ -100,6 +104,9 @@ def prepare(name, directory, modules, kits, fixtures):
             shutil.copy2(tests, project / 'Assets/Tests' / tests.name)
     for kit in kits: copy_tree(ROOT / 'Assets/Template/Modules' / kit, project / 'Assets/Template' / kit)
     shutil.copy2(ROOT / 'Packages/com.hcgf.framework/Tests/Minimal/MinimalBootTests.cs', project / 'Assets/Tests/MinimalBootTests.cs')
+    if 'IdleTests' in fixtures:
+        # Exercise the sample's actual pure rule in a second genre, without its UI or progression.
+        shutil.copy2(ROOT / RESULT_POLICY, project / 'Assets/Tests/ResultDecision.cs')
     for fixture in fixtures: shutil.copy2(ROOT / 'Tools/tests/compositions' / (fixture + '.cs'), project / 'Assets/Tests' / (fixture + '.cs'))
     refs = ['UniTask', 'VContainer', 'UnityEngine.TestRunner', 'UnityEditor.TestRunner']
     for path in (project / 'Assets').rglob('*.asmdef'): refs.append(json.loads(path.read_text())['name'])
@@ -131,6 +138,7 @@ def main():
 def run(selected, directory):
     stamp = str(time.time_ns()); evidence = evidence_root(ROOT) / ('combinations-' + stamp); evidence.mkdir(parents=True)
     results = []
+    inputs = control_digest(ROOT, CONTROL_INPUTS)
     try:
         for name in selected:
             modules, kits, fixtures = CASES[name]
@@ -141,12 +149,16 @@ def run(selected, directory):
             command = [str(UNITY), '-batchmode', '-nographics', '-projectPath', str(project), '-runTests', '-testPlatform', 'EditMode',
                        '-testResults', str(output), '-logFile', str(evidence / (name + '.log'))]
             with (evidence / (name + '.stdout.log')).open('w') as stream: code = run_process(command, stream, 300)
-            result = test_result(output, code); result.update(composition=name, project=str(project)); results.append(result)
+            result = test_result(output, code)
+            result.update(composition=name, project=str(project), xmlSha256=digest(output))
+            results.append(result)
             print(json.dumps(result), flush=True)
     except (Exception, KeyboardInterrupt) as error:
         results.append({'status': 'Failed', 'error': str(error)})
     passed = len(results) == len(selected) and all(r['status'] == 'Passed' for r in results)
-    (evidence / 'report.json').write_text(json.dumps({'status': 'Passed' if passed else 'Failed', 'fullMatrix': set(selected) == set(CASES), 'selected': selected, 'checks': results}, indent=2) + '\n')
+    passed = passed and inputs == control_digest(ROOT, CONTROL_INPUTS)
+    (evidence / 'report.json').write_text(json.dumps({'status': 'Passed' if passed else 'Failed', 'inputsSha256': inputs,
+        'fullMatrix': set(selected) == set(CASES), 'selected': selected, 'checks': results}, indent=2) + '\n')
     print('Evidence:', evidence, flush=True)
     return 0 if passed else 1
 

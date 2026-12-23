@@ -78,10 +78,16 @@ namespace HCGF.Core.Lifecycle
                     _drained.Add(step.Id);
                 }
                 IsComplete = true;
-                completion.TrySetResult();
             }
-            catch (Exception e) { completion.TrySetException(e); }
-            finally { if (ReferenceEquals(_active, completion)) _active = null; }
+            catch (Exception e)
+            {
+                // UniTask resumes waiters inline. A retry must start a new attempt.
+                _active = null;
+                completion.TrySetException(e);
+                return;
+            }
+            _active = null;
+            completion.TrySetResult();
         }
     }
 }

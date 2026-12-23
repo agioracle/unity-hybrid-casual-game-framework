@@ -78,7 +78,7 @@ python3 -m unittest discover -s Tools/reference_backend -p 'test_*.py' -v
 ## 测试与 Unity 协议验证
 
 - **Python 测试套件（34 项）**：[test_protocol.py](test_protocol.py)（15 项）、[test_purchases.py](test_purchases.py)（9 项）与 [test_http_service.py](test_http_service.py)（10 项独立进程 HTTP 与重启测试）。
-- **Unity 端到端验证**：`python3 Tools/verification/verify_cloud_protocol.py`（[verify_cloud_protocol.py](../verification/verify_cloud_protocol.py)）会启动开启两项测试标志的临时服务，并在两个隔离的小游戏 SDK 工程中通过真实 `UnityWebRequest` 执行 `HCGF.Tests.ReferenceProtocolValidation.Run`。
+- **Unity 端到端验证**：`python3 Tools/verification/verify_cloud_protocol.py`（[verify_cloud_protocol.py](../verification/verify_cloud_protocol.py)）会启动开启两项测试标志的临时服务，并在两个隔离的小游戏 SDK 工程中通过真实 `UnityWebRequest` 执行 `HCGF.Tests.ReferenceProtocolValidation.Run`。 无 SDK 时可运行 `python3 Tools/verification/verify_cloud_protocol.py --desktop`，在隔离 Samples 中验证导入、支付和权威扣费提交后断连及恢复。
 
 ## 规则
 

@@ -111,6 +111,8 @@ Manage Modules 支持向生成器 `2.3` 的游戏主工程增量添加未安装�
 
 ### 命令行
 
+预览令牌绑定当前模块目录。预览后若 `Tools/creation/game_modules.json` 有任何变动，包括只改说明，或升级了本次增装工具，请重新预览后再应用。
+
 关闭主工程 Unity 编辑器，在游戏主工程根目录执行。将预览命令返回的 `token` 原样传给 `--apply`，并保持 `--add` 列表一致：
 
 ```sh
@@ -127,11 +129,14 @@ Manage Modules 会从 `Tools/creation/offline/` 读取已校验的套件源码�
 针对已关闭、使用生成器 `2.3` 创建且包含 `ads` 但不含 `account` 的游戏主工程，可在**同版本的未初始化框架根目录**运行 `Tools/upgrade_game.py` 生成新的混合变现副本：
 
 ```sh
+python3 Tools/upgrade_game.py ../Orbit --compatibility --cloud
 python3 Tools/upgrade_game.py ../Orbit --cloud
 python3 Tools/upgrade_game.py ../Orbit --cloud --output ../OrbitHybrid
 ```
 
-- 省略 `--output` 仅预览 `profile` 和 `changes`，不写入任何文件。
+- 先看只读报告的 `supported`。没有历史基准会返回 `missing_historical_baseline`，禁止手改版本号绕过。省略 `--output` 只预览。对照 `threeWay` 中同版本重建模板、检测到的差异和目标变更，另查 `excluded` 与 `existingBrokenLinks`。离线套件的相对路径可能只在安装后有效。
+- 升级保留源中实际存在的 README、`Docs/`、`AGENTS.md` 和 `.agents/skills/`，新增文档断链会阻止交付。若旧版链接指向未复制的 `Samples/` 或 `.github/workflows/`，请按报告核对中英文文档，改为行内路径或有效地址后重新预览。工具不会代改或补回已删除的文档。若开发版发行保护脚本被改写或删除，先核对商业适配器并处理冲突，避免模拟支付进入发行构建。
+- 先恢复未完成的建项、增装或同步。保留旧工程和本地 SDK。副本不带 `TargetPlatforms/`、`.hcgf/` 和其他代理设置。在独立目录重建目标并恢复所需 SDK 输入，核对业务、旧档和未完订单。发生履约后先对账并前向修复，未证明可读新档前禁止降级。
 - 省略 `--cloud` 只添加 `iap` + `entitlements`（及自动依赖 `account`），不添加云存档。
 - `--output` 必须是源工程之外的新目录。
 - 工具会保留 `gameId`、`integritySalt`、`Assets/Settings/`、`ProjectSettings/`、`Sources/`、自定义游戏文件及既有 `.meta` GUID。若受管脚本（如 `SelectionInstaller.cs`）已被修改，工具会中止并提示手工合并。升级后需重建平台副本，并重点验证旧存档迁移与订单恢复。

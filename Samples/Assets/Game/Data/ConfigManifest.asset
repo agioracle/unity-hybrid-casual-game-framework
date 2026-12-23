@@ -16,5 +16,6 @@ MonoBehaviour:
   levelsJson: {fileID: 4900000, guid: d1a2b3c4e5f64789a0b1c2d3e4f50001, type: 3}
   shopJson: {fileID: 4900000, guid: d1a2b3c4e5f64789a0b1c2d3e4f50002, type: 3}
   previewsJson: {fileID: 4900000, guid: 2b637644c02a57539def57b2c1060d4d, type: 3}
+  resultAdsJson: {fileID: 4900000, guid: 26726cb770a4537ab9f4eb86da00e3dd, type: 3}
   locEnJson: {fileID: 4900000, guid: d1a2b3c4e5f64789a0b1c2d3e4f50003, type: 3}
   locZhJson: {fileID: 4900000, guid: d1a2b3c4e5f64789a0b1c2d3e4f50004, type: 3}

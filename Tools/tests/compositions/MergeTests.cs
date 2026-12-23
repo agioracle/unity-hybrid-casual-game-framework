@@ -1,3 +1,4 @@
+using Game.Features.Merge;
 using System;
 using HCGF.Core;
 using HCGF.Core.Commands;
@@ -17,18 +18,28 @@ namespace HCGF.Tests
             public int[] Resume() => (int[])Data.cells.Clone();
         }
 
-        private sealed class MergePair : IUndoableCommand
+        [Test]
+        public void UnequalPairCannotChangeBoardOrUndoHistory()
         {
-            private readonly int[] _cells;
-            private readonly int _left;
-            public MergePair(int[] cells, int left) { _cells = cells; _left = left; }
-            public void Execute()
-            {
-                if (_cells[_left] == 0 || _cells[_left] != _cells[_left + 1]) throw new InvalidOperationException();
-                _cells[_left]++;
-                _cells[_left + 1] = 0;
-            }
-            public void Undo() => _cells[_left + 1] = --_cells[_left];
+            var cells = new[] { 1, 1, 2, 3 };
+            var history = new CommandHistory();
+            history.Execute(new MergePair(cells, 0));
+            Assert.Throws<InvalidOperationException>(() => history.Execute(new MergePair(cells, 2)));
+            CollectionAssert.AreEqual(new[] { 2, 0, 2, 3 }, cells);
+            Assert.IsTrue(history.Undo());
+            CollectionAssert.AreEqual(new[] { 1, 1, 2, 3 }, cells);
+        }
+
+        [Test]
+        public void RowBoundaryIsNotAnAdjacentPair()
+        {
+            var cells = new int[32 * 32];
+            cells[31] = cells[32] = 1;
+            var history = new CommandHistory();
+            Assert.Throws<InvalidOperationException>(() => history.Execute(new MergePair(cells, 31)));
+            Assert.IsFalse(history.CanUndo);
+            Assert.AreEqual(1, cells[31]);
+            Assert.AreEqual(1, cells[32]);
         }
 
         [Test]

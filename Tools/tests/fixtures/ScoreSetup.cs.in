@@ -1,0 +1,63 @@
+using Game.Bootstrap;
+using Game.Features.Score;
+using HCGF.UI;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.UI;
+
+public static class ScoreSetup
+{
+    public static void Run()
+    {
+        var scene = EditorSceneManager.OpenScene("Assets/Game/Scenes/Boot.unity");
+        var scope = new SerializedObject(Object.FindObjectOfType<GameLifetimeScope>());
+        var font = (Font)scope.FindProperty("uiFont").objectReferenceValue;
+        var root = new GameObject("Score", typeof(RectTransform), typeof(Canvas),
+            typeof(GraphicRaycaster), typeof(CanvasGroup));
+        root.SetActive(false);
+        var rect = (RectTransform)root.transform;
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = rect.offsetMax = Vector2.zero;
+        var view = new SerializedObject(root.AddComponent<ScoreView>());
+        var safe = UIRoot.CreateSafeAreaContainer(root.transform);
+        foreach (string name in new[] { "valueLabel", "rewardLabel", "addButton", "claimButton" })
+        {
+            var child = new GameObject(name, typeof(RectTransform));
+            child.transform.SetParent(safe, false);
+            ((RectTransform)child.transform).sizeDelta = new Vector2(240, 80);
+            child.transform.localPosition = new Vector3(name.StartsWith("value") || name.StartsWith("add") ? -140 : 140,
+                name.EndsWith("Label") ? 60 : -60);
+            if (name.EndsWith("Label"))
+            {
+                var text = child.AddComponent<Text>();
+                text.font = font;
+                text.alignment = TextAnchor.MiddleCenter;
+                text.raycastTarget = false;
+                view.FindProperty(name).objectReferenceValue = text;
+            }
+            else
+            {
+                var image = child.AddComponent<Image>();
+                var button = child.AddComponent<Button>();
+                button.targetGraphic = image;
+                var label = new GameObject("Label", typeof(RectTransform), typeof(Text)).GetComponent<Text>();
+                label.transform.SetParent(child.transform, false);
+                label.font = font;
+                label.color = Color.black;
+                label.raycastTarget = false;
+                label.alignment = TextAnchor.MiddleCenter;
+                label.text = name == "addButton" ? "+1" : "Claim";
+                view.FindProperty(name).objectReferenceValue = button;
+            }
+        }
+        view.ApplyModifiedPropertiesWithoutUndo();
+        var prefab = PrefabUtility.SaveAsPrefabAsset(root, "Assets/Game/Features/Score/Prefabs/Score.prefab");
+        Object.DestroyImmediate(root);
+        scope.FindProperty("scorePrefab").objectReferenceValue = prefab;
+        scope.ApplyModifiedPropertiesWithoutUndo();
+        if (!prefab || !EditorSceneManager.SaveScene(scene)) throw new System.InvalidOperationException();
+        Debug.Log("HCGF Score wired");
+    }
+}

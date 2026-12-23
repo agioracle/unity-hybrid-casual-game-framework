@@ -1,0 +1,103 @@
+# HCGF 1.0 acceptance and test matrix
+
+[简体中文](ARCHITECTURE_ACCEPTANCE.zh-CN.md) · [Current architecture](ARCHITECTURE.md) · [Target architecture](ARCHITECTURE_TARGET.md) · [Implementation plan](ARCHITECTURE_ROADMAP.md) · [Design rules](ARCHITECTURE_RULES.md) · **Acceptance matrix**
+
+**Acceptance plan. No 1.0 pass claimed.** Baseline `aaecb25`. A01–A08 cover eight architecture objectives. A09 and A10 check policy correctness and operating costs. Each row needs a baseline, candidate and fault control. [Testing](TESTING.md) covers reproduction of phases 0–3, 4A–4C, 5A–5C and 6. 6A and 6C have independent consumers and fault controls. 6B supports same-generator 2.3 upgrades. Cross-generator migration and human trials remain unproven.
+
+## 1. Running acceptance
+
+1. Take fixed tasks, commands and measurement protocol from sections 1, 4 and 5 of the [implementation plan](ARCHITECTURE_ROADMAP.md). Record target platforms, supported historical version pairs, minimum devices, scenes, budgets, cache and network conditions. Prepare separate baseline and candidate copies. Fix inputs and expected results independently of candidate output.
+2. Run related S01–S70 scenarios in [Testing](TESTING.md) and current commands first, then the new cases below. Start a separate run when commands, builds, devices or samples change. Use disposable copies or doubles for controls. Assert expected rejection reason and zero side effects inside a passing test.
+3. Report `Passed`, `Failed`, `Blocked` or `NotRun`. Missing prerequisites mean `Blocked`. Unexecuted steps mean `NotRun`. Only exclude optional features declared inapplicable in advance and test their absent path. Missing devices never count as inapplicable. Required suites need a zero exit code, nonempty discovery, all tests passing, zero skips and the expected fixtures. For intentional compilation failures the enclosing test checks diagnostic type and offending location.
+4. Report four conclusions separately. Missing prerequisites block only conclusions that rely on them. Asset errors, duplicate fulfillment or broken contracts block delivery.
+
+| Conclusion | Required evidence |
+|---|---|
+| Engineering readiness | Pass all applicable engineering checks in A01–A10, including core and triggered A04 cases, the A07 engineering rehearsal and preregistered A10 cost comparisons. State tested environment and scope |
+| Beginner usability | Run the A07 human study separately. Without a sufficient sample retain engineering evidence and mark usability unverified |
+| Platform delivery | Verify each target under section 4 including device budgets. Desktop tests cannot establish mobile or mini-game results |
+| Commercial channels | Record production providers, sandbox recovery and actual approvals per channel. Without approval leave production sales unconfirmed |
+
+## 2. Acceptance table
+
+Find existing entries in `Tools/tests/`, `Tools/verification/`, package `Tests/` or Samples. A IDs identify proposed scenarios and cannot be passed as existing script arguments.
+
+| Gate and direction | Current entry | Required exercise and failure control | Pass and evidence |
+|---|---|---|---|
+| A01 Kernel independence D01 D05 | `OperationResult.cs`, UtilityAI, Rewind, `OfflineRegenClock.cs`, `Forager.cs`, `ForagerNeeds.cs` | Inventory public Core types. Establish the 0C baseline. Remove an existing engine dependency and extract a real gameplay rule per 4A. Inject Unity and DI references separately | Complete classification, equivalent clock results and identical continuous and resumed runs. The game and plain .NET call the same rule. Both controls identify the forbidden reference. Attach inventory, build arguments and replay results |
+| A02 Modules and features D02 D04 | `test_module_projects.py`, `test_manage_modules.py`, `ModuleCompositionTests` | Freeze generic tooling, then test fresh creation and offline addition separately for each of two independently authored modules. Disable, remove in isolation and restore. Inject peer access, duplicate provider, stale token and file conflict. Compare both Editor previews with the CLI and test missing account dependencies per 1B. | Each new module changes zero general generator or core files. Conflicts write nothing. Preserve GUIDs, history and unrelated features after recovery. Attach composition diff and file list |
+| A03 Platform and capabilities D03 | `IaaTests.cs`, `AdsReliabilityTests`, `CustomAssetsTests.cs` | Swap ad providers for one use case. Cover late, rejected, duplicate and stale results, absence, unsupported platforms, missing probes, disabled, busy and initializing. Separately inject read errors and uncertain writes into storage. Include account capability substitution per 3C. | Zero gameplay, window or rule edits. Process valid terminal ad results once on the main thread. Failed reads never create empty saves. List actual bindings and counts. Asset substitution tests are supplementary |
+| A04 Genres D04 D05 | `MergeTests.cs`, `IdleTests.cs`, `RunnerTests.cs`, Samples | Test success, rejection, replay, exit and reentry for the four core consumers and triggered extensions in section 3. Swap rules and remove one required dependency | Report each group separately. Missing dependencies fail clearly at composition or compile time. New gameplay requires zero framework or peer-internal edits |
+| A05 Hybrid D07 D08 D09 | `HybridTests.cs`, `PurchaseReliabilityTests`, `ResultRewardTests`, local reference protocol | Follow the table below from guest to hybrid and switch owners. Fail intent write, duplicate callbacks, lose responses, restart and stop sales | Zero existing gameplay edits. Eventually fulfill each valid recoverable transaction or reward exactly once. Rejects and unverified outcomes grant nothing. Trace unresolved work. Progress never overwrites paid mirrors. Attach ledger deltas and acknowledgment counts |
+| A06 Lifetimes D06 D07 | `BootContractTests`, `SessionAndShutdownTests`, `YooSceneLifecycleTests` | Trigger low memory on preset and generated games. Cycle windows 100 times, cancel loading, reuse rentals, switch accounts and retry failed drains | Idle entries cleared, active leases intact, subscriptions and rentals return to baseline. Zero stale writes to new owners. Successful drain retry. Attach counts and order |
+| A07 Developer entry points D11 | [Cookbook](FEATURE_COOKBOOK.md), `verify_contracts.py` | Mandatory engineering checks. Compile L1, L2 and L3 consumers independently with success and failure examples. Follow 6C and 6A from a freshly extracted source ZIP through creation, reward button and self-service diagnosis | Check grants, denials, pending states and recovery below. Complete using bundled guidance alone. Attach steps, diffs, errors and restart results. Report human trials separately |
+| A08 Compatibility D12 | `test_contract_baseline.py`, `FixedConsumer.cs`, `test_profile_workflow.py` | Compile old callers and reload scenes, prefabs and saves for each supported pair. Upgrade customized games with conflicts, interruptions and stale versions | Evidence covers API, behavior, GUIDs, saves, modules and tools. Migrate behavior changes as agreed. Reject unsupported versions safely. Supported upgrades succeed without silent overwrite. New README link failures in 6B fail this gate |
+| A09 Policies D09 | `ConfigBoundaryTests`, `ConfigPolicyTests`, [5A checks](TESTING.md#run-start-ad-policy), [5C checks](TESTING.md#5c-settlement-and-recovery) | Test JSON, Excel, localization-only, tables-only, no config and independent remote. Export twice, verify bindings and read after Boot. Inject invalid numbers, expired overrides, 5C legacy saves, restart, mid-run changes and emergency stop | Second export has no extra diff for table sources. No export for no-config. Unselected services remain absent. Default remote remains offline. Each run stays consistent and stops apply promptly |
+| A10 Cost and diagnostics D10 | `SaveServiceSnapshotTests`, `SimulationTimingTests`, `common/reports.py` | Compare collection on/off, full buffer, collector faults and fake sensitive markers. Diagnose a lost response blind. Follow plan section 5 for frames, memory, loading, size and commits | Identical outcomes, zero marker leaks, bounded records. Identify module, stage and recovery state. Within budget with no unexplained regressions. Attach raw distributions and diagnosis time |
+
+**Decision order.** Verify the control detects a fault, check candidate outcomes and side effects, then compare costs. Keep original results if the baseline misses a new target. Mark new tasks unavailable on old versions as having no comparable baseline. Evaluate the candidate against fixed expectations and fault controls without claiming a multiplier. The 10% improvement target in A10 applies only to metrics explicitly selected for optimization. Use declared budgets and regression thresholds for other changes.
+
+**Shared A02 and A03 account fixture.** Supply all other dependencies and only a custom `ISaveService`. In 1B require a missing `SaveService` diagnostic before boot. In 3C diagnose the missing transition capability instead. Provide full capability without registering the concrete class and verify build, binding restoration, switching and restart on the same save used by gameplay. Retest the default throughout. Override only the interface with a leftover concrete instance to expose split writes. Reject that mismatch before any business write.
+
+### A05 fault sequence
+
+**Separate test environments.** `DevelopmentAccountInstaller.cs.in` uses a fixed `account:local-test`. Use it for local automatic login, test import and store wiring only. For switching and conflict cases use controlled identities, target progress and receipts from `AccountSessionTests`, `AccountMigrationTests` and `CloudSaveTests`, plus a two-owner integration case for A and B. Separate local simulation, loopback and channel results. Single-account boot cannot prove isolation.
+
+| Fixed input or interruption | Expected observations |
+|---|---|
+| [Post-level interstitials](TESTING.md#post-level-interstitials) with tutorial win or loss, ad removal, remote disabled or absent, recent reward, clock rollback, unavailable adapter and double tap | Count provider calls. Zero on denial, one for an eligible request. Missing remote config retains local rules. A second tap cannot leave early. Direct platform display still bypasses cooldown and checks readiness |
+| [Result decisions](TESTING.md#result-decisions). Change eligibility at opening, tap, provider probe and after dispatch. Repeat for zero production, positive production and replay in idle mining | One action, reason and version per opportunity. No substitution on stale, disabled or unready results. Opening the shop places zero orders. Confirm once for one purchase. Settle observed rewards for the original owner |
+| **5C** Guest balance 100 including base 10. Start at 3×, switch to 5× mid-run, restart after settlement and replay twice | Show total 30 for the original outcome. Success plays once, grants 20 extra, ends at 120 and advances the quest once. Rejection starts separately and stays at 100 with no quest change. The same base next run allows 40 extra |
+| Migrate claimed, missing-field, explicit zero and historical 5× saves. Test conflicting replay, overflow and emergency stop before and after dispatch | No duplicate grants or downgrade from 5× to 3×. Valid zero triggers no recomputation. Conflicting replay preserves terms. Overflow blocks dispatch. After a stop only existing operations recover |
+| Lost historical terms with proof of no dispatch, an observed receipt or uncertain state | Only the first group may reconfirm new terms. Failed persistence means zero dispatch. Reconcile ownership and amount against original proof in the second group. Keep the third pending. Neither latter group may replay the ad |
+| Return `Failed` or lose the ad response, reopen and restart. Reset progress and reuse the external ID | The original operation ID and amount remain available. A pending record never authorizes redispatch, extra coins or quest progress before or after reset |
+| Close after ad success or terminate before the first durable write | Closing cannot discard an observation. A process loss without proof cannot count as recovered. Channels with proof must verify reconciliation by original ID after restart |
+| Run login, binding restoration, migration and account switch with default saves and a custom implementation with full transition capability. Add account, IAP, entitlements and cloud with existing target progress | Equivalent outcomes. Resolve conflicts explicitly and import guests once. Cancellation preserves both copies. Reject cross-platform identities |
+| Insufficient reservation or failed intent persistence | Zero store dispatches. Recover uncertain writes first and never retry with a second order |
+| First `ConfirmAsync` response lost after local fulfillment. Restart with sales disabled and replay the same transaction | Follow `Purchase_ConfirmationLossAndRestartNeverRepeatGrant`. First result is pending. Track purchase dispatch, fulfillment and acknowledgment attempts before and after recovery. Expect one purchase dispatch and one grant in total. Confirmation can retry. Durable proof precedes first acknowledgment. Balance stays unchanged after recovery |
+| Server commits but loses the receipt response. Switch from A to B during recovery and then back to A | B receives nothing. Reconcile using A’s original operation ID and fulfill once. Sales stop rejects new purchases and permits recovery. Inspect final server and local state independently of UI |
+| Cloud conflict and late acknowledgment | Preserve both versions. An old acknowledgment cannot clear newer pending changes. Exclude commercial mirrors from ordinary progress |
+
+### A07 engineering rehearsal, human study and A08 version coverage
+
+- **A07 mandatory engineering.** Exercise all five `OperationStatus` outcomes at L1 in Samples. In a generated game without Samples, test a local L2 claim and an L3 storage double independently. Inject an indeterminate write, block a new batch granting the same reward and recover the original operation. Wire a reward button in a fresh JSON game with bundled instructions. Deliberately omit a model registration and use the error to locate and repair it. Check the balance rises once across taps, close/reopen and cold restart. Retain steps and before/after evidence.
+- **A07 recommended human study.** Have at least six developers with basic Unity experience test both versions. Balance version and equivalent task order. Time task one from opening the extracted project with cached dependencies to successful interaction. Time task two from receiving the brief through claim, duplicate rejection and restart verification. Allow bundled docs. Preset timeouts. Count timeouts and hands-on intervention as failures in the denominator. Suggested candidate targets are at least 5/6 completing both tasks independently and median total elapsed times of ≤ 5 and 30 minutes respectively among successful participants per task.
+- **Timing.** Report active work, Unity import / compilation / restart waits, other tool waits and total elapsed time. Count overlapping intervals once. Classify work during waits as active. Record machine, cache, help, failures and manual edits. With too few participants report obstacles and leave beginner targets unverified.
+- **A08 compatibility.** Include same-generator upgrades. Select at least one supported historical project and old save plus an explicitly unsupported version. Missing positive fixtures block the gate. Rejection cannot substitute for migration. Check the `request.json` assembly set and frozen API differences. Verify documentation entry points, offline additions, settings and platform recovery in the upgraded copy. Record omissions from the copy list separately. Compare source and output README links per 6B. Preserve existing docs and project skills verbatim. A custom README without framework links must work with those docs removed. Report existing broken links separately. Newly broken links block delivery.
+
+## 3. A04 core consumers and extension triggers
+
+**Four required consumers.** Keep one complete Samples project. Extend existing merge, idle and runner fixtures in `Tools/tests/compositions/` with checkpoints and fault paths. Fix inputs, expected states and checkpoints for each. Exercise pure rules independently and Unity presentation in PlayMode. Verify these four separately from the 12 physical combinations.
+
+| Genre | Input → success | Rejection, recovery and independence |
+|---|---|---|
+| Merge | Extend `MergeTests` to combine equal neighbors, undo and redo | Reject unequal levels. One checkpoint restores the full board |
+| Idle | Extend `IdleTests` with a fixed offline interval | No extra production from clock rollback. Repeated login cannot claim twice |
+| Runner | Extend `RunnerTests` with checkpoint, failure and rewarded revive | Incomplete ad cannot revive. Duplicate callbacks revive only once |
+| Samples combat | Reuse pooled objects across runs, open the result window and request a reward | Cancel or close and reenter without stale callbacks. Observed rewards settle once. Active rentals survive memory pressure |
+
+**Five conditional extensions.** Require the relevant regression when claiming genre support or changing the capability specific to that case. Otherwise record why it was not triggered. Use lightweight rule and checkpoint fixtures, adding a PlayMode probe only where Unity behavior matters. No extra playable project is required.
+
+| Genre | Input → success | Rejection, recovery and independence |
+|---|---|---|
+| Match-three | Swap on a fixed board to match three, clear and refill | Invalid swap rolls back. Reload cannot score twice |
+| Management sim | Submit an order with sufficient stock, advance time and collect | Missing inputs cost nothing. Restart retains progress and completion pays once |
+| Tower defense | Finish a wave with fixed spawns and attacks | Ignore late hits on destroyed targets. Reused objects carry no stale state into the next wave |
+| Cards | Play in sequence, spend energy and change turns | Insufficient energy leaves the hand intact. Preserve turn, deck order and costs on reload |
+| Roguelike | Generate rooms and skill choices from seed and decisions | Reload reproduces the next choice. Replay never reissues progression rewards |
+
+## 4. Evidence levels and release
+
+| Environment | Evidence required | Cannot establish |
+|---|---|---|
+| Source and plain .NET | Option closure, dependencies, pure compilation and replay. Check fixed consumers separately against a compiled isolated Unity project | Unity initialization or performance |
+| Isolated Editor | Correct project, nonempty XML, passed equals total, zero failures and skips. Separate EditMode and PlayMode | Device memory and actual SDK behavior |
+| Loopback service | UnityWebRequest → local HTTP → SQLite with post-commit disconnect, lookup and recovery | Production backend or store review |
+| Source ZIP | Separate candidate and downloaded publication digests, in-place initialization matrix, customized incremental install and four-target sync | Device runtime or store approval |
+| Android and iOS | Check ARM64 / IL2CPP and minimum iOS deployment settings before opening targets. Record each build, install, first interaction, background, process kill, restart and low memory | Results for another platform |
+| WeChat and Douyin | Separate closed SDK workspaces. Verify sync plan, contracts, zero asset errors, fresh export marker and JS / JSON / WASM / data digests. Inspect startup in each IDE and repeat save and recovery on device | IDE results cannot replace device testing |
+| Stores and channels | Record environment, product and adapter versions, purchase recovery, refunds and individual approval status | Simulation and sandbox purchases cannot establish live approval |
+
+Follow [platform release](PLATFORM_SDK_AND_RELEASE.md) and [recovery](TROUBLESHOOTING.md). Never batch the host, checked-in Samples or an open project. Verification never triggers uploads or review submission automatically.
+
+**Record.** Use a distinct directory per run under `IsolatedProjects/VerificationLogs/`. For each A row retain baseline and candidate SHAs, input version, device, expected and observed outcomes, injection point, recovery, pass / fail / skip counts, warnings, raw evidence paths, owner and retest decision. Mark missing metrics unknown. Exclude tokens, raw accounts and receipts. Close failures with a new complete run and retain initial failure evidence.

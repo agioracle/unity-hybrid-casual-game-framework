@@ -169,8 +169,12 @@ class ConfigGenerationTests(unittest.TestCase):
         file = self.root / g.SOURCE / 'JSON/schema.json'
         schema = json.loads(file.read_text())
         schema.pop('enums')
-        schema['records'] = schema['records'][:3]
-        (file.parent / schema['tables'].pop()['file']).unlink()
+        scalar = {'LevelConfigEntry', 'ShopOfferConfig', 'LocalizationEntryDto'}
+        schema['records'] = [r for r in schema['records'] if r['name'] in scalar]
+        for table in list(schema['tables']):
+            if table['row'] not in scalar:
+                (file.parent / table['file']).unlink()
+                schema['tables'].remove(table)
         for table in schema['tables']:
             del table['key']
         file.write_text(json.dumps(schema))
@@ -180,8 +184,9 @@ class ConfigGenerationTests(unittest.TestCase):
     def test_group_projection_on_nested_json(self):
         file = self.root / g.SOURCE / 'JSON/schema.json'
         schema = json.loads(file.read_text())
-        schema['tables'][-1]['server'] = True
-        fields = schema['records'][-2]['fields']
+        preview = next(t for t in schema['tables'] if t['row'] == 'RewardPreview')
+        preview['server'] = True
+        fields = next(r['fields'] for r in schema['records'] if r['name'] == 'PreviewItem')
         fields[0]['group'] = 'client'
         fields[1]['group'] = 'server'
         file.write_text(json.dumps(schema))
@@ -209,6 +214,8 @@ class ConfigGenerationTests(unittest.TestCase):
             import prepare_excel
         file = self.root / g.SOURCE / 'JSON/schema.json'
         schema = json.loads(file.read_text())
+        entries = json.loads((file.parent / 'Localization/loc_en.json').read_text())['entries']
+        localization_keys = [row['key'] for row in entries]
         expected = g.render(self.root)
         # A delimiter collision must never publish a lossy workbook.
         preview_file = file.parent / 'previews.json'
@@ -241,16 +248,21 @@ class ConfigGenerationTests(unittest.TestCase):
         self.assertFalse(file.parent.exists())
         self.assertFalse(list(file.parent.rglob('*.json')))
         books = file.parent.parent / 'Luban/Excels'
-        self.assertEqual(7, len(list(books.rglob('*.xlsx'))))
+        self.assertEqual(8, len(list(books.rglob('*.xlsx'))))
         for name, first, count in [('Tables/A-LevelConfigEntry-关卡.xlsx', 1, 5),
                                    ('Tables/B-ShopOfferConfig-商店.xlsx', 'coin_pack_small', 3),
                                    ('Tables/C-RewardPreview-奖励预览.xlsx', 'preview_01', 1),
-                                   ('Local/L-Localization-文本.xlsx', 'operation.pending', 91)]:
+                                   ('Tables/D-ResultAdRule-result_ads.xlsx', 'default', 1),
+                                   ('Local/L-Localization-文本.xlsx', 'operation.pending', len(localization_keys))]:
             sheet = openpyxl.load_workbook(books / name).active
             self.assertEqual(['##var', '##type', '##group', '##'], [sheet.cell(i, 1).value for i in range(1, 5)])
             self.assertEqual('B5', sheet.freeze_panes)
             self.assertEqual(count + 4, sheet.max_row)
             self.assertEqual(first, sheet['B5'].value)
+            if name.startswith('Tables/D-'):
+                self.assertEqual(3, sheet['C5'].value)
+            if name.startswith('Local/'):
+                self.assertEqual(localization_keys, [cell.value for cell in sheet['B'][4:]])
             self.assertTrue(all(c.value for c in sheet[4][1:]))
         missing = books / 'Local/L-Localization-文本.xlsx'
         missing.rename(missing.with_suffix('.tmp'))
@@ -354,6 +366,12 @@ class ConfigGenerationTests(unittest.TestCase):
 
         book.active['B5'] = 1
         book.save(xlsx)
+        ad_path = books / 'Tables/D-ResultAdRule-result_ads.xlsx'
+        ad_book = openpyxl.load_workbook(ad_path)
+        ad_book.active['C5'] = 6
+        ad_book.save(ad_path)
+        ad_output = g.DATA / 'Configs/Tables/result_ads.json'
+        self.assertEqual(6, json.loads(g.render(self.root)[ad_output])['rules'][0]['multiplier'])
         loc_book = openpyxl.load_workbook(missing)
         loc_book.active['C5'] = 'Changed translation'
         loc_book.save(missing)
@@ -361,6 +379,7 @@ class ConfigGenerationTests(unittest.TestCase):
         self.assertFalse(list((self.root / g.SOURCE).rglob('*.xlsx')))
         self.assertTrue(file.is_file())
         restored = json.loads((file.parent / 'levels.json').read_text())['levels'][0]
+        self.assertEqual(6, json.loads((self.root / ad_output).read_text())['rules'][0]['multiplier'])
         self.assertEqual(123, restored['bossHp'])
         self.assertEqual(50, restored['rewardCoins'])
         self.assertEqual('=literal', restored['bossNameKey'])

@@ -43,14 +43,16 @@ namespace HCGF.Tests
         private sealed class ReferenceAuthenticator : IAccountAuthenticator
         {
             private readonly IHttpService _http;
-            private readonly SaveScope _scope;
-            public ReferenceAuthenticator(IHttpService http, SaveScope scope) { _http = http; _scope = scope; }
+            public SaveScope Scope;
+            public string AccessToken { get; private set; }
+            public ReferenceAuthenticator(IHttpService http, SaveScope scope) { _http = http; Scope = scope; }
             public async UniTask<AuthenticatedAccount> AuthenticateAsync(System.Threading.CancellationToken cancellationToken = default)
             {
                 var login = await _http.PostJsonAsync<Login, Token>("v1/test/login", new Login {
-                    gameId = _scope.GameId, platformId = _scope.PlatformId, ownerId = _scope.OwnerId, guest = false }, cancellationToken: cancellationToken);
-                if (login.scopeId != _scope.StorageId) throw new InvalidOperationException("Authentication owner mismatch.");
-                return new AuthenticatedAccount(_scope, login.token);
+                    gameId = Scope.GameId, platformId = Scope.PlatformId, ownerId = Scope.OwnerId, guest = false }, cancellationToken: cancellationToken);
+                if (login.scopeId != Scope.StorageId) throw new InvalidOperationException("Authentication owner mismatch.");
+                AccessToken = login.token;
+                return new AuthenticatedAccount(Scope, login.token);
             }
             public void ClearCredentials() { }
         }
@@ -87,7 +89,21 @@ namespace HCGF.Tests
                 var conflict = new CloudPushRequest { operationId = Guid.NewGuid().ToString("N"), baseVersion = 0, contentId = remote.contentId, content = remote.content };
                 var first = await transport.PushAsync(source, conflict); var retried = await transport.PushAsync(source, conflict);
                 Check(first.status == "Conflict" && JsonUtility.ToJson(first) == JsonUtility.ToJson(retried), "conflict receipt exact retry");
-                Check((await migration.BeginAsync(source, target)).Status == AccountMigrationStatus.AccountReady, "guest migration");
+                http.SetDefaultHeader("X-HCGF-Test-Fault", "drop-after-commit");
+                http.SetDefaultHeader("X-HCGF-Test-Fault-Id", Guid.NewGuid().ToString("N"));
+                AccountMigrationResult lost;
+                try { lost = await migration.BeginAsync(source, target); }
+                finally
+                {
+                    http.RemoveDefaultHeader("X-HCGF-Test-Fault");
+                    http.RemoveDefaultHeader("X-HCGF-Test-Fault-Id");
+                }
+                Check(lost.Status == AccountMigrationStatus.PendingRecovery && !string.IsNullOrEmpty(lost.MigrationId) &&
+                    session.Current.Scope == source.Scope && save.CommittedSnapshot.recovery.Exists(r => r.blocksWrites),
+                    "lost import response freezes the original guest");
+                var reconciled = await migration.ContinueAsync(source, target, AccountMigrationAction.Query);
+                Check(reconciled.Status == AccountMigrationStatus.AccountReady && reconciled.MigrationId == lost.MigrationId,
+                    "guest migration reconciles the committed operation");
                 Check(session.Current.Scope == targetScope && model.Coins == 73, "target model installation");
                 var targetRemote = await transport.ReadAsync(target); Check(targetRemote.contentId == remote.contentId, "target cloud read");
                 var restartSession = new PlayerSession(store, sessionSettings, store); restartSession.InitializeLocal();
@@ -99,7 +115,7 @@ namespace HCGF.Tests
                 Check((await accounts.LoginAsync()).Succeeded && accounts.CaptureRequest().Scope == targetScope, "reauthentication with stable owner");
                 Check((await accounts.LogoutAsync()).Succeeded && restored.Coins == 0, "logout to fresh guest without reimport");
                 Check((await accounts.LoginAsync()).Succeeded && restored.Coins == 73, "ordinary login restores account progress");
-                await ValidatePurchasesAsync(http, targetLogin.token, targetScope, session);
+                await ValidatePurchasesAsync(http, targetScope, sessionSettings);
                 File.WriteAllText(report, "{\"status\":\"Passed\",\"checks\":" + _checks + ",\"transport\":\"UnityWebRequest\",\"backend\":\"local SQLite reference\"}\n");
                 EditorApplication.Exit(0);
             }

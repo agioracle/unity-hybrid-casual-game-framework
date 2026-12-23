@@ -487,6 +487,12 @@ namespace Game.Tests
         {
             public SnapshotStoreCapabilities Capabilities => new SnapshotStoreCapabilities(850 * 1024, true, true);
             public string Read(string key) => HasKey(key) ? GetString(key) : null;
+            public InMemoryKeyValueStorage CopySnapshot()
+            {
+                var copy = new InMemoryKeyValueStorage();
+                foreach (var pair in _strings) copy.SetString(pair.Key, pair.Value);
+                return copy;
+            }
             public SaveCommitStatus NextWrite = SaveCommitStatus.Committed;
             public int Writes;
             public SaveCommitStatus Write(string key, string value)

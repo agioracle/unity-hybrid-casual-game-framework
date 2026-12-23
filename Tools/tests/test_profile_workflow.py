@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import project_files
 from creation.game_plan import ROOT, TARGETS
 from sync_profiles import SHARED, sync, sync_all
-from upgrade_game import upgrade
+from upgrade_game import compatibility, upgrade
 
 
 class ProfileWorkflowTests(unittest.TestCase):
@@ -418,6 +418,195 @@ class ProfileWorkflowTests(unittest.TestCase):
         self.initialize('--module', 'ads', '--platform', 'Android')
         with self.assertRaisesRegex(ValueError, 'platform copy'):
             upgrade(self.profiles / 'Puzzle Studio_Android')
+
+    def documented_game(self):
+        for name in ('Docs', 'AGENTS.md', '.agents/skills'):
+            source = ROOT / name
+            if source.is_dir():
+                shutil.copytree(source, self.root / name)
+            else:
+                shutil.copy2(source, self.root / name)
+        self.initialize('--config', 'none', '--module', 'ads')
+        return self.root.parent / 'Hybrid'
+
+    def test_upgrade_retains_only_project_documentation(self):
+        target = self.documented_game()
+        (self.root / '.agents/private').write_text('local')
+        docs = ['README.md', 'README.zh-CN.md', 'Docs', 'AGENTS.md', '.agents/skills']
+        before = project_files.inventory(self.root, docs)
+        plan = upgrade(self.root, cloud=True)
+        self.assertFalse(target.exists())
+        upgrade(self.root, target, cloud=True)
+        self.assertEqual(before, project_files.inventory(target, docs))
+        self.assertEqual(before, project_files.inventory(self.root, docs))
+        self.assertFalse((target / '.agents/private').exists())
+        self.assertIn('TargetPlatforms', plan['excluded'])
+        self.assertIn('.hcgf', plan['excluded'])
+        self.assertFalse([link for link in plan['existingBrokenLinks'] if not link.startswith('Tools/creation/offline/')])
+
+    def test_upgrade_reports_old_links_and_blocks_new_breakage(self):
+        target = self.documented_game()
+        readme = self.root / 'README.md'
+        readme.write_text('[custom](Docs/My%20Page.md#here) [old](missing.txt) [remote](https://example.org)')
+        doc = self.root / 'Docs/My Page.md'
+        doc.write_text('original')
+        plan = upgrade(self.root, cloud=True)
+        self.assertEqual([link for link in plan['existingBrokenLinks'] if not link.startswith('Tools/creation/offline/')],
+                         ['README.md -> missing.txt'])
+        (self.root / 'local.txt').write_text('not in copy')
+        readme.write_text(readme.read_text() + ' [new](local.txt)')
+        for dest in (None, target):
+            with self.assertRaisesRegex(ValueError, 'README.md -> local.txt'):
+                upgrade(self.root, dest, cloud=True)
+        self.assertFalse(target.exists())
+        readme.write_text('[custom](Docs/My%20Page.md#here) [old](missing.txt)')
+        original = shutil.copytree
+        def drop(src, dst, *args, **kwargs):
+            result = original(src, dst, *args, **kwargs)
+            if Path(src) == self.root / 'Docs':
+                (Path(dst) / doc.name).unlink()
+            return result
+        with patch('upgrade_game.shutil.copytree', side_effect=drop):
+            with self.assertRaisesRegex(ValueError, 'README.md -> Docs/My Page.md'):
+                upgrade(self.root, target)
+        self.assertFalse(target.exists())
+        upgrade(self.root, target)
+        self.assertEqual(doc.read_bytes(), (target / doc.relative_to(self.root)).read_bytes())
+
+    def test_upgrade_respects_removed_docs_and_rejects_links_and_journals(self):
+        target = self.documented_game()
+        for name in ('README.md', 'README.zh-CN.md'):
+            (self.root / name).write_text('Our own instructions')
+        for name in ('Docs', '.agents'):
+            shutil.rmtree(self.root / name)
+        (self.root / 'AGENTS.md').unlink()
+        for name in ('.agents', 'Docs', 'AGENTS.md'):
+            path = self.root / name
+            path.symlink_to(self.root.parent)
+            with self.assertRaises(ValueError):
+                upgrade(self.root, target)
+            path.unlink()
+        for name in ('.hcgf/adding-modules', 'TargetPlatforms/.Android-sync', 'IsolatedProjects/Profiles/.WeChat-sync'):
+            path = self.root / name
+            path.mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, 'pending'):
+                upgrade(self.root)
+            path.rmdir()
+        upgrade(self.root, target)
+        self.assertFalse((target / 'Docs').exists())
+        self.assertFalse((target / '.agents').exists())
+        self.assertFalse((target / 'AGENTS.md').exists())
+
+    def test_upgrade_stops_on_conflicting_settings_metadata_or_custom_wiring(self):
+        target = self.documented_game()
+        scope = self.root / 'Assets/Game/Bootstrap/SelectionInstaller.cs'
+        for path, content, reason in [
+                (scope, '// user wiring', 'manual merge'),
+                (self.root / 'Assets/Settings/FrameworkSettings_App.asset', 'gameId: other', 'game ID'),
+                (scope.with_suffix('.cs.meta'), None, 'metadata')]:
+            with self.subTest(reason=reason):
+                original = path.read_bytes()
+                if content is None:
+                    path.unlink()
+                else:
+                    path.write_text(content)
+                with self.assertRaisesRegex(ValueError, reason):
+                    upgrade(self.root, target)
+                self.assertFalse(target.exists())
+                path.write_bytes(original)
+        collision = self.root / 'Assets/Game/Existing.meta'
+        shutil.copy2(scope.with_suffix('.cs.meta'), collision)
+        with self.assertRaisesRegex(ValueError, 'GUID collision'):
+            upgrade(self.root, target)
+        self.assertFalse(target.exists())
+
+    def test_upgraded_copy_accepts_offline_module_and_recovers_isolated_sdk_input(self):
+        from common.platform_sdk import copy_sdk_input
+        from sync_profiles import STARK_SETTINGS
+        target = self.documented_game()
+        donor = Path(sync('Douyin', self.root)['output'])
+        settings = donor / STARK_SETTINGS
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text('synthetic input')
+        settings.with_suffix('.asset.meta').write_text('guid: synthetic')
+        upgrade(self.root, target, cloud=True)
+        self.assertFalse((target / 'TargetPlatforms').exists())
+        command = [sys.executable, '-B', 'Tools/manage_modules.py', '--add', 'toast']
+        token = json.loads(subprocess.check_output(command, cwd=target))['token']
+        subprocess.check_output(command + ['--apply', token], cwd=target)
+        self.assertIn('toast', json.loads((target / 'game-profile.json').read_text())['resolvedModules'])
+        copy = Path(sync('Douyin', target)['output'])
+        copy_sdk_input(donor, copy, STARK_SETTINGS)
+        sync('Douyin', target)
+        self.assertEqual((copy / STARK_SETTINGS).read_text(), 'synthetic input')
+        self.assertEqual((copy / (STARK_SETTINGS + '.meta')).read_text(), 'guid: synthetic')
+        self.assertEqual(settings.read_text(), 'synthetic input')
+        self.assertFalse((target / STARK_SETTINGS).exists())
+
+    def test_upgrade_checks_docs_skills_and_agent_links_before_copy(self):
+        target = self.documented_game()
+        (self.root / 'local.txt').write_text('not shipped')
+        for name in ['Docs/TESTING.md', 'AGENTS.md', '.agents/skills/hcgf-feature-scaffold/SKILL.md']:
+            with self.subTest(name=name):
+                path = self.root / name
+                original = path.read_text()
+                rel = os.path.relpath(self.root / 'local.txt', path.parent)
+                path.write_text(original + f'\n[read here]({rel}#intro)\n')
+                try:
+                    with self.assertRaisesRegex(ValueError, re.escape(name + ' -> local.txt')):
+                        upgrade(self.root)
+                finally:
+                    path.write_text(original)
+        self.assertFalse(target.exists())
+
+    def test_upgrade_rejects_bypassed_release_guard_and_damaged_identity(self):
+        target = self.documented_game()
+        guard = self.root / 'Assets/Editor/Validation/DevelopmentAdapterGuard.cs'
+        settings = self.root / 'Assets/Settings/FrameworkSettings_App.asset'
+        for path, data, error in (
+                (guard, '// production ads only', 'development build guard'),
+                (guard, None, 'development build guard'),
+                (self.root / 'Assets/Game/Scenes/Boot.unity', None, 'required project file'),
+                (settings.with_suffix('.asset.meta'), None, 'metadata'),
+                (settings.with_suffix('.asset.meta'), 'guid: truncated', 'metadata'),
+                (settings, settings.read_text() + '\n  gameId: other\n', 'game ID')):
+            with self.subTest(file=path.name, error=error):
+                old = path.read_bytes()
+                if data is None:
+                    path.unlink()
+                else:
+                    path.write_text(data)
+                try:
+                    with self.assertRaisesRegex(ValueError, error):
+                        upgrade(self.root, cloud=True)
+                finally:
+                    path.write_bytes(old)
+        self.assertFalse(target.exists())
+
+    def test_upgrade_preserves_relocated_game_code_and_its_guid(self):
+        target = self.documented_game()
+        game = self.root / 'Assets/Game'
+        for name in ('GameLifetimeScope.cs', 'GameLifetimeScope.cs.meta'):
+            (game / 'Bootstrap' / name).rename(game / name)
+        upgrade(self.root, target, cloud=True)
+        for name in ('GameLifetimeScope.cs', 'GameLifetimeScope.cs.meta'):
+            self.assertEqual((game / name).read_bytes(), (target / 'Assets/Game' / name).read_bytes())
+            self.assertFalse((target / 'Assets/Game/Bootstrap' / name).exists())
+
+    def test_upgrade_version_report_is_read_only(self):
+        target = self.documented_game()
+        path = self.root / 'game-profile.json'
+        profile = json.loads(path.read_text())
+        profile['generatorVersion'] = '1.0'
+        path.write_text(json.dumps(profile))
+        report = compatibility(self.root)
+        self.assertFalse(report['supported'])
+        self.assertTrue(report['readOnly'])
+        self.assertEqual(report['reason'], 'missing_historical_baseline')
+        with self.assertRaises(ValueError):
+            upgrade(self.root, target)
+        self.assertFalse(target.exists())
+        self.assertEqual(json.loads(path.read_text()), profile)
 
     def test_shared_upgrade_keeps_platform_tools(self):
         custom = self.root / 'Assets/Game/Editor/MyLevelEditor.cs'

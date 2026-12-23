@@ -29,6 +29,7 @@ namespace Game.Bootstrap
             new UIInstaller(cfg.ui).Install(builder);
             builder.Register(r => new SafeAreaBootStep(r.Resolve<IPlatformService>().GetSafeArea), Lifetime.Singleton)
                 .As<IBootStep>().As<IDisposable>();
+            RegisterMemoryResponders(builder);
         }
 
         protected override bool RegisterCustomAssetBackend(IContainerBuilder builder, AssetSettings settings)

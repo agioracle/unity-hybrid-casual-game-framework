@@ -57,10 +57,17 @@ class ReleaseZipTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     extract_project(self.archive, Path(temp) / 'copy')
 
+    def test_matching_method_in_wrong_fixture_cannot_pass_archive_gate(self):
+        xml = self.base / 'results.xml'
+        name = 'Documentation_BilingualPairs_SkillFrontmatter_AndRelativeLinks_AreValid'
+        xml.write_text('<test-run result="Passed" total="1" passed="1" failed="0" skipped="0">'
+                       f'<test-case name="{name}" fullname="Unrelated.Fixture.{name}" result="Passed"/></test-run>')
+        self.assertEqual('Failed', archive_test_result(xml, 0, 'EditMode')['status'])
+
     def test_unrelated_green_suite_cannot_pass_archive_gate(self):
         xml = self.base / 'results.xml'
         xml.write_text('<test-run result="Passed" total="1" passed="1">'
-                       '<test-case name="Other" result="Passed"/></test-run>')
+                       '<test-case name="Other" fullname="Other.Fixture.Other" result="Passed"/></test-run>')
         for mode in ('EditMode', 'PlayMode'):
             result = archive_test_result(xml, 0, mode)
             self.assertEqual('Failed', result['status'])

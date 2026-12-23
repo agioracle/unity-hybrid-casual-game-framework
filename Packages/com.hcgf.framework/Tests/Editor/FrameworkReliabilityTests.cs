@@ -227,9 +227,17 @@ namespace HCGF.Tests
             try
             {
                 var first = pool.RentAsync("rental", Vector3.zero, Quaternion.identity).GetAwaiter().GetResult();
+                var timers = new HCGF.Core.TimerService();
+                var expired = timers.Schedule(1f, () => Assert.Fail("Previous run timer fired"));
+                timers.Cancel(expired);
                 Assert.IsTrue(first.TryReturn());
                 Assert.IsTrue(pool.TryRent("rental", Vector3.zero, Quaternion.identity, null, out var second));
                 Assert.AreSame(first.Instance, second.Instance);
+                var ticks = 0;
+                timers.Schedule(1f, () => ticks++);
+                timers.Cancel(expired);
+                timers.Step(1f, 1f);
+                Assert.AreEqual(1, ticks);
                 Assert.IsFalse(first.TryReturn());
                 Assert.IsTrue(second.Instance.activeSelf);
                 Assert.Throws<InvalidOperationException>(() => pool.Clear("rental"));

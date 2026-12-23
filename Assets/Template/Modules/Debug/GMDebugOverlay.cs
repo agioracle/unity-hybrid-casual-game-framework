@@ -125,6 +125,13 @@ namespace HCGF.Template.DebugTools
 
         public void Initialize()
         {
+            _builtInSubs.Add(_registry.Register("System", "Toggle Timings", () =>
+            {
+                HCGF.Core.Log.TimingsEnabled = !HCGF.Core.Log.TimingsEnabled;
+                HCGF.Core.Log.Info("Timing", HCGF.Core.Log.TimingsEnabled ? "Enabled" : "Disabled and cleared");
+            }));
+            _builtInSubs.Add(_registry.Register("System", "Print Timings", () =>
+                HCGF.Core.Log.Info("Timing", HCGF.Core.Log.TimingReport())));
             _builtInSubs.Add(_registry.Register("System", "Trigger LowMemory Trim", () =>
                 Cysharp.Threading.Tasks.UniTaskExtensions.Forget(_memory.TrimMemoryAsync(1))));
             _builtInSubs.Add(_registry.Register("System", "Reset Progress", () =>

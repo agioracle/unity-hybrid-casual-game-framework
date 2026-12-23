@@ -23,7 +23,9 @@ Use `HCGF.Platform` in every HCGF game to access host lifecycle, safe area, logi
 - `NullGameRecorderService` (`IGameRecorderService`) and `NullSidebarService` (`ISidebarService`)
 - `PlatformBootStep` (`BootOrder.Platform`)
 
-When `installAds` is `true`, `PlatformInstaller` also runs `AdsInstaller`, which registers `MockAdProvider` (`IAdProvider`), `AdsService` (`IAdsService`, `IAdsReadiness`), `AdsBootStep` (`BootOrder.Platform + 1`), and a shutdown drain step (order `1030`).
+When `installAds` is `true`, `PlatformInstaller` also runs `AdsInstaller`, which registers `AdsService` (`IAdsService`, `IAdsReadiness`), `AdsBootStep` (`BootOrder.Platform + 1`), and a shutdown drain step (order `1030`).
+
+The installer adds `MockAdProvider` only when no `IAdProvider` is registered. Later platform overrides still apply. Query the optional probe on the selected `IAdsService`. If absent, display unknown, keep the service and use the result of an explicit request. Directly injected `IAdsReadiness` returns `Unavailable` with reason `readiness_unknown` for a missing probe. For a custom facade use `installAds: false` and own its startup and shutdown. Installing the default facade over an existing `IAdsService` binding raises a duplicate registration error.
 
 On WeChat and Douyin WebGL builds, [`WeChatPlatformInstaller`](../Platform.WeChat/README.md) or [`DouyinPlatformInstaller`](../Platform.Douyin/README.md) overrides these bindings and registers `MiniGameSnapshotStore` (850 KiB per-record limit), which calls `MiniGameSyncStorage` (`Plugins/HcgfSyncStorage.jslib`) directly so saves bypass SDK write-behind caches.
 
@@ -43,7 +45,7 @@ On WeChat and Douyin WebGL builds, [`WeChatPlatformInstaller`](../Platform.WeCha
 | Type | Purpose |
 |---|---|
 | `IPlatformService` | `Kind`, `IsMiniGame`, `GetSafeArea()`, `InitializeAsync`, `LoginAsync`, `ShareAsync`, `TriggerGC()`, frame rate, and wake lock. |
-| `IAdsService` / `AdsService` | Game-facing ad facade: publishes `AudioInterruptEvent`, enforces `interstitialCooldownSeconds`, tracks analytics, and exposes `IAdsReadiness`. |
+| `IAdsService` / `AdsService` | Publishes `AudioInterruptEvent`, tracks analytics and exposes `IAdsReadiness`. Only `TryShowInterstitialAsync` checks `interstitialCooldownSeconds`. Direct display still checks contention and readiness. Neither entry reads kit ad removal or remote switches. |
 | `IAdProvider` | Platform-specific ad SDK adapter behind `AdsService`. |
 | `IIapService` | Low-level store purchase/restore callback interface. Use `HCGF.Core.IPurchaseService` in [`HCGF.Purchases`](../Purchases/README.md) for verified fulfillment. |
 | `IHapticsService` | Tactile feedback (`Light`, `Medium`, `Heavy`, `Success`, `Warning`, `Failure`) with persisted `Enabled` toggle. |
@@ -62,17 +64,14 @@ using HCGF.Platform;
 public sealed class RewardedAdHelper
 {
     private readonly IAdsService _ads;
-    private readonly IAdsReadiness _readiness;
 
-    public RewardedAdHelper(IAdsService ads, IAdsReadiness readiness)
-    {
-        _ads = ads;
-        _readiness = readiness;
-    }
+    public RewardedAdHelper(IAdsService ads) => _ads = ads;
+    public CapabilityReadiness? Inspect(string placement)
+        => (_ads as IAdsReadiness)?.GetRewardedReadiness(placement);
 
     public async UniTask<bool> TryWatchAsync(string placement, CancellationToken ct)
     {
-        if (!_readiness.GetRewardedReadiness(placement).IsReady)
+        if (Inspect(placement)?.IsReady == false)
             return false;
 
         var result = await _ads.ShowRewardedAsync(placement, ct);
@@ -85,7 +84,9 @@ public sealed class RewardedAdHelper
 
 - Never call `WeChatWASM`, `TTSDK`, or native ad/IAP SDKs directly from gameplay code; always go through `HCGF.Platform` interfaces.
 - Configure placement-specific unit IDs in `PlatformSettings.rewardedPlacements` / `interstitialPlacements` and list mandatory placements in `requiredRewardedPlacements` / `requiredInterstitialPlacements`.
-- Never assume canceling a UI `CancellationToken` frees an active rewarded ad slot: `AdsService` keeps the slot busy until the host finishes so a late callback cannot complete a second impression.
+- After rewarded or interstitial dispatch, canceling the UI `CancellationToken` ends only the wait. `AdsService` holds the slot and audio interruption until the host finishes. Adapters must return a terminal result for every impression.
+- A display request reserves the slot before probing provider readiness. Cancellation or shutdown during the audio interruption notification restores audio and prevents provider dispatch. There is no initial cooldown.
+- Inspect the selected `IAdsService` for optional capabilities. `IInterstitialReadiness.GetInterstitialReadiness` checks direct display readiness without platform cooldown or audio interruption. For kit-owned requests, `IGuardedAdDisplay.ShowGuardedAsync` checks the request synchronously after readiness and audio callbacks. A false check restores audio and returns `NotReady` without display or cooldown. Do not probe recursively while the slot is occupied.
 - Never grant paid items directly from an `IIapService` callback alone; callbacks do not prove ownership or survive crashes without [`HCGF.Purchases`](../Purchases/README.md).
 - Test `AdResult.Dismissed` and `AdResult.NotReady` flows in Editor/Development builds by setting `PlatformSettings.mockRewardedResult`.
 

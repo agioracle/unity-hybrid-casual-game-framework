@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using HCGF.Core.Storage;
+using HCGF.Core;
 using System.Text;
 using HCGF.Core.Identity;
 
@@ -39,10 +40,13 @@ namespace HCGF.Save
 
         internal int RemainingBytes { get; private set; }
 
-        private void InstallCommitted(SaveSnapshot snapshot, int bytes)
+        private int AvailableBytes(int capacity, int bytes, long reserved)
+            => (int)Math.Max(0L, (long)capacity - _keyBytes - bytes - reserved);
+
+        private void InstallCommitted(SaveSnapshot snapshot, int remaining)
         {
             _committed = snapshot;
-            RemainingBytes = (int)Math.Max(0L, _store.Capabilities.MaxRecordBytes - _keyBytes - bytes - ReservedBytes(snapshot));
+            RemainingBytes = remaining;
             _keys.Clear();
             BlocksWrites = false;
             if (snapshot == null) return;
@@ -50,9 +54,10 @@ namespace HCGF.Save
             BlocksWrites = snapshot.recovery.Exists(record => record.blocksWrites);
         }
 
+        private OperationTiming _pendingTiming;
         private SaveSnapshot _pending;
         private string _pendingRaw;
-        private int _pendingBytes;
+        private int _pendingRemaining;
         private int _slot = -1;
         private int _pendingSlot;
         private bool _loaded;
@@ -93,7 +98,9 @@ namespace HCGF.Save
                     if (newer.epoch < older.epoch) throw new InvalidOperationException("Snapshot crosses a known reset watermark.");
                 }
                 _slot = b != null && (a == null || b.generation > a.generation) ? 1 : a != null ? 0 : -1;
-                InstallCommitted(_slot == 0 ? a : _slot == 1 ? b : null, _slot == 0 ? bytesA : bytesB);
+                var selected = _slot == 0 ? a : _slot == 1 ? b : null;
+                InstallCommitted(selected, AvailableBytes(_store.Capabilities.MaxRecordBytes,
+                    _slot == 0 ? bytesA : bytesB, ReservedBytes(selected)));
                 RecoveredOlderSlot = badA || badB;
                 RecoveryRequired = RecoveredOlderSlot; // Do not silently overwrite evidence or replay paid operations.
                 _loaded = true;
@@ -107,30 +114,43 @@ namespace HCGF.Save
             return _committed == null ? new SaveSnapshot { scopeId = _scope.StorageId } : Clone(_committed);
         }
 
-        public SaveCommitResult Commit(SaveSnapshot candidate) => CommitInternal(candidate, false);
-        internal SaveCommitResult CommitReplica(SaveSnapshot candidate) => CommitInternal(candidate, true);
-        private SaveCommitResult CommitInternal(SaveSnapshot candidate, bool replica)
+        public SaveCommitResult Commit(SaveSnapshot candidate) => CommitInternal(candidate, false, OperationTiming.Begin());
+        internal SaveCommitResult CommitInternal(SaveSnapshot candidate, bool replica, OperationTiming timing)
         {
             RequireWritable();
             if (candidate == null) throw new ArgumentNullException(nameof(candidate));
+            var copy = timing.Stamp();
             var next = Clone(candidate);
+            timing.End(copy, TimingStage.Copy);
             if (next.scopeId != _scope.StorageId || next.generation != (_committed?.generation ?? 0) ||
                 (_committed == null ? !string.IsNullOrEmpty(next.commitId) : next.commitId != _committed.commitId) || next.epoch < (_committed?.epoch ?? 0) || (!replica && next.epoch > (_committed?.epoch ?? 0) + 1))
                 throw new InvalidOperationException("Stale or foreign snapshot candidate.");
             next.generation = checked(next.generation + 1);
             next.commitId = Guid.NewGuid().ToString("N");
-            next.Seal(_scope);
-            var raw = _codec.Serialize(next);
-            // A reservation survives restart and competes with every writer, including cloud metadata.
-            // Charge only the unused part as a receipt grows. Include key bytes for host KV quotas.
-            var bytes = Encoding.UTF8.GetByteCount(raw);
-            var reserved = ReservedBytes(next);
-            if (bytes + reserved + (reserved > 0 ? _keyBytes : 0) > _store.Capabilities.MaxRecordBytes)
-                return new SaveCommitResult(next.commitId);
-            _pending = next;
-            _pendingRaw = raw;
-            _pendingBytes = bytes;
-            _pendingSlot = _slot == 0 ? 1 : 0;
+            var encode = timing.Stamp();
+            var status = TimingResult.Failed;
+            try
+            {
+                next.Seal(_scope);
+                var raw = _codec.Serialize(next);
+                var bytes = Encoding.UTF8.GetByteCount(raw);
+                // Only the unused part of a reservation competes with other writes.
+                var reserved = ReservedBytes(next);
+                var capacity = _store.Capabilities.MaxRecordBytes;
+                if (bytes + reserved + (reserved > 0 ? _keyBytes : 0) > capacity)
+                {
+                    status = TimingResult.NotCommitted;
+                    return new SaveCommitResult(next.commitId);
+                }
+                // No adapter callbacks or serialization between durable confirmation and installation.
+                _pendingRemaining = AvailableBytes(capacity, bytes, reserved);
+                _pendingTiming = timing;
+                _pending = next;
+                _pendingRaw = raw;
+                _pendingSlot = _slot == 0 ? 1 : 0;
+                status = TimingResult.Ok;
+            }
+            finally { timing.End(encode, TimingStage.Encode, status); }
             return WritePending();
         }
 
@@ -138,11 +158,11 @@ namespace HCGF.Save
         public SaveCommitResult RecoverPending()
         {
             if (_pending == null || _writing) throw new InvalidOperationException("No retryable pending candidate.");
-            return WritePending();
+            return WritePending(true);
         }
 
         // Only the signed Prepared format-import record may authorize repair of the first interrupted slot.
-        internal SaveCommitResult ResumeInitialImport(SaveSnapshot prepared)
+        internal SaveCommitResult ResumeInitialImport(SaveSnapshot prepared, bool resuming)
         {
             if (_loaded || _writing || _pending != null) throw new InvalidOperationException("Import recovery requires a fresh journal.");
             prepared.Validate(_scope);
@@ -152,27 +172,34 @@ namespace HCGF.Save
             var b = ReadSlot(1, out var badB, out _);
             if (b != null || badB || (a != null && _json.Serialize(a) != _json.Serialize(prepared)))
                 throw new InvalidOperationException("Import candidate conflicts with existing snapshot evidence.");
-            _pending = Clone(prepared); _pendingRaw = _codec.Serialize(_pending); _pendingSlot = 0; _loaded = true;
-            _pendingBytes = Encoding.UTF8.GetByteCount(_pendingRaw);
+            var next = Clone(prepared);
+            var raw = _codec.Serialize(next);
+            _pendingRemaining = AvailableBytes(_store.Capabilities.MaxRecordBytes, Encoding.UTF8.GetByteCount(raw), ReservedBytes(next));
+            _pendingTiming = OperationTiming.Begin();
+            _pending = next; _pendingRaw = raw; _pendingSlot = 0; _loaded = true;
             // Even a valid cached read cannot acknowledge a prior ambiguous write; repeat the same bytes.
-            return WritePending();
+            return WritePending(resuming);
         }
 
-        private SaveCommitResult WritePending()
+        private SaveCommitResult WritePending(bool recovering = false)
         {
             _writing = true;
             SaveCommitStatus status;
             try
             {
+                var start = _pendingTiming.Stamp();
                 try { status = _store.Write(Key(_pendingSlot), _pendingRaw); }
                 catch { status = SaveCommitStatus.Indeterminate; }
                 if (!Enum.IsDefined(typeof(SaveCommitStatus), status)) status = SaveCommitStatus.Indeterminate;
                 // A failed retry cannot disprove an earlier ambiguous write.
                 if (RecoveryRequired && status == SaveCommitStatus.NotCommitted) status = SaveCommitStatus.Indeterminate;
+                _pendingTiming.End(start, recovering ? TimingStage.Recover : TimingStage.Write,
+                    status == SaveCommitStatus.Committed ? TimingResult.Committed :
+                    status == SaveCommitStatus.NotCommitted ? TimingResult.NotCommitted : TimingResult.Indeterminate);
                 var result = new SaveCommitResult(status, _pending.commitId);
                 if (status == SaveCommitStatus.Committed)
                 {
-                    InstallCommitted(_pending, _pendingBytes);
+                    InstallCommitted(_pending, _pendingRemaining);
                     _slot = _pendingSlot;
                     RecoveryRequired = false;
                     _pending = null; _pendingRaw = null;

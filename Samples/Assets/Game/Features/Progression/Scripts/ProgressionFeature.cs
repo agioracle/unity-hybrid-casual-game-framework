@@ -5,6 +5,7 @@ using Cysharp.Threading.Tasks;
 using HCGF.Core;
 using Game.Core;
 using HCGF.Core.Events;
+using HCGF.Core.Identity;
 using HCGF.Platform;
 using HCGF.Save;
 using HCGF.UI;
@@ -19,7 +20,8 @@ namespace Game.Features.Progression
     [Serializable]
     public sealed class ProgressionSaveDto
     {
-        public int version = 5;
+        public int version = 6;
+        public ResultAdTerms adTerms;
         public string entryTicket;
         public int entryEnergy;
         public int currentLevel = 1;
@@ -61,14 +63,84 @@ namespace Game.Features.Progression
         private string _issuedId;
         private long _issuedNumber;
         private string _issuedSeries;
+        private Func<ResultAdPolicy> _capture;
+        private IPlayerSession _session;
+        private ISaveService _save;
+        private bool _capturing;
+        private RunPolicy? _issuedPolicy;
+
+        // Only the open attempt is transient. Settled terms belong to the committed snapshot.
+        private readonly struct RunPolicy
+        {
+            public readonly PlayerSessionSnapshot Owner;
+            public readonly long Epoch;
+            public readonly ResultAdPolicy Policy;
+            public readonly string SeriesAtStart;
+            public RunPolicy(PlayerSessionSnapshot owner, long epoch, string series, ResultAdPolicy policy)
+            { Owner = owner; Epoch = epoch; SeriesAtStart = series; Policy = policy; }
+        }
+
+        public void BindAdPolicy(IPlayerSession session, ISaveService save, Func<ResultAdPolicy> capture)
+        {
+            if (_capture != null) throw new InvalidOperationException("Result ad policy already bound.");
+            _session = session ?? throw new ArgumentNullException(nameof(session));
+            _save = save ?? throw new ArgumentNullException(nameof(save));
+            _capture = capture ?? throw new ArgumentNullException(nameof(capture));
+        }
+
+        private bool Current(RunPolicy rule) => _session.IsCurrent(rule.Owner) &&
+            _save.CommittedSnapshot?.epoch == rule.Epoch;
+        public ResultAdPolicy? AttemptAdPolicy => _issuedPolicy is RunPolicy issued && Current(issued) ? issued.Policy : (ResultAdPolicy?)null;
+        // A new session can have the same storage ID and epoch before the save service rebinds.
+        internal bool ResultReady => CanMutate;
+        public ResultAdPolicy? LastAdPolicy => ResultReady ? Data.adTerms.Policy : null;
+
+        internal ResultAdDispatchModel Dispatches { get; private set; }
+        public void BindDispatches(ResultAdDispatchModel dispatches)
+        {
+            if (Dispatches != null) throw new InvalidOperationException("Result dispatches already bound.");
+            Dispatches = dispatches ?? throw new ArgumentNullException(nameof(dispatches));
+        }
+
+        internal bool NeedsConfirmation => Data.adTerms.reason == "confirmation_required";
+        internal ResultAdTerms Offer(HCGF.Config.IRemoteConfigService remote)
+        {
+            var terms = Data.adTerms;
+            // A reset can reuse an external ID while its previous local dispatch remains unresolved.
+            if (terms.neverDispatched && Dispatches?.Pending(ResultRewardService.AdOperationId(Data.lastOutcomeId)) == true)
+                return default;
+            if (!Data.lastOutcomeWon || Data.adRewardClaimed || !terms.neverDispatched || terms.hasExtra ||
+                (!string.IsNullOrEmpty(terms.reason) && !NeedsConfirmation) || terms.multiplier != 0) return terms;
+            // A fresh external result has no issued price. Offer current terms for explicit acceptance.
+            var coins = Data.lastOutcomeCoins;
+            var policy = _capture?.Invoke() ?? ResultAdPolicy.Resolve(null, null,
+                ResultAdPolicy.ReadOverride(remote), DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            return ResultAdTerms.Quote(coins, policy);
+        }
 
         // Only an issued run can settle. Closing a result window cannot issue another ID.
         public string BeginAttempt()
         {
             // Issuance is transient. Only the domain commit may change persisted progress.
-            if (HasSnapshot && !CanMutate) throw new InvalidOperationException("Progress is not writable.");
-            _issuedSeries = string.IsNullOrEmpty(Data.runSeries) ? Guid.NewGuid().ToString("N") : Data.runSeries;
+            if (_capturing || (HasSnapshot && !CanMutate)) throw new InvalidOperationException("Progress is not writable.");
+            RunPolicy? captured = null;
+            if (_capture != null)
+            {
+                if (!CanMutate) throw new InvalidOperationException("Start an attempt after Boot.");
+                _capturing = true;
+                try
+                {
+                    var revision = Revision;
+                    var next = new RunPolicy(_session.Current, _save.CommittedSnapshot.epoch, Data.runSeries, _capture());
+                    if (!ResultAdPolicy.Valid(next.Policy.Multiplier) || !Current(next) || revision != Revision || !CanMutate)
+                        throw new InvalidOperationException("Stale attempt.");
+                    captured = next;
+                }
+                finally { _capturing = false; }
+            }
             _issuedNumber = checked(Math.Max(_issuedNumber, Data.settledRun) + 1);
+            _issuedSeries = string.IsNullOrEmpty(Data.runSeries) ? Guid.NewGuid().ToString("N") : Data.runSeries;
+            _issuedPolicy = captured;
             _issuedId = RunPrefix + _issuedSeries + "/" + _issuedNumber.ToString(System.Globalization.CultureInfo.InvariantCulture);
             return _issuedId;
         }
@@ -76,13 +148,15 @@ namespace Game.Features.Progression
         internal bool CanSettle(string id)
         {
             if (id.StartsWith(RunPrefix, StringComparison.Ordinal))
-                return id == _issuedId && _issuedNumber > Data.settledRun;
+                return id == _issuedId && _issuedNumber > Data.settledRun && (_capture == null || AttemptAdPolicy.HasValue);
             return !Data.externalOutcomes.Contains(id);
         }
 
         internal string PendingEntry => Data.entryTicket;
         internal string LastOutcomeId => Data.lastOutcomeId;
         internal bool LastOutcomeWon => Data.lastOutcomeWon;
+        // Settlement advances the stage only on a win.
+        internal bool IsTutorialResult => CurrentLevel.CurrentValue - (LastOutcomeWon ? 1 : 0) <= 1;
         internal long LastOutcomeCoins => Data.lastOutcomeCoins;
         internal bool AdRewardClaimed => Data.adRewardClaimed;
         internal bool ShareRewardClaimed => Data.shareRewardClaimed;
@@ -98,6 +172,9 @@ namespace Game.Features.Progression
             data.entryTicket = null;
             data.entryEnergy = 0;
             data.lastOutcomeId = outcome.OutcomeId; data.lastOutcomeWon = outcome.Won; data.lastOutcomeCoins = outcome.BaseCoins;
+            data.adTerms = outcome.Won && outcome.OutcomeId == _issuedId && AttemptAdPolicy is ResultAdPolicy policy
+                ? ResultAdTerms.Quote(outcome.BaseCoins, policy)
+                : new ResultAdTerms { neverDispatched = outcome.Won };
             data.adRewardClaimed = false; data.shareRewardClaimed = false;
             if (outcome.Won)
             {
@@ -108,15 +185,18 @@ namespace Game.Features.Progression
             }
             else data.winStreak = 0;
         }
-        public override int SchemaVersion => 5;
+        public override int SchemaVersion => 6;
         protected override void Migrate(ProgressionSaveDto loaded)
         {
             if (loaded.version > SchemaVersion) throw new NotSupportedException("Future progression schema.");
             if (loaded.version < 2) { loaded.bestWinStreak = Math.Max(loaded.bestWinStreak, loaded.winStreak); loaded.version = 2; }
             loaded.externalOutcomes ??= new List<string>();
-            if (loaded.version < 4 && !string.IsNullOrEmpty(loaded.lastOutcomeId) && !loaded.externalOutcomes.Contains(loaded.lastOutcomeId))
+            // A partial import can retain the last ID without its external replay history.
+            if (!string.IsNullOrEmpty(loaded.lastOutcomeId) && !loaded.lastOutcomeId.StartsWith(RunPrefix, StringComparison.Ordinal) &&
+                !loaded.externalOutcomes.Contains(loaded.lastOutcomeId))
                 loaded.externalOutcomes.Add(loaded.lastOutcomeId);
             if (loaded.version < 5) { loaded.entryTicket = null; loaded.entryEnergy = 0; }
+            if (loaded.version < 6 && loaded.lastOutcomeWon) loaded.adTerms.Migrate(loaded.lastOutcomeCoins);
             loaded.version = SchemaVersion;
         }
         protected override void Validate(ProgressionSaveDto data)
@@ -131,12 +211,20 @@ namespace Game.Features.Progression
         }
         protected override void OnLoaded()
         {
-            // Installing a reset, account or cloud snapshot invalidates any ticket from the previous state.
-            if (_issuedId != null && (_issuedSeries != Data.runSeries || Data.settledRun >= _issuedNumber))
+            // Before the first numbered settlement a legacy claim can publish the same empty series.
+            // Compare with the persisted series at issuance, not the provisional ID for the new run.
+            if (_issuedId != null && (Data.settledRun >= _issuedNumber ||
+                (_issuedPolicy is RunPolicy pending
+                    ? pending.SeriesAtStart != Data.runSeries || !Current(pending)
+                    : _issuedSeries != Data.runSeries)))
+            {
                 _issuedId = null;
+                _issuedPolicy = null;
+            }
             _currentLevel.Value = Data.currentLevel;
             _winStreak.Value = Data.winStreak;
         }
+
 
         public void Dispose()
         {

@@ -105,11 +105,12 @@ namespace Game.Bootstrap
             _remoteConfig.ApplyOverrides(new Dictionary<string, string>
             {
                 [GameRemoteKeys.LevelEnergyCost] = _remoteExperimentEnabled ? "2" : "5",
-                [GameRemoteKeys.ResultAdMultiplier] = _remoteExperimentEnabled ? "5" : "3",
+                [GameRemoteKeys.ResultAdMultiplier] = _remoteExperimentEnabled
+                    ? FormattableString.Invariant($"v1:2:5:{_time.UtcNowSeconds + 3600}") : "",
             });
             _toast.Show(_remoteExperimentEnabled
-                ? "RemoteConfig B: Energy=2, Ad=x5"
-                : "RemoteConfig A: Energy=5, Ad=x3");
+                ? "Next run: Energy=2, Ad=x5 (1h)"
+                : "Next run: Energy=5, local ad multiplier");
         }
 
         public void Dispose()

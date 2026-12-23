@@ -1,0 +1,17 @@
+// Only the disposable test project reads this synthetic snapshot.
+private const string Snapshot = "isolated-test-save.json";
+[Serializable]
+private class Entries { public string[] keys, values; }
+public readonly bool Restored = System.IO.File.Exists(Snapshot);
+public TestMemoryStorage()
+{
+    if (!Restored) return;
+    var data = JsonUtility.FromJson<Entries>(System.IO.File.ReadAllText(Snapshot));
+    for (int i = 0; i < data.keys.Length; i++) _values.Add(data.keys[i], data.values[i]);
+}
+
+public void Export()
+{
+    var data = new Entries { keys = new List<string>(_values.Keys).ToArray(), values = new List<string>(_values.Values).ToArray() };
+    System.IO.File.WriteAllText(Snapshot, JsonUtility.ToJson(data));
+}

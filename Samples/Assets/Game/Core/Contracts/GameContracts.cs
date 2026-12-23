@@ -17,6 +17,8 @@ namespace Game.Core
     {
         public const string LevelEnergyCost = "level_energy_cost";
         public const string ResultAdMultiplier = "result_ad_multiplier";
+        public const string ResultRewardEnabled = "result.reward_enabled";
+        public const string ResultOfferEnabled = "result.offer_enabled";
     }
 
     /// <summary>Shared payload passed from Gameplay to Result without coupling peer feature assemblies.</summary>
@@ -83,6 +85,12 @@ namespace Game.Core
         UniTask<HCGF.Core.OperationResult> CompleteLevelAsync(LevelOutcomeArgs outcome, CancellationToken ct = default);
     }
 
+    /// <summary>Capture the owner and reset epoch once per result opening.</summary>
+    public interface IResultDecisions
+    {
+        System.Func<bool, ResultDecision> ForResult(LevelOutcomeArgs outcome);
+    }
+
     /// <summary>Outcome rewards own their atomic claims; presenters never prepare save batches.</summary>
     public interface IResultRewardService
     {
@@ -92,6 +100,18 @@ namespace Game.Core
         bool HasShareReward(string outcomeId);
         UniTask<HCGF.Core.OperationResult> ClaimAdAsync(string outcomeId, CancellationToken ct = default);
         UniTask<HCGF.Core.OperationResult> ShareAsync(string outcomeId, string title, CancellationToken ct = default);
+    }
+
+    /// <summary>Reject a changed offer between the popup click and the durable reservation.</summary>
+    public interface IResultAdConfirmation
+    {
+        UniTask<HCGF.Core.OperationResult> ConfirmAdAsync(string outcomeId, int displayedMultiplier, CancellationToken ct);
+    }
+
+    /// <summary>Optional evidence for displaying a completed grant. Never infer it from a live quote.</summary>
+    public interface IClaimedResultMultiplier
+    {
+        int? GetClaimedMultiplier(LevelOutcomeArgs outcome);
     }
 
     /// <summary>Read-only combat stats contract consumed by Gameplay and implemented by HeroUpgrade.</summary>

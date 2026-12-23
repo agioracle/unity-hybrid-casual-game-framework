@@ -229,6 +229,24 @@ namespace HCGF.Tests
             Assert.AreEqual(2, b.Spawns);
         }
 
+        [TestCase(5, 123, 135, 5, 0, 0, true)]
+        [TestCase(5, 0, 135, 5, 0, 0, false)]
+        [TestCase(1, 0, 100, 1, 100, 10, true)]
+        [TestCase(1, 120, 100, 1, 100, 10, true)]
+        [TestCase(1, 100, 109, 1, 100, 1, false)]
+        [TestCase(1, 100, 110, 2, 110, 10, true)]
+        [TestCase(1, 100, 132, 4, 130, 8, true)]
+        [TestCase(1, 100, 150, 5, 0, 0, true)]
+        public void OfflineRegenClock_Boundaries(long amount, long anchor, long now,
+            long expectedAmount, long expectedAnchor, int seconds, bool changed)
+        {
+            var result = OfflineRegenClock.Evaluate(amount, 5, 10, anchor, now);
+            Assert.AreEqual(expectedAmount, result.NewAmount);
+            Assert.AreEqual(expectedAnchor, result.NewAnchorUtc);
+            Assert.AreEqual(seconds, result.SecondsToNext);
+            Assert.AreEqual(changed, result.Changed);
+        }
+
         [Test]
         public void OfflineRegenClock_ClockRollback_ClampsWithoutFreezingRegen()
         {
@@ -793,6 +811,7 @@ namespace HCGF.Tests
 
         private sealed class OrderTrackingAssetService : IAssetService
         {
+            public UniTaskCompletionSource PendingUnload;
             private readonly List<string> _order;
             public OrderTrackingAssetService(List<string> order) => _order = order;
             public bool IsInitialized => true;
@@ -805,7 +824,7 @@ namespace HCGF.Tests
             public UniTask UnloadUnusedAsync()
             {
                 _order.Add("unload_unused");
-                return UniTask.CompletedTask;
+                return PendingUnload?.Task ?? UniTask.CompletedTask;
             }
         }
 
@@ -828,6 +847,25 @@ namespace HCGF.Tests
 
             mem.TrimMemoryAsync(1).GetAwaiter().GetResult();
             Assert.AreEqual(new[] { "release_1", "unload_unused", "platform_gc" }, order);
+        }
+
+        [Test]
+        public void MemoryPressureService_DisposeDuringUnloadDetachesPlatformAndBus()
+        {
+            var order = new List<string>();
+            var bus = new EventBus();
+            var assets = new OrderTrackingAssetService(order) { PendingUnload = new UniTaskCompletionSource() };
+            using var mem = new MemoryPressureService(assets, bus);
+            mem.Initialize();
+            mem.Initialize();
+            mem.SetGarbageCollector(() => order.Add("stale_gc"));
+            var trim = mem.TrimMemoryAsync(1);
+            mem.Dispose();
+            assets.PendingUnload.TrySetResult();
+            trim.GetAwaiter().GetResult();
+            bus.Publish(new MemoryWarningEvent(1));
+            mem.TrimMemoryAsync(1).GetAwaiter().GetResult();
+            CollectionAssert.AreEqual(new[] { "unload_unused" }, order);
         }
 
         private sealed class DelayedPrefabAssetService : IAssetService
@@ -1466,6 +1504,24 @@ namespace HCGF.Tests
 
                 ui.CloseAsync<TestCachedPresenter>().GetAwaiter().GetResult();
 
+                // A delayed render captured by the previous opening must never update the next one.
+                for (var i = 0; i < 100; i++)
+                {
+                    var stale = presenter.LastOpenToken;
+                    void FinishRender() { if (!stale.IsCancellationRequested) createdView.gameObject.name = "stale"; }
+                    Assert.AreSame(presenter, ui.OpenAsync<TestCachedPresenter>().GetAwaiter().GetResult());
+                    FinishRender();
+                    Assert.AreNotEqual("stale", createdView.gameObject.name);
+                    Assert.IsTrue(stale.IsCancellationRequested);
+                    Assert.IsFalse(presenter.LastOpenToken.IsCancellationRequested);
+                    source.Value++;
+                    Assert.AreEqual(i + 3, presenter.ObservedEvents);
+                    ui.CloseAsync<TestCachedPresenter>().GetAwaiter().GetResult();
+                    source.Value++;
+                    Assert.AreEqual(i + 3, presenter.ObservedEvents);
+                }
+                Assert.AreEqual(102, presenter.CloseCalls);
+
                 // Scenario B: OpenAsync fails during View.ShowAsync -> full rollback of View & Presenter
                 createdTransition.FailShow = true;
                 Assert.Throws<InvalidOperationException>(() => ui.OpenAsync<TestCachedPresenter>().GetAwaiter().GetResult());
@@ -1474,7 +1530,7 @@ namespace HCGF.Tests
                 Assert.IsTrue(presenter.LastOpenToken.IsCancellationRequested);
 
                 source.Value = 4;
-                Assert.AreEqual(2, presenter.ObservedEvents);
+                Assert.AreEqual(102, presenter.ObservedEvents);
             }
             finally
             {

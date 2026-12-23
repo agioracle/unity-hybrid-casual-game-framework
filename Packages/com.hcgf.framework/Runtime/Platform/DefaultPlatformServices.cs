@@ -12,18 +12,30 @@ using UnityEngine;
 
 namespace HCGF.Platform
 {
+    /// <summary>Optional final check after readiness and audio callbacks, before provider dispatch.</summary>
+    public interface IGuardedAdDisplay
+    {
+        UniTask<AdResult> ShowGuardedAsync(string placement, bool rewarded, Func<bool> canDispatch);
+    }
+
+    /// <summary>Optional inspection of the selected facade. Never starts an impression.</summary>
+    public interface IInterstitialReadiness
+    {
+        CapabilityReadiness GetInterstitialReadiness(string placement);
+    }
+
     /// <summary>
     /// Orchestrates <see cref="IAdProvider"/>: pauses audio via <see cref="AudioInterruptEvent"/>,
     /// enforces interstitial cooldowns, and tracks ad impressions in <see cref="IAnalyticsService"/>.
     /// </summary>
     [UnityEngine.Scripting.Preserve]
-    public sealed class AdsService : IAdsService, IAdsReadiness
+    public sealed class AdsService : IAdsService, IAdsReadiness, IInterstitialReadiness, IGuardedAdDisplay
     {
         private readonly IAdProvider _provider;
         private readonly IEventBus _bus;
         private readonly IAnalyticsService _analytics;
         private readonly PlatformSettings _settings;
-        private float _lastInterstitialTime = -999f;
+        private double _lastInterstitialTime = double.NegativeInfinity;
         private bool _showing;
         private bool _initialized;
         private bool _initializationFailed;
@@ -38,6 +50,19 @@ namespace HCGF.Platform
             _settings = settings; _initialized = !requireInitialization;
         }
 
+        internal async UniTask InitializeAsync(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            var succeeded = true;
+            try { await _provider.InitializeAsync(ct); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception) { succeeded = false; }
+            finally { await UniTask.SwitchToMainThread(); }
+            ct.ThrowIfCancellationRequested();
+            CompleteInitialization(succeeded);
+            if (!succeeded) Log.Warning("Ads", "Ad initialization failed; local gameplay remains available.");
+        }
+
         internal void CompleteInitialization(bool succeeded) { _initialized = succeeded; _initializationFailed = !succeeded; }
         public CapabilityReadiness GetRewardedReadiness(string placement = "default")
         {
@@ -45,77 +70,86 @@ namespace HCGF.Platform
             if (_initializationFailed) return new CapabilityReadiness(CapabilityState.Unavailable, "ad_initialization_failed");
             if (!_initialized) return new CapabilityReadiness(CapabilityState.Initializing, "ad_initializing");
             if (_showing) return new CapabilityReadiness(CapabilityState.Busy, "ad_showing");
-            return _provider.IsRewardedReady(placement) ? new CapabilityReadiness(CapabilityState.Ready) :
+            return ReadyForDisplay(placement, rewarded: true) ? new CapabilityReadiness(CapabilityState.Ready) :
                 new CapabilityReadiness(CapabilityState.Unavailable, "placement_not_ready");
         }
+        // Like direct display, this probe leaves frequency policy to its caller.
+        public CapabilityReadiness GetInterstitialReadiness(string placement)
+        {
+            if (_stopping || !_initialized) return new CapabilityReadiness(CapabilityState.Unavailable, "ads_unavailable");
+            if (_showing) return new CapabilityReadiness(CapabilityState.Busy, "ad_showing");
+            return ReadyForDisplay(placement, rewarded: false) ? new CapabilityReadiness(CapabilityState.Ready) :
+                new CapabilityReadiness(CapabilityState.Unavailable, "placement_not_ready");
+        }
+
         public void StopAccepting() => _stopping = true;
         public async UniTask DrainAsync() { while (_showing) await UniTask.Yield(); }
 
-        public bool IsRewardedReady(string placement = "default") => _initialized && !_stopping && !_showing && _provider.IsRewardedReady(placement);
+        public bool IsRewardedReady(string placement = "default") => _initialized && !_stopping && !_showing && ReadyForDisplay(placement, rewarded: true);
 
-        public async UniTask<AdResult> ShowRewardedAsync(string placement = "default", CancellationToken cancellationToken = default)
-        {
-            if (!_initialized || _stopping) return AdResult.NotReady;
-            if (_showing) return AdResult.Failed;
-            if (!_provider.IsRewardedReady(placement)) return AdResult.NotReady;
-            cancellationToken.ThrowIfCancellationRequested();
-            // A cancelled observer cannot release the host slot for a second impression.
-            return await ShowOwnedRewardedAsync(placement).AttachExternalCancellation(cancellationToken);
-        }
-
-        private async UniTask<AdResult> ShowOwnedRewardedAsync(string placement)
-        {
-            _showing = true;
-            NotifyAudio(true);
-            try
-            {
-                var result = await _provider.ShowRewardedAsync(placement, CancellationToken.None);
-                TrackResult("ad_rewarded", new Dictionary<string, object>
-                {
-                    ["placement"] = placement,
-                    ["result"] = result.ToString(),
-                });
-                if (result == AdResult.Rewarded)
-                {
-                    // Showing a rewarded ad resets interstitial timer so players aren't double-hit with ads.
-                    _lastInterstitialTime = Time.realtimeSinceStartup;
-                }
-                return result;
-            }
-            finally
-            {
-                _showing = false;
-                NotifyAudio(false);
-            }
-        }
+        public UniTask<AdResult> ShowRewardedAsync(string placement = "default", CancellationToken cancellationToken = default)
+            => ShowAsync(placement, true, null, cancellationToken);
 
         public UniTask<AdResult> TryShowInterstitialAsync(string placement = "default", CancellationToken cancellationToken = default)
         {
             if (!_initialized || _stopping) return UniTask.FromResult(AdResult.NotReady);
             if (_showing) return UniTask.FromResult(AdResult.Failed);
-            if (Time.realtimeSinceStartup - _lastInterstitialTime < _settings.interstitialCooldownSeconds)
+            if (Time.realtimeSinceStartupAsDouble - _lastInterstitialTime < _settings.interstitialCooldownSeconds)
                 return UniTask.FromResult(AdResult.Cooldown);
 
             return ShowInterstitialAsync(placement, cancellationToken);
         }
 
-        public async UniTask<AdResult> ShowInterstitialAsync(string placement = "default", CancellationToken cancellationToken = default)
+        public UniTask<AdResult> ShowInterstitialAsync(string placement = "default", CancellationToken cancellationToken = default)
+            => ShowAsync(placement, false, null, cancellationToken);
+
+        public UniTask<AdResult> ShowGuardedAsync(string placement, bool rewarded, Func<bool> canDispatch)
+            => ShowAsync(placement, rewarded, canDispatch, CancellationToken.None);
+
+        private async UniTask<AdResult> ShowAsync(string placement, bool rewarded, Func<bool> canDispatch,
+            CancellationToken cancellationToken)
         {
             if (!_initialized || _stopping) return AdResult.NotReady;
             if (_showing) return AdResult.Failed;
-            if (!_provider.IsInterstitialReady(placement))
-                return AdResult.NotReady;
+            if (!ReadyForDisplay(placement, rewarded)) return AdResult.NotReady;
+            cancellationToken.ThrowIfCancellationRequested();
+            return await ShowOwnedAsync(placement, rewarded, canDispatch, cancellationToken).AttachExternalCancellation(cancellationToken);
+        }
 
+        // Provider probes can synchronously call back into the facade before ShowOwnedAsync.
+        private bool ReadyForDisplay(string placement, bool rewarded)
+        {
+            _showing = true;
+            try
+            {
+                var ready = rewarded ? _provider.IsRewardedReady(placement) : _provider.IsInterstitialReady(placement);
+                return ready && !_stopping;
+            }
+            finally { _showing = false; }
+        }
+
+        // The host owns the slot until a terminal callback, even if the window stops waiting.
+        private async UniTask<AdResult> ShowOwnedAsync(string placement, bool rewarded, Func<bool> canDispatch, CancellationToken cancellationToken)
+        {
             _showing = true;
             NotifyAudio(true);
             try
             {
-                var result = await _provider.ShowInterstitialAsync(placement, cancellationToken);
-                if (result == AdResult.Rewarded || result == AdResult.Dismissed)
+                // Audio observers may synchronously cancel the request or shut down the service.
+                if (_stopping || (canDispatch != null && !canDispatch())) return AdResult.NotReady;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_stopping) return AdResult.NotReady;
+                AdResult result;
+                try
                 {
-                    _lastInterstitialTime = Time.realtimeSinceStartup;
+                    result = await (rewarded
+                        ? _provider.ShowRewardedAsync(placement, CancellationToken.None)
+                        : _provider.ShowInterstitialAsync(placement, CancellationToken.None));
                 }
-                TrackResult("ad_interstitial", new Dictionary<string, object>
+                finally { await UniTask.SwitchToMainThread(); }
+                if (result == AdResult.Rewarded || (!rewarded && result == AdResult.Dismissed))
+                    _lastInterstitialTime = Time.realtimeSinceStartupAsDouble;
+                TrackResult(rewarded ? "ad_rewarded" : "ad_interstitial", new Dictionary<string, object>
                 {
                     ["placement"] = placement,
                     ["result"] = result.ToString(),

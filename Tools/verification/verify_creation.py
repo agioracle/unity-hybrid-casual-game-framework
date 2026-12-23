@@ -7,6 +7,7 @@ import subprocess
 import shutil
 import sys
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -14,6 +15,7 @@ from common.platform_sdk import TARGETS, preflight, sdk_inputs, copy_sdk_input
 from sync_profiles import SHARED, sync_all
 from creation.generator import export, generate, project_plan
 from upgrade_game import upgrade
+from verification.architecture import composition
 from verification.common.unity import ROOT, UNITY, run_process
 from verification.common.reports import evidence_root, test_result, asset_result, digest
 from verification.common.release_zip import archive_test_result, check_initialized, extract_project
@@ -21,9 +23,9 @@ from verification.common.workspace import workspace, copy_cache
 from verification.platforms.minigames import run_tests, run_exports
 
 PROJECTS = {
-    'standard': ('json', []),
+    'standard': composition.PROFILES['standard'],
     'full': ('json', ['ads', 'iap', 'cloud', 'economy', 'quests', 'checkin', 'toast', 'flying', 'entitlements', 'debug', 'remote']),
-    'no-config': ('none', []),
+    'no-config': composition.PROFILES['no-config'],
     'xlsx': ('excel', ['quests', 'ads']),
     'daily': ('json', ['checkin', 'toast', 'tables']),
     'offline': ('none', ['ads', 'flying']),
@@ -154,19 +156,79 @@ def workflow(args, host, logs):
         (logs / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
 
 
+# Independent expectations for the six A09 controls. Only alter disposable tests.
+CONFIG_CONTROLS = {
+    'standard': ('json', True, True), 'xlsx': ('excel', True, True),
+    'tables-only': ('json', True, False), 'localization-only': ('json', False, True),
+    'no-config': ('none', False, False), 'remote-only': ('none', False, False),
+}
+
+
+def config_control(project, case):
+    source, tables, localization = CONFIG_CONTROLS[case]
+    remote = case == 'remote-only'
+    folder = project / 'Sources/ConfigSource'
+    if source == 'none':
+        if folder.exists() or (project / 'Assets/Game/Data/Configs').exists():
+            raise ValueError('Unexpected config sources or tables in ' + case)
+    else:
+        if (folder / 'JSON').exists() != (source == 'json') or (folder / 'Luban/Excels').exists() != (source == 'excel'):
+            raise ValueError('Wrong authoring source: ' + case)
+        expected = {'settingsJson': 'Assets/Game/Data/Configs/Tables/settings.json',
+                    'locEnJson': 'Assets/Game/Data/Configs/Localization/loc_en.json',
+                    'locZhJson': 'Assets/Game/Data/Configs/Localization/loc_zh.json'}
+        for flags in ([], [], ['--check']):
+            data = json.loads(subprocess.check_output(
+                [sys.executable, '-B', 'Sources/ConfigSource/export_configs.py', '--bindings', *flags], cwd=project, timeout=120))
+            actual = {item['field']: item['path'] for item in data['bindings']}
+            if (data['status'] != 'Passed' or data['changed'] or len(data['bindings']) != len(expected) or
+                    actual != expected or not all((project / path).is_file() for path in expected.values())):
+                raise ValueError(f'{case}: unstable export or missing bindings: {data}')
+    checks = []
+    for contract, present in [('IConfigService', tables), ('ILocalizationService', localization), ('IRemoteConfigService', remote)]:
+        # none must not need a new static assembly reference to run this negative check.
+        checks.append(f'Assert.AreEqual({str(present).lower()}, scope.Container.TryResolve('
+                      f'System.Type.GetType("HCGF.Config.{contract}, HCGF.Config", true), out _));')
+    key = 'probe' if case == 'standard' else 'startup.ready'
+    if tables:
+        checks.append(f'Assert.AreEqual("{key}", scope.Container.Resolve<HCGF.Config.IConfigService>()'
+                      '.Get<Game.Core.Configs.ProjectSettingsTable>().FindByKey("startup").textKey);')
+    if localization:
+        checks.append('var languages = scope.Container.Resolve<HCGF.Config.ILocalizationService>();')
+        for language, phrase in [('en', 'Framework ready'), ('zh', '框架已就绪')]:
+            expected_text = 'Table reload verified' if case == 'standard' else phrase
+            checks.append(f'languages.SetLanguage("{language}");')
+            checks.append(f'Assert.AreEqual("{language}", languages.CurrentLanguage);')
+            checks.append(f'Assert.AreEqual("{expected_text}", languages.Get("{key}"));')
+    if remote:
+        checks.append('Assert.IsFalse(scope.Container.Resolve<HCGF.Config.IRemoteConfigService>().IsFetched);')
+    test = project / 'Assets/Game/Tests/PlayMode/StarterPlayTests.cs'
+    anchor = '                var shutdown = scope.ShutdownAsync();'
+    text = test.read_text()
+    if text.count(anchor) != 1:
+        raise ValueError('Missing config probe insertion point')
+    test.write_text(text.replace(anchor, ''.join('                ' + line + '\n' for line in checks) + anchor))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mac-player', action='store_true')
-    parser.add_argument('--case', action='append', choices=[*PROJECTS, 'remote-only', 'modules', 'config-menu', 'workflow', 'generated', 'ios'])
+    parser.add_argument('--case', action='append', choices=[*PROJECTS, 'onboarding', 'upgrade', 'ads-only', 'hybrid', 'authors', 'score', 'remote-only', 'tables-only', 'localization-only', 'modules', 'config-menu', 'workflow', 'generated', 'ios'])
     parser.add_argument('--sdk-root', type=Path, default=ROOT, help='Parent of SDK donor IsolatedProjects')
     parser.add_argument('--target', choices=TARGETS, help='Limit generated SDK verification to one platform')
     parser.add_argument('--export', action='store_true', help='Verify generated mini-game exports')
     parser.add_argument('--keep-project', action='store_true', help='Retain temporary projects for debugging')
     parser.add_argument('--release-zip', type=Path, help='Run in-place wizard and full suites on a trusted source ZIP')
+    parser.add_argument('--guest-zip', type=Path, help='Optional historical same-generator source ZIP for upgrade')
     args = parser.parse_args()
+    if args.guest_zip and ('upgrade' not in (args.case or []) or not args.guest_zip.is_file()):
+        parser.error('--guest-zip requires --case upgrade and an existing ZIP')
+    extra = ('onboarding', 'upgrade')
+    if not args.release_zip and set(extra).intersection(args.case or []):
+        parser.error('onboarding and upgrade require --release-zip')
     if args.release_zip:
-        if args.mac_player or set(args.case or []) - set(ARCHIVE_CASES):
-            parser.error('--release-zip supports only ' + ', '.join(ARCHIVE_CASES))
+        if args.mac_player or set(args.case or []) - set(ARCHIVE_CASES + extra):
+            parser.error('--release-zip supports only ' + ', '.join(ARCHIVE_CASES + extra))
         if not args.release_zip.is_file():
             parser.error('Missing ZIP: ' + str(args.release_zip))
         args.case = args.case or ARCHIVE_CASES
@@ -215,9 +277,16 @@ def run(args, directory):
 
     def initialize_archive(case, config, modules):
         nonlocal cache_source
-        project = extract_project(archive, directory / case)
+        selected = archive
+        if case == 'guest' and args.guest_zip:
+            selected = directory / 'guest.zip'
+            shutil.copyfile(args.guest_zip, selected)
+            if digest(selected) == digest(archive):
+                raise ValueError('--guest-zip must differ from the candidate. Omit it for a same-source control.')
+            record('guest-source', 'Passed', archiveSha256=digest(selected))
+        project = extract_project(selected, directory / case)
         # Restore packages from the archive lock once. Never use the authoring checkout's cache.
-        if cache_source:
+        if cache_source and selected == archive:
             copy_cache(project, cache_source)
         (project.parent / 'selection.json').write_text(json.dumps(dict(config=config, modules=modules)))
         probe = project / 'Assets/Editor/InitializeProbe.cs'
@@ -229,7 +298,7 @@ def run(args, directory):
         probe.unlink()
         probe.with_suffix('.cs.meta').unlink(missing_ok=True)
         record(step, 'Passed', **check_initialized(project, config, modules))
-        if not cache_source:
+        if not cache_source and selected == archive:
             cache_source = project
         return project
 
@@ -237,6 +306,14 @@ def run(args, directory):
         xml = logs / (step + '.xml')
         code = launch(project, step, ['-runTests', '-testPlatform', mode, *options, '-testResults', str(xml)])
         result = archive_test_result(xml, code, mode) if archive else test_result(xml, code)
+        if not archive and mode == 'PlayMode' and result['status'] == 'Passed':
+            required = ['Game.Tests.PlayMode.StarterPlayTests.BootInteractAndReload']
+            if step in composition.PROFILES or step in ('full', 'modules'):
+                required.append('Game.Tests.PlayMode.StarterPlayTestsMemory.TrimKeepsActiveObjectsAndReleasesCaches')
+            passed = [case.get('fullname') for case in ET.parse(xml).iter('test-case') if case.get('result') == 'Passed']
+            invalid = [name for name in required if passed.count(name) != 1]
+            if invalid or len(passed) != result['total']:
+                result.update(status='Failed', reason='Inconsistent starter probes: ' + str(invalid))
         record(step, **result)
 
     def config_menu():
@@ -275,7 +352,7 @@ def run(args, directory):
         previous = None
         for version in ['iaa', 'hybrid']:
             if previous:
-                project = directory / version
+                project = directory / 'player-hybrid'
                 change = upgrade(previous, project, cloud=True)
                 (logs / 'upgrade.json').write_text(json.dumps(change, indent=2))
                 for suffix in ('App', 'MiniGame'):
@@ -314,6 +391,22 @@ def run(args, directory):
 
     try:
         for case in dict.fromkeys(args.case or PROJECTS):
+            if case in ('onboarding', 'upgrade'):
+                from verification.architecture import onboarding
+                if case == 'onboarding':
+                    onboarding.walkthrough(initialize_archive, logs, launch, record)
+                else:
+                    host = extract_project(archive, directory / 'upgrade-host')
+                    onboarding.upgrade_paths(host, initialize_archive, logs, launch, record, bool(args.guest_zip))
+                continue
+            if case == 'score':
+                from verification.architecture.score import editor_case
+                editor_case(directory, logs, launch, suite, record)
+                continue
+            if case == 'authors':
+                from verification.architecture.authors import editor_case
+                editor_case(directory, logs, launch, suite, record)
+                continue
             if case == 'workflow':
                 workflow(args, directory / case, logs / case)
                 record(case, 'Passed')
@@ -331,7 +424,11 @@ def run(args, directory):
             if case == 'config-menu':
                 config_menu()
                 continue
-            if case == 'remote-only':
+            if case in composition.PROFILES:
+                config, modules = composition.PROFILES[case]
+            elif case in ('tables-only', 'localization-only'):
+                config, modules = 'json', [case.split('-')[0]]
+            elif case == 'remote-only':
                 config, modules = 'none', ['remote']
             elif case not in ('host', 'modules'):
                 config, modules = PROJECTS[case]
@@ -366,7 +463,17 @@ def run(args, directory):
                     probe.unlink()
                     probe.with_suffix('.cs.meta').unlink(missing_ok=True)
             else:
-                project = create(case, project_plan('com.hcgf.' + config + stamp, modules, config=config))
+                platform = 'Shared' if case in composition.PROFILES else 'Android'
+                project = create(case, project_plan('com.hcgf.' + config + stamp, modules, platform, config))
+            if not archive and case in composition.PROFILES:
+                composition.stage(project)
+            if not archive and (case in composition.PROFILES or case in ('full', 'modules')):
+                tests = project / 'Assets/Game/Tests/PlayMode'
+                refs = json.loads((tests / 'Game.Tests.PlayMode.asmdef').read_text())['references']
+                missing = {'HCGF.Assets', 'HCGF.Audio', 'HCGF.Platform'} - set(refs)
+                if missing:
+                    raise ValueError('Probe references missing: ' + str(sorted(missing)))
+                shutil.copy2(TEMPLATES / 'MemoryProbe.cs.in', tests / 'MemoryProbe.cs')
             if not archive and case == 'store':
                 # Only the disposable simulated store is allowed to create test orders.
                 test = project / 'Assets/Game/Tests/PlayMode/StarterPlayTests.cs'
@@ -384,6 +491,8 @@ def run(args, directory):
                 export(project, 'json')
                 test = project / 'Assets/Game/Tests/PlayMode/StarterPlayTests.cs'
                 test.write_text(test.read_text().replace('Contains(Application.productName)', 'Contains("Table reload verified")'))
+            if not archive and case in CONFIG_CONTROLS:
+                config_control(project, case)
             if not archive and case in ('standard', 'xlsx'):
                 tests = project / 'Assets/Editor/Tests'
                 tests.mkdir()
@@ -391,6 +500,8 @@ def run(args, directory):
                 shutil.copy2(TEMPLATES / 'ManifestBindingTests.cs.in', tests / 'ManifestBindingTests.cs')
             if case != 'host':
                 suite(project, case, 'PlayMode', [] if archive else ['-testFilter', 'StarterPlayTests'])
+            if not archive and case in composition.PROFILES:
+                composition.check(case, project, logs / (case + '.xml'), logs / (case + '-providers.json'))
             step = case + '-assets'
             code = launch(project, step, ['-quit', '-executeMethod', 'HCGF.Editor.MiniGameAssetValidator.ValidateProjectAssetsBatch'])
             log = logs / (step + '.log')

@@ -135,6 +135,32 @@ namespace Game.Simulation.Tests
         }
 
         [Test]
+        public void ForagerConsumesOnlyAtCooldownBoundaries()
+        {
+            var agent = new Forager(_player.transform, null, 2, 1f, 0.25f);
+            for (var tick = 0; tick < 12; tick++)
+            {
+                agent.Step(0.25f);
+                Assert.AreEqual(tick < 4 ? 1 : 0, agent.Food, "tick " + tick);
+                if (tick == 0) Assert.AreEqual(0.7f, agent.Hunger, 0.00001f);
+            }
+            Assert.AreEqual(0.4275f, agent.Hunger, 0.00001f);
+        }
+
+        [Test]
+        public void ForagerLongDecisionIntervalStillLeavesAnIdleDecision()
+        {
+            var agent = new Forager(_player.transform, null, 2, 2f, 1f);
+            agent.Step(1f);
+            Assert.AreEqual(1, agent.Food);
+            agent.Step(1f);
+            Assert.AreEqual(1, agent.Food);
+            agent.Step(1f);
+            Assert.AreEqual(0, agent.Food);
+            Assert.AreEqual(0.42f, agent.Hunger, 0.00001f);
+        }
+
+        [Test]
         public void RefreshDoesNotConsumeTwiceAndMissingTargetIsSafe()
         {
             var agent = new Forager(_player.transform, null, 3, 1);

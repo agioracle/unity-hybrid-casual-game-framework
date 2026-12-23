@@ -9,7 +9,7 @@
 游戏业务代码只依赖 `HCGF.Assets.IAssetService` 与 `HCGF.Assets.ISceneService`，不得直接调用 YooAsset API。在配置资源收集器之前，先检查 `Assets/Game/Bootstrap/GameLifetimeScope.cs` 中的 `RegisterCustomAssetBackend(IContainerBuilder, AssetSettings)`：
 
 - **起步工程（`LocalAssets`）：** `RegisterCustomAssetBackend` 注册 `LocalAssets` 并返回 `true`。它使用序列化的 `uiFont` 构造 `UI/Startup`，并通过 `ConfigManifest.ResolveByLocation` 解析配置表 `TextAsset`。如需添加本地预制体，请参考 [FEATURE_COOKBOOK.zh-CN.md](FEATURE_COOKBOOK.zh-CN.md)。
-- **示例工程（`SampleAssetService`）：** [Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs) 在 `Boot.unity` 上通过序列化 `(address, prefab)` 对与 `ConfigManifest` 提供资源。直接挂在 `Boot.unity` 上的引用会将其依赖一并打入首包。
+- **示例工程（`SampleAssetService`）：** `Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs` 在 `Boot.unity` 上通过序列化 `(address, prefab)` 对与 `ConfigManifest` 提供资源。直接挂在 `Boot.unity` 上的引用会将其依赖一并打入首包。
 - **YooAsset 默认路径：** 返回 `false`（或移除重写）时，`AssetsInstaller` 会注册 `YooAssetService`、`YooSceneService`、`IYooInitParametersFactory` 以及 `hcgf.scenes` 停机步骤（`order = 700`）。
 
 当 `RegisterCustomAssetBackend` 返回 `true` 时，框架仍会执行 `AssetServicesInstaller`，自动注册 `GameObjectPool`（`IGameObjectPool`）、`PreloadService`（`IPreloadService`）、`MemoryPressureService`、`AssetsBootStep`，以及 `hcgf.pool`（`800`）和 `hcgf.preload`（`850`）停机步骤，但会跳过 `YooAssetService` 和 `YooSceneService`。如果自定义后端需要加载玩法场景，必须自行注册 `ISceneService` 及对应的停机步骤。

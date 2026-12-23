@@ -14,11 +14,28 @@ from common.platform_sdk import sdk_inputs, copy_sdk_input, preflight
 from sync_profiles import platform_overlay
 from common.project_files import checked, inventory
 from verification.common.unity import ROOT, UNITY, VERSION, run_process
-from verification.common.reports import evidence_root, asset_result, export_result, test_result
+from verification.common.reports import control_digest, digest, evidence_root, asset_result, export_result, test_result
 from verification.common.workspace import workspace, copy_cache
 
 PACKAGES = {'com.hcgf.framework': 'Packages/com.hcgf.framework', 'com.hcgf.template': 'Assets/Template'}
 INPUTS = ('Samples/Assets', 'Samples/Packages', 'Samples/ProjectSettings', 'Samples/Sources', *PACKAGES.values())
+CONTROL_INPUTS = INPUTS + ('Tools/verification/verify_sample.py', 'Tools/verification/verify_contracts.py',
+                           'Tools/verification/contracts', 'Tools/verification/architecture/core_inventory.py',
+                           'Docs/FEATURE_COOKBOOK.md', 'Docs/FEATURE_COOKBOOK.zh-CN.md')
+
+
+def require_sample_assemblies(checked):
+    baseline = json.loads((ROOT / 'Tools/verification/contracts/api-baseline.json').read_text())
+    required = {entry.split('|', 1)[0] for entry in baseline['api']}
+    for folder in ('Packages/com.hcgf.framework/Runtime', 'Assets/Template/Modules'):
+        required.update(json.loads(path.read_text())['name'] for path in (ROOT / folder).rglob('*.asmdef'))
+    # Feature diagnostics require the actual sample assemblies, even when no frozen API uses them.
+    required.update(json.loads(path.read_text())['name'] for path in (ROOT / 'Samples/Assets/Game').rglob('*.asmdef')
+                    if 'Tests' not in path.parts and 'Editor' not in path.parts)
+    # Platform-specific builds already require their active SDK via require_platform_assembly.
+    missing = required - {'HCGF.Platform.WeChat', 'HCGF.Platform.Douyin'} - set(checked)
+    if missing:
+        raise RuntimeError('Missing sample contract assemblies: ' + str(sorted(missing)))
 
 
 def check_sources(root, reference):
@@ -73,6 +90,7 @@ def main():
     print('Evidence:', logs, flush=True)
     report = {'target': args.target or 'desktop', 'status': 'Failed', 'checks': []}
     try:
+        report['inputsSha256'] = control_digest(ROOT, CONTROL_INPUTS)
         subprocess.run([sys.executable, '-B', str(ROOT / 'Tools/verification/verify_dependencies.py')], check=True)
         with workspace(args.keep_project) as directory:
             project = stage(ROOT, directory)
@@ -115,6 +133,8 @@ def main():
                     code = run_process([*command, '-logFile', str(log), *flags], stream, 600)
                 result = asset_result(log, code) if step == 'Assets' else test_result(
                     xml, code, sdk=args.target if step == "EditMode" else None)
+                if step != 'Assets':
+                    result['xmlSha256'] = digest(xml)
                 report['checks'].append(dict(step=step, **result))
                 print(step, result['status'], flush=True)
                 if result['status'] != 'Passed':
@@ -135,6 +155,15 @@ def main():
             details = json.loads((contracts / 'report.json').read_text())
             report['checks'].append(dict(step='Contracts', **details))
             result.check_returncode()
+            shutil.copy2(contracts / 'core-inventory.json', logs / 'core-inventory.json')
+            report['coreInventorySha256'] = digest(logs / 'core-inventory.json')
+            require_sample_assemblies(details['checkedAssemblies'])
+            requested = json.loads((contracts / 'request.json').read_text())['compilations']
+            names = sorted(item['name'] for item in requested)
+            expected = [*details['checkedAssemblies'], 'CompatibilityFixtures', 'Game.Cookbook.md', 'Game.Cookbook.zh-CN.md']
+            if names != sorted(expected):
+                raise RuntimeError('Contract request and checked assemblies disagree')
+            report['requestedCompilations'] = names
             if args.export:
                 if (project / 'Temp/UnityLockfile').exists():
                     raise RuntimeError('Busy temporary project')

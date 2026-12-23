@@ -25,6 +25,7 @@ public static class InitializeProbe
         public string[] targets = Array.Empty<string>();
     }
     private static bool archive;
+    private static bool authors;
 
     public static void RunArchive()
     {
@@ -33,6 +34,8 @@ public static class InitializeProbe
             throw new InvalidOperationException("Missing Create Game menu");
         window = EditorWindow.GetWindow<CreateGameWindow>();
         var selection = JsonUtility.FromJson<Selection>(File.ReadAllText("../selection.json"));
+        authors = Array.IndexOf(selection.modules, "score") >= 0;
+        if (authors) Debug.Log("HCGF_CATALOG " + JsonUtility.ToJson(Field("catalog").GetValue(window)));
         var config = Field("config");
         if (config.GetValue(window).ToString() != "JSON" ||
             ((List<string>)Field("selected").GetValue(window)).Count != 0 ||
@@ -61,7 +64,8 @@ public static class InitializeProbe
         deadline = EditorApplication.timeSinceStartup + 90;
         EditorApplication.LockReloadAssemblies();
         EditorApplication.update += Tick;
-        stage = archive ? -1 : 0;
+        stage = authors ? -2 : archive ? -1 : 0;
+        if (authors) ((List<string>)Field("selected").GetValue(window)).Add("unpublished");
         Invoke(false, archive);
     }
 
@@ -71,6 +75,17 @@ public static class InitializeProbe
         {
             if (EditorApplication.timeSinceStartup > deadline) throw new TimeoutException();
             if ((bool)Field("running").GetValue(window)) return;
+            if (stage == -2)
+            {
+                if (File.Exists("game-profile.json") || Field("resolved").GetValue(window) != null ||
+                    !(Field("error").GetValue(window) is string rejection))
+                    throw new InvalidOperationException("Unknown module passed resolution");
+                Debug.Log("HCGF_REJECT " + rejection);
+                ((List<string>)Field("selected").GetValue(window)).Remove("unpublished");
+                stage = -1;
+                Invoke(false, true);
+                return;
+            }
             if (Field("error").GetValue(window) is string error) throw new InvalidOperationException(error);
             if (stage == -1)
             {
@@ -84,6 +99,14 @@ public static class InitializeProbe
                 if (File.Exists("game-profile.json") || Directory.Exists("Assets/Game/Bootstrap") ||
                     (int)Field("step").GetValue(window) != 2)
                     throw new InvalidOperationException("Invalid preview or premature writes");
+                if (authors)
+                {
+                    var report = Field("preview").GetValue(window);
+                    var ids = (string[])report.GetType().GetField("resolvedModules").GetValue(report);
+                    if (((string[])report.GetType().GetField("dependencies").GetValue(report)).Length != 0)
+                        throw new InvalidOperationException("Unexpected dependencies");
+                    Debug.Log("HCGF_SELECTION " + string.Join(",", ids));
+                }
                 Invoke(true);
                 return;
             }

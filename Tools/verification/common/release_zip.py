@@ -13,10 +13,11 @@ def archive_test_result(xml, code, mode):
     result = test_result(xml, code)
     if result['status'] == 'Passed':
         required = {
-            'EditMode': {'Documentation_BilingualPairs_SkillFrontmatter_AndRelativeLinks_AreValid'},
-            'PlayMode': {'BootInteractAndReload', 'ActualScene_CanceledLoadUnloads_ThenCanReloadAndShutdown'},
+            'EditMode': {'HCGF.Tests.FrameworkEditModeTests.Documentation_BilingualPairs_SkillFrontmatter_AndRelativeLinks_AreValid'},
+            'PlayMode': {'Game.Tests.PlayMode.StarterPlayTests.BootInteractAndReload',
+                         'HCGF.Tests.YooSceneLifecycleTests.ActualScene_CanceledLoadUnloads_ThenCanReloadAndShutdown'},
         }[mode]
-        passed = {t.get('name') for t in ET.parse(xml).iter('test-case') if t.get('result') == 'Passed'}
+        passed = {t.get('fullname') for t in ET.parse(xml).iter('test-case') if t.get('result') == 'Passed'}
         if required - passed:
             result.update(status='Failed', reason='Missing regression tests: ' + ', '.join(sorted(required - passed)))
     return result

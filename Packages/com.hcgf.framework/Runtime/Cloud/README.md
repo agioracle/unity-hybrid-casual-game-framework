@@ -14,6 +14,10 @@ Account session switching, durable active-account binding, one-time app guest-to
 
 Install `HCGF.Cloud` when your game needs authenticated accounts, account switching, one-time guest progress import, or cloud progress sync. A local ad-only build needs none of these installers.
 
+**Custom composition.** Login and migration require `IPlayerSessionController`. Register a singleton implementing `IAccountSaveService` as `ISaveService`. Both installers use the gameplay instance and share one binding boot step. A prebuilt `ActiveAccountBinding` waives `ISaveSnapshotStore` and `SaveSettings` for login only. Migration still requires both. `ValidateModules` reads declarations. Container construction rejects missing account capability, transient saves and conflicting instances.
+
+Guest import checks source, reset epoch, pending transactions and target data before dispatch. If the target has unsynchronized progress, sign in and reconcile that account first, preserving the guest save. After a lost response, call `ContinueAsync` with proofs for the original owners to query the same migration. On conflict explicitly keep remote or abort.
+
 ## Setup
 
 Register only the installers you need in `ConfigureGame`, after Session and Save:
@@ -78,6 +82,7 @@ public sealed class CloudSyncHelper
 
 ## Rules
 
+- A rejected initial migration write leaves the guest writable. After preparation, use the original source and target to recover. Only explicit `keepRemote` after a conflict allows different remote content. If local edits or a newer cloud version appear during import, preserve both saves and reconcile the target before continuing the same migration. Never start a second import.
 - Reserve `account:` and `guest:` prefixes for `SaveScope.OwnerId`. Never use a short-lived platform login code as an owner ID.
 - Call `LoginAsync` with fresh credentials after every restart before `CaptureRequest()`; `ActiveAccountBinding` restores offline ownership only, never tokens.
 - Keep access tokens out of save records, URLs, and logs; `HttpCloudSaveTransport` and `HttpAccountMigrationTransport` send them only in `Authorization: Bearer` headers over HTTPS.

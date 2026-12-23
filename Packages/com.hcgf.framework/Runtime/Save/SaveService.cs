@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using HCGF.Core;
@@ -48,6 +49,18 @@ namespace HCGF.Save
         }
     }
 
+    /// <summary>Optional estimate after outstanding reservations. Only a committed write guarantees space.</summary>
+    public interface ISaveCapacity
+    {
+        int RemainingBytes { get; }
+    }
+
+    /// <summary>Capture the current owner and epoch before dispatch. Retry the same local plan during drain.</summary>
+    public interface IDeferredLocalCommit
+    {
+        Func<OperationResult> DeferLocalCommit(Func<SaveBatch, bool> prepare);
+    }
+
     public interface ISaveService
     {
         bool IsLoaded { get; }
@@ -65,8 +78,20 @@ namespace HCGF.Save
         void DeleteAll();
     }
 
+    /// <summary>Optional account operations on the same save instance used by gameplay.</summary>
+    public interface IAccountSaveService : ISaveService
+    {
+        // Validate a detached target. Import must also reject unresolved target work.
+        void PrepareAccountScope(SaveScope target, bool forMigration);
+        void RebindCurrentSession();
+        SaveCommitResult CommitMigration(SaveScope source, ProtectedSaveRecord record);
+        SaveCommitResult RecoverMigration(SaveScope source);
+        void StageMigratedScope(SaveScope target, IEnumerable<SnapshotEntry> entries, long epoch,
+            SnapshotSyncMetadata metadata, ProtectedSaveRecord receipt);
+    }
+
     [UnityEngine.Scripting.Preserve]
-    public sealed class SaveService : ISaveService, IDisposable
+    public sealed class SaveService : ISaveService, IAccountSaveService, ISaveCapacity, IDeferredLocalCommit, IDisposable
     {
         private readonly IEventBus _bus;
         private readonly IKeyValueStorage _legacy;
@@ -88,6 +113,7 @@ namespace HCGF.Save
         private bool _disposed;
         private bool _loadFailed;
         private bool _autoSaveStarted;
+        private string _pendingMigration;
         private SnapshotJournal _stagedJournal;
         private SaveScope _stagedScope;
         public bool IsLoaded { get; private set; }
@@ -97,7 +123,7 @@ namespace HCGF.Save
         internal int SnapshotCloneCount => _journal.CloneCount;
 #endif
         internal string PendingCommitId => _journal?.PendingCommitId;
-        internal int RemainingBytes => _journal?.RemainingBytes ?? 0;
+        int ISaveCapacity.RemainingBytes => _journal?.RemainingBytes ?? 0;
         internal bool CanWrite => IsLoaded && !_loading && !_stopping && !RecoveryRequired &&
             !_journal.BlocksWrites && !_commits.IsBusy && _session.IsCurrent(_owner);
 
@@ -341,30 +367,43 @@ namespace HCGF.Save
         }
         [Obsolete("Use ResetProgress with captured scope/epoch. Protected and paid records are preserved.")]
         public void DeleteAll() { RequireCurrent(); RequireCommitted(ResetProgress(_owner.Scope, _journal.CommittedEpoch)); }
-        // Narrow friend-assembly SPI for the account coordinator; never exposed on ISaveService.
-        internal SaveCommitResult CommitRecoveryRecord(SaveScope scope, ProtectedSaveRecord record)
+        SaveCommitResult IAccountSaveService.CommitMigration(SaveScope scope, ProtectedSaveRecord record)
         {
             EnsureAlive();
             if (!IsLoaded || _stopping || RecoveryRequired || _owner.Scope != scope || _session.Current.Scope != scope)
                 throw new InvalidOperationException("Recovery record belongs to an unavailable scope.");
+            if (record == null || record.kind != "hcgf.account-migration" || record.id != "binding" ||
+                !scope.OwnerId.StartsWith("guest:", StringComparison.Ordinal))
+                throw new InvalidOperationException("Expected a guest migration record.");
             var batch = _commits.BeginBatch(); batch.RecoveryRecord = record;
-            return _commits.Commit(batch);
+            var result = _commits.Commit(batch);
+            _pendingMigration = result.Status == SaveCommitStatus.Indeterminate ? result.CommitId : null;
+            return result;
         }
-        internal void StageMigratedScope(SaveScope target, IEnumerable<SnapshotEntry> entries, long epoch,
+        void IAccountSaveService.StageMigratedScope(SaveScope target, IEnumerable<SnapshotEntry> entries, long epoch,
             SnapshotSyncMetadata metadata, ProtectedSaveRecord receipt)
         {
             EnsureAlive();
             // Upgrade the target's schema and ownership/sync policy before considering any remote payload.
-            PrepareAccountScope(target);
+            if (!_journal.BlocksWrites || _session.Current.State != PlayerSessionState.Transitioning ||
+                receipt == null || receipt.kind != "hcgf.account-migration" || !Guid.TryParseExact(receipt.id, "N", out _))
+                throw new InvalidOperationException("Expected a frozen guest and migration receipt.");
+            PrepareAccountScope(target, true);
             var journal = _stagedJournal;
-            var existing = journal.Committed.recovery.Find(r => r.kind == receipt.kind && r.id == receipt.id);
+            var targetSnapshot = journal.Committed;
+            var existing = targetSnapshot.recovery.Find(r => r.kind == receipt.kind && r.id == receipt.id);
             if (existing != null)
             {
                 if (existing.payload != receipt.payload) throw new InvalidOperationException("Migration receipt changed.");
                 return; // Already staged: do not replay over newer target progress.
             }
-            if (journal.Committed.recovery.Exists(r => r.blocksReset || r.blocksWrites))
-                throw new InvalidOperationException("Resolve target recovery records before migration application.");
+            RequireSyncedTarget(targetSnapshot);
+            var sync = targetSnapshot.sync;
+            if (!string.IsNullOrEmpty(sync.remoteVersion) &&
+                (!long.TryParse(sync.remoteVersion, NumberStyles.None, CultureInfo.InvariantCulture, out var localVersion) ||
+                 !long.TryParse(metadata.remoteVersion, NumberStyles.None, CultureInfo.InvariantCulture, out var appliedVersion) ||
+                 localVersion > appliedVersion || (localVersion == appliedVersion && sync.baseContentId != metadata.baseContentId)))
+                throw new InvalidOperationException("Migration receipt conflicts with the target cloud version.");
             foreach (var entry in entries)
             {
                 var model = _models.Find(m => m.SaveKey == entry.saveKey);
@@ -376,19 +415,44 @@ namespace HCGF.Save
             RequireCommitted(commits.Commit(batch));
         }
         /// <summary>Validate and initialize the target without importing installation-wide legacy keys or changing live models.</summary>
-        internal void PrepareAccountScope(SaveScope target)
+        void IAccountSaveService.PrepareAccountScope(SaveScope target, bool forMigration)
+        {
+            RequireCurrent();
+            PrepareAccountScope(target, forMigration);
+            if (forMigration) RequireSyncedTarget(_stagedJournal.Committed);
+        }
+        private void RequireSyncedTarget(SaveSnapshot candidate)
+        {
+            // A remote conflict cannot protect offline edits that have never reached the server.
+            if (candidate.generation > 1 && candidate.syncContentId != candidate.sync.acknowledgedContentId &&
+                (candidate.epoch != 0 || !string.IsNullOrEmpty(candidate.sync.baseContentId) || candidate.entries.Exists(entry =>
+                {
+                    if (!entry.syncEligible) return false;
+                    var model = _models.Find(m => m.SaveKey == entry.saveKey);
+                    return model == null || model.DefaultPayload(_serializer) != entry.payload;
+                })))
+                throw new InvalidOperationException("Synchronize local target progress before guest migration.");
+        }
+        private void PrepareAccountScope(SaveScope target, bool forMigration)
         {
             EnsureAlive();
-            if (_stagedJournal == null || _stagedScope != target)
+            if (!target.IsValid || target.GameId != _owner.Scope.GameId || target.PlatformId != _owner.Scope.PlatformId ||
+                (forMigration && !target.OwnerId.StartsWith("account:", StringComparison.Ordinal)))
+                throw new InvalidOperationException("Invalid account target.");
+            // Preflight may precede an HTTP round trip. Never stage from its stale snapshot.
+            if (_stagedJournal?.PendingCommitId != null)
             {
-                _stagedJournal = new FormatImport(_store, target, _legacy, null, _serializer, _settings.integritySalt).Open(_models);
-                _stagedScope = target;
+                if (_stagedScope != target) throw new InvalidOperationException("Resolve the original target write first.");
+                RequireCommitted(_stagedJournal.RecoverPending());
             }
+            _stagedJournal = new FormatImport(_store, target, _legacy, null, _serializer, _settings.integritySalt).Open(_models);
+            _stagedScope = target;
             var journal = _stagedJournal;
-            if (journal.RecoveryRequired && journal.PendingCommitId != null) RequireCommitted(journal.RecoverPending());
             if (journal.RecoveryRequired) throw new InvalidOperationException("Target save requires recovery.");
             var candidate = journal.Committed; var changed = false;
             if (candidate.recovery.Exists(r => r.blocksWrites)) throw new InvalidOperationException("Target owner is frozen by a migration.");
+            if (forMigration && (candidate.recovery.Exists(r => r.blocksReset) || !string.IsNullOrEmpty(candidate.sync.pendingOperationId)))
+                throw new InvalidOperationException("Resolve target recovery records before migration application.");
             foreach (var model in _models)
             {
                 var entry = candidate.entries.Find(e => e.saveKey == model.SaveKey);
@@ -406,15 +470,18 @@ namespace HCGF.Save
             }
             if (changed) RequireCommitted(journal.Commit(candidate));
         }
-        internal SaveCommitResult RecoverCoordination(SaveScope source)
+        SaveCommitResult IAccountSaveService.RecoverMigration(SaveScope source)
         {
             EnsureAlive();
-            if (_loadFailed || _stopping || !IsLoaded || _owner.Scope != source || _session.Current.Scope != source ||
+            if (_pendingMigration == null || _pendingMigration != PendingCommitId ||
+                _loadFailed || _stopping || !IsLoaded || _owner.Scope != source || _session.Current.Scope != source ||
                 (_session.Current.State != PlayerSessionState.Ready && _session.Current.State != PlayerSessionState.Transitioning))
                 throw new InvalidOperationException("Cannot recover this account transition.");
-            return _commits.Recover();
+            var result = _commits.Recover();
+            if (result.Status == SaveCommitStatus.Committed) _pendingMigration = null;
+            return result;
         }
-        internal void RebindCurrentSession()
+        void IAccountSaveService.RebindCurrentSession()
         {
             EnsureAlive();
             if (RecoveryRequired || _stopping || !_session.Current.IsReady || _models.Exists(m => m.IsDirty))

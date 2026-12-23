@@ -1,6 +1,7 @@
 {
   "entries": [
     {"key": "operation.pending", "value": "Result pending confirmation. Resume recovery before trying again."},
+    {"key": "shop.no_ads_unknown", "value": "Remove ads (status unknown)"},
     {"key": "operation.unavailable", "value": "This feature is temporarily unavailable."},
     { "key": "home.stage", "value": "STAGE {0}  (Streak {1})" },
     { "key": "home.play", "value": "PLAY LEVEL (5 Energy)" },
@@ -34,6 +35,7 @@
     { "key": "result.reward_lose", "value": "Upgrade Tap Power & retry!" },
     { "key": "result.reward_x3", "value": "+{0} Coins (x3 Bonus!)" },
     { "key": "result.reward_mult", "value": "+{0} Coins (x{1} Bonus!)" },
+    { "key": "result.ad_claimed", "value": "Ad reward claimed" },
     { "key": "result.watch_ad_x3", "value": "WATCH AD -> BONUS x3" },
     { "key": "result.watch_ad_mult", "value": "WATCH AD -> BONUS x{0}" },
     { "key": "result.share_video", "value": "SHARE VIDEO (+{0} Coins)" },

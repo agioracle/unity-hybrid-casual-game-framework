@@ -1,5 +1,4 @@
 using System;
-using UnityEngine;
 
 namespace HCGF.Core
 {
@@ -56,7 +55,7 @@ namespace HCGF.Core
 
             var secondsToNext = amount >= maxAmount
                 ? 0
-                : Mathf.Clamp((int)(regenSeconds - (nowUtc - anchorUtc)), 0, regenSeconds);
+                : Math.Max(0, Math.Min(regenSeconds, (int)(regenSeconds - (nowUtc - anchorUtc))));
 
             return new RegenResult(amount, anchorUtc, secondsToNext, changed);
         }

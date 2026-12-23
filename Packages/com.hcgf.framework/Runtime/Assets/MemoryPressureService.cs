@@ -37,6 +37,7 @@ namespace HCGF.Assets
         private Action _gcCallback = GC.Collect;
         private IDisposable _warningSub;
         private bool _trimming;
+        private bool _disposed;
 
         [UnityEngine.Scripting.Preserve]
         public MemoryPressureService(IAssetService assets, IEventBus bus)
@@ -47,22 +48,26 @@ namespace HCGF.Assets
 
         public void Initialize()
         {
+            if (_disposed || _warningSub != null) return;
             Application.lowMemory += OnUnityLowMemory;
             _warningSub = _bus.Subscribe<MemoryWarningEvent>(e => TrimMemoryAsync(e.Level).Forget());
         }
 
         public void Register(IMemoryReleasable releasable)
         {
-            if (releasable != null && !_releasables.Contains(releasable)) _releasables.Add(releasable);
+            if (!_disposed && releasable != null && !_releasables.Contains(releasable)) _releasables.Add(releasable);
         }
 
         public void Unregister(IMemoryReleasable releasable) => _releasables.Remove(releasable);
 
-        public void SetGarbageCollector(Action gcCallback) => _gcCallback = gcCallback ?? GC.Collect;
+        public void SetGarbageCollector(Action gcCallback)
+        {
+            if (!_disposed) _gcCallback = gcCallback ?? GC.Collect;
+        }
 
         public async UniTask TrimMemoryAsync(int level = 0)
         {
-            if (_trimming) return; // Coalesce overlapping low-memory callbacks.
+            if (_disposed || _trimming) return;
             _trimming = true;
             try
             {
@@ -78,6 +83,7 @@ namespace HCGF.Assets
                     {
                         Log.Exception(e);
                     }
+                    if (_disposed) return;
                 }
 
                 await _assets.UnloadUnusedAsync();
@@ -91,8 +97,12 @@ namespace HCGF.Assets
 
         public void Dispose()
         {
+            if (_disposed) return;
+            _disposed = true;
+            _gcCallback = null; // An outstanding unload may finish after its platform has shut down.
             Application.lowMemory -= OnUnityLowMemory;
             _warningSub?.Dispose();
+            _warningSub = null;
             _releasables.Clear();
         }
 

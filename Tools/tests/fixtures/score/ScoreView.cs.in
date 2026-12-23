@@ -1,0 +1,44 @@
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using HCGF.Template.Score;
+using HCGF.UI;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace Game.Features.Score
+{
+    public sealed class ScoreView : ViewBase
+    {
+        [SerializeField] private Text label;
+        public void Render(int value) => label.text = value.ToString();
+
+        public static GameObject Create(Transform parent, Font font)
+        {
+            var root = new GameObject("Score", typeof(RectTransform), typeof(Canvas),
+                typeof(GraphicRaycaster), typeof(CanvasGroup));
+            root.SetActive(false);
+            root.transform.SetParent(parent, false);
+            var view = root.AddComponent<ScoreView>();
+            var safe = UIRoot.CreateSafeAreaContainer(root.transform);
+            view.label = new GameObject("Points", typeof(RectTransform), typeof(Text)).GetComponent<Text>();
+            view.label.transform.SetParent(safe, false);
+            view.label.font = font;
+            return root;
+        }
+    }
+
+    public sealed class ScorePresenter : Presenter<ScoreView>
+    {
+        private readonly RunScore _score;
+
+        [UnityEngine.Scripting.Preserve]
+        public ScorePresenter(RunScore score) => _score = score;
+
+        protected override UniTask OnOpenAsync(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            View.Render(_score.Value);
+            return UniTask.CompletedTask;
+        }
+    }
+}

@@ -2,11 +2,15 @@
 
 [English](ARCHITECTURE.md)
 
+HCGF 1.0 架构演进（阶段 0–3、4A–4C、5A–5C 和 6 已实现） · [目标架构](ARCHITECTURE_TARGET.zh-CN.md) · [实施方案](ARCHITECTURE_ROADMAP.zh-CN.md) · [设计规范](ARCHITECTURE_RULES.zh-CN.md) · [验收矩阵](ARCHITECTURE_ACCEPTANCE.zh-CN.md)
+
 本文说明 HCGF 游戏如何装配服务、执行启动管线、处理玩家操作、持久化存档、恢复交易以及有序停机。新增玩法、自定义启动步骤、存档模型或商业化流程前请先阅读本文。
 
 ## 组合根与依赖注入
 
 HCGF 使用 VContainer 作为依赖注入（DI）容器。全局唯一的根 `LifetimeScope` 位于 `Assets/Game/Scenes/Boot.unity`（唯一启用的构建场景），并通过 `DontDestroyOnLoad` 跨玩法场景常驻。
+
+**已有游戏的低内存补丁。** 更新框架包后，检查 `GameLifetimeScope.InstallFrameworkModules`。若自定义实现既未调用基类，也未连接低内存响应者，在方法末尾添加一次 `RegisterMemoryResponders(builder);`。调用基类或已有等价回调时避免重复注册。该方法在容器构建后连接已安装的对象池、音频缓存和平台 GC。无需重跑建项。旧版无配表工程若仍使用隐式构造函数，在 `StartupMessage` 中显式声明 `[UnityEngine.Scripting.Preserve] public StartupMessage() { }`，再运行资源校验。
 
 框架提供两种基类作用域：
 
@@ -23,9 +27,11 @@ HCGF 使用 VContainer 作为依赖注入（DI）容器。全局唯一的根 `Li
 4. 执行 `builder.ValidateModules()` 并校验已注册 `IGameEntry`。
 5. 将 `BootPipeline` 注册为 VContainer 的 `IAsyncStartable` 入口点，并添加 `"hcgf.boot"` 停机步骤（顺序 `1100`）。
 
-在生成的启动工程（`Assets/Game/Bootstrap/GameLifetimeScope.cs`，由 `Tools/creation/templates/Game/Bootstrap/GameLifetimeScope.cs` 生成）中，`InstallFrameworkModules` 注册 Platform、Session、Save、Assets、UI 与 `SafeAreaBootStep`。`ConfigureGame` 调用 `InstallSelection(builder)` 安装 `game-profile.json` 中解析出的模块——即使未选择任何可选功能模块，`AudioInstaller` 和 `NetworkInstaller` 也会随基础组合一并安装。完整套件、状态与仿真装配示例见[示例作用域](../Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs)，模块目录见[模块说明](MODULES.zh-CN.md)。
+在生成的启动工程（`Assets/Game/Bootstrap/GameLifetimeScope.cs`，由 `Tools/creation/templates/Game/Bootstrap/GameLifetimeScope.cs` 生成）中，`InstallFrameworkModules` 注册 Platform、Session、Save、Assets、UI 与 `SafeAreaBootStep`。`ConfigureGame` 调用 `InstallSelection(builder)` 安装 `game-profile.json` 中解析出的模块——即使未选择任何可选功能模块，`AudioInstaller` 和 `NetworkInstaller` 也会随基础组合一并安装。完整套件、状态与仿真装配示例见示例作用域 (`Samples/Assets/Game/Bootstrap/GameLifetimeScope.cs`)，模块目录见[模块说明](MODULES.zh-CN.md)。
 
 ### 装配规则
+
+`ValidateModules` 仅读取声明并检查依赖环。账号安装器在容器构建时验证游戏选中的 `ISaveService` 单例是否实现 `IAccountSaveService`。若另有账号接口或具体存档注册，必须指向同一实例。自定义实现可仅注册为 `ISaveService`。默认安装器和已有构造函数继续可用。
 
 - **重写 `ConfigureGame`，保持 `Configure` 为 `sealed`。** 全工程仅注册一个 `IGameEntry`。
 - **将 `IContainerBuilder` 和 `IObjectResolver` 限制在组合根内。** 延迟创建对象请使用强类型工厂或注册表。
@@ -117,7 +123,7 @@ HCGF 使用 VContainer 作为依赖注入（DI）容器。全局唯一的根 `Li
 
 `Packages/com.hcgf.framework` 包版本为 `0.2.0`，其[冻结 API 基线](../Tools/verification/contracts/api-baseline.json)为 `version: 1`（`status: frozen`，契约 `1.0.0`），与包版本号独立校验。契约检查同时保护公开/受保护 API、接口 SPI、固定调用方夹具与序列化身份。
 
-[ContractCheck.cs](../Tools/verification/contracts/ContractCheck.cs) 在契约检查阶段强制执行七条 Roslyn 语义规则：
+[ContractCheck.cs](../Tools/verification/contracts/ContractCheck.cs) 在契约检查阶段强制执行八条 Roslyn 语义规则：
 
 | 规则 | 检查范围 | 强制约束 |
 |---|---|---|
@@ -128,5 +134,6 @@ HCGF 使用 VContainer 作为依赖注入（DI）容器。全局唯一的根 `Li
 | `HCGF005` | 全部受检程序集 | 禁止在 `EnterAsync` 或 `ExitAsync` 中调用 `IGameStateMachine.ChangeStateAsync`；改用 `DeferStateChange`。 |
 | `HCGF006` | `Game.*`、`HCGF.Template.*` | 禁止调用旧版 `HCGF.Platform.IIapService`；改用 `IPurchaseService`。 |
 | `HCGF007` | 全部受检程序集 | 禁止用单泛型 `OpenAsync<TPresenter>` 打开 `IPresenter<TArgs>`；改用 `OpenAsync<TPresenter, TArgs>`。 |
+| `HCGF008` | 游戏功能及 Game.Core | 禁止直接引用其他功能的实现，覆盖同一程序集和不同的受检游戏程序集。共享接口放入 `Game.Core`，由 Bootstrap 装配。禁止 Game.Core 反向引用功能、启动层或具体套件。 |
 
 依赖、示例与契约验证命令见[测试指南](TESTING.zh-CN.md)。

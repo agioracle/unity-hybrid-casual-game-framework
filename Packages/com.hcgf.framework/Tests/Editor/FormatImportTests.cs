@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using HCGF.Core;
 using HCGF.Core.Identity;
 using HCGF.Core.Storage;
 using HCGF.Save;
@@ -61,6 +62,25 @@ namespace HCGF.Tests
             var legacy = new MemoryKeyValueStorage(); legacy.SetString("wallet", "invalid-json");
             var store = new Store(); Assert.Throws<InvalidOperationException>(() => Open(store, legacy)); Assert.AreEqual(0, store.Writes);
         }
+        [Test]
+        public void Timing_InitialWriteAndResumedImportAreDistinct()
+        {
+            var store = new Store { FailAt = 2 };
+            var legacy = new MemoryKeyValueStorage();
+            var previous = Log.TimingsEnabled;
+            Log.TimingsEnabled = false;
+            try
+            {
+                Log.TimingsEnabled = true;
+                Assert.Throws<InvalidOperationException>(() => Open(store, legacy));
+                StringAssert.Contains(" Write Indeterminate ", Log.TimingReport());
+                StringAssert.DoesNotContain(" Recover ", Log.TimingReport());
+                Open(store, legacy);
+                StringAssert.Contains(" Recover Committed ", Log.TimingReport());
+            }
+            finally { Log.TimingsEnabled = false; Log.TimingsEnabled = previous; }
+        }
+
         [TestCase(1,false)] [TestCase(2,false)] [TestCase(2,true)] [TestCase(3,false)]
         public void EveryAmbiguousBoundary_ResumesSameImportWithoutReapplyingDefaults(int boundary, bool truncate)
         {

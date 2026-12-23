@@ -31,9 +31,9 @@ namespace HCGF.Tests
     }
     internal static class CompositionSave
     {
-        internal static void Install(IContainerBuilder builder, bool authenticated = false)
+        internal static void Install(IContainerBuilder builder, bool authenticated = false, CompositionStore store = null)
         {
-            var store = new CompositionStore();
+            store ??= new CompositionStore();
             builder.RegisterInstance<IKeyValueStorage>(store); builder.RegisterInstance<ISaveSnapshotStore>(store);
             builder.RegisterInstance<IPlayerSession>(new CompositionSession(authenticated));
             new SaveInstaller(new SaveSettings { autoSaveInterval = 0 }).Install(builder);

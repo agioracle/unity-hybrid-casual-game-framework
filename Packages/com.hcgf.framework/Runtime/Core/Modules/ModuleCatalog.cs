@@ -36,7 +36,9 @@ namespace HCGF.Core.Modules
             if (_sealed) throw new InvalidOperationException("Module composition is already sealed.");
             if (_ids.Contains(module.Id)) throw new InvalidOperationException("Duplicate module: " + module.Id);
             foreach (var capability in module.Provides)
-                if (!replaceProviders && _providers.ContainsKey(capability)) throw new InvalidOperationException("Select the provider explicitly for " + capability.FullName);
+                if (!replaceProviders && _providers.TryGetValue(capability, out var previous))
+                    throw new InvalidOperationException("Select the provider explicitly for " + capability.FullName +
+                        " (registered by " + previous + ", also provided by " + module.Id + ").");
             _ids.Add(module.Id); _installed.Add(module);
             foreach (var capability in module.Provides) _providers[capability] = module.Id;
         }

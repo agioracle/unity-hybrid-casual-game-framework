@@ -95,6 +95,31 @@ namespace HCGF.Tests
             CollectionAssert.AreEqual(new[] { "stop ui", "stop assets", "drain ui", "drain ui", "drain assets" }, trace);
         }
         [Test]
+        public void FailedAsyncDrainCanRetryFromAwaitingContinuation()
+        {
+            var gate = new UniTaskCompletionSource();
+            var trace = new List<string>();
+            var attempts = 0;
+            var shutdown = new ShutdownCoordinator(new[] {
+                new ShutdownStep("storage", 1, () => trace.Add("stop storage"),
+                    () => { trace.Add("release storage"); return UniTask.CompletedTask; }),
+                new ShutdownStep("writer", 2, () => trace.Add("stop writer"),
+                    () => { trace.Add("flush"); return ++attempts == 1 ? gate.Task : UniTask.CompletedTask; })
+            });
+            async UniTask Retry()
+            {
+                try { await shutdown.ShutdownAsync(); }
+                catch (InvalidOperationException) { await shutdown.ShutdownAsync(); }
+            }
+            var wait = Retry();
+            gate.TrySetException(new InvalidOperationException("retry"));
+            wait.GetAwaiter().GetResult();
+            shutdown.ShutdownAsync().GetAwaiter().GetResult();
+            Assert.IsTrue(shutdown.IsComplete);
+            CollectionAssert.AreEqual(new[] { "stop writer", "stop storage", "flush", "flush", "release storage" }, trace);
+        }
+
+        [Test]
         public void CancellingShutdownWaitDoesNotCancelOwnedDrain()
         {
             var pending = new UniTaskCompletionSource(); var count = 0;

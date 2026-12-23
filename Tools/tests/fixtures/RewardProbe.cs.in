@@ -1,0 +1,109 @@
+using System.Collections;
+using Cysharp.Threading.Tasks;
+using Game.Bootstrap;
+using Game.Features.Score;
+using HCGF.Core;
+using HCGF.Core.Storage;
+using HCGF.Save;
+using HCGF.UI;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using VContainer;
+
+namespace Game.Tests.PlayMode
+{
+    public sealed class RewardProbe : IsolatedGameTest
+    {
+        [UnityTest]
+        public IEnumerator ClaimOnce()
+        {
+            yield return SceneManager.LoadSceneAsync("Boot", LoadSceneMode.Single);
+            var scope = Object.FindObjectOfType<GameLifetimeScope>();
+            var save = scope.Container.Resolve<ISaveService>();
+            var ui = scope.Container.Resolve<IUIService>();
+            var end = Time.realtimeSinceStartup + 10;
+            while (!ui.IsOpen<ScorePresenter>() && Time.realtimeSinceStartup < end) yield return null;
+            Assert.IsTrue(ui.IsOpen<ScorePresenter>());
+            var reward = scope.Container.Resolve<ScoreReward>();
+            var view = Object.FindObjectOfType<ScoreView>();
+            Assert.IsTrue(view.GetComponent<Canvas>().enabled);
+            AssertLabel(view, "0");
+            view.AddButton.onClick.Invoke();
+            view.AddButton.onClick.Invoke();
+            AssertLabel(view, "2");
+            Assert.AreEqual(2, scope.Container.Resolve<SessionScore>().Points);
+            bool cold = Storage.Restored;
+            Assert.AreEqual(cold ? 10 : 0, reward.Coins);
+            Assert.AreEqual(!cold, view.ClaimButton.interactable);
+            if (!cold)
+            {
+                int before = Storage.Writes.Count;
+                Assert.AreEqual(OperationStatus.Cancelled, reward.Claim(save, new System.Threading.CancellationToken(true)).Status);
+                Assert.AreEqual(before, Storage.Writes.Count);
+                Storage.Status = SaveCommitStatus.NotCommitted;
+                view.ClaimButton.onClick.Invoke();
+                Assert.AreEqual(0, reward.Coins);
+                Assert.AreEqual(before + 1, Storage.Writes.Count);
+                AssertLabel(view, "0 persistence_not_committed");
+                Assert.IsTrue(view.ClaimButton.interactable);
+                Storage.Status = SaveCommitStatus.Committed;
+                view.ClaimButton.onClick.Invoke();
+            }
+            Assert.AreEqual(10, reward.Coins);
+            Assert.IsFalse(view.ClaimButton.interactable);
+            int writes = Storage.Writes.Count;
+            view.ClaimButton.onClick.Invoke();
+            Assert.AreEqual("already_claimed", reward.Claim(save, default).Reason);
+            yield return ui.CloseAsync<ScorePresenter>().ToCoroutine();
+            yield return ui.OpenAsync<ScorePresenter>().ToCoroutine();
+            view = Object.FindObjectOfType<ScoreView>();
+            view.AddButton.onClick.Invoke();
+            Assert.AreEqual(3, scope.Container.Resolve<SessionScore>().Points);
+            AssertLabel(view, "3");
+            AssertLabel(view, "10 claimed");
+            view.ClaimButton.onClick.Invoke();
+            Assert.AreEqual(writes, Storage.Writes.Count);
+            Assert.AreEqual(10, reward.Coins);
+            Assert.IsFalse(view.ClaimButton.interactable);
+            yield return scope.ShutdownAsync().ToCoroutine();
+            Storage.Export();
+            Debug.Log(cold ? "HCGF restored gift" : "HCGF committed gift");
+        }
+
+        [UnityTest]
+        public IEnumerator AutoRecoverOpenWindow()
+        {
+            yield return SceneManager.LoadSceneAsync("Boot", LoadSceneMode.Single);
+            var scope = Object.FindObjectOfType<GameLifetimeScope>();
+            var ui = scope.Container.Resolve<IUIService>();
+            var end = Time.realtimeSinceStartup + 10;
+            while (!ui.IsOpen<ScorePresenter>() && Time.realtimeSinceStartup < end) yield return null;
+            Assert.IsTrue(ui.IsOpen<ScorePresenter>());
+            var reward = scope.Container.Resolve<ScoreReward>();
+            var view = Object.FindObjectOfType<ScoreView>();
+            Storage.Status = SaveCommitStatus.Indeterminate;
+            view.ClaimButton.onClick.Invoke();
+            Assert.AreEqual(0, reward.Coins);
+            Assert.IsFalse(view.ClaimButton.interactable);
+            AssertLabel(view, "0 PendingRecovery");
+            var writes = Storage.Writes.Count;
+            view.ClaimButton.onClick.Invoke();
+            Assert.AreEqual(writes, Storage.Writes.Count);
+            Storage.Status = SaveCommitStatus.Committed;
+            end = Time.realtimeSinceStartup + 10;
+            while (!reward.Claimed && Time.realtimeSinceStartup < end) yield return null;
+            Assert.AreEqual(10, reward.Coins);
+            AssertLabel(view, "10 claimed");
+            Assert.IsFalse(view.ClaimButton.interactable);
+            yield return scope.ShutdownAsync().ToCoroutine();
+        }
+
+        private static void AssertLabel(ScoreView view, string expected)
+        {
+            Assert.IsTrue(System.Array.Exists(view.GetComponentsInChildren<UnityEngine.UI.Text>(),
+                label => label.text == expected), "Missing UI text: " + expected);
+        }
+    }
+}

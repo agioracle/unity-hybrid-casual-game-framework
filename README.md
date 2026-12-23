@@ -12,7 +12,7 @@ Before initialization, `Assets/Game/` contains only the camera scene `Assets/Gam
 
 | Goal | What to open in Unity | First step |
 |---|---|---|
-| **Play the reference game** | [Samples/](Samples/README.md) | Open `Assets/Game/Scenes/Boot.unity` and press Play. Keep the parent checkout intact. |
+| **Play the reference game** | `Samples/README.md` | Open `Assets/Game/Scenes/Boot.unity` and press Play. Keep the parent checkout intact. |
 | **Start a new game** | A **fresh copy** of this repository | Run `HCGF → Create Game` once (it initializes the current copy in place), wait for compile, reopen `Boot.unity`, and press Play. |
 | **Develop or test HCGF** | This uninitialized root | Keep the root free of `game-profile.json` and mini-game SDKs. Run isolated checks below. |
 | **Open a platform copy** | For example, `TargetPlatforms/Orbit_WeChat` | Sync from the main game via **HCGF → Sync to Target Platforms**, then click **Open**. The folder combines **Game Name** and the platform name. Reserve `IsolatedProjects/` for testing and verification. |
@@ -39,7 +39,8 @@ Before initialization, `Assets/Game/` contains only the camera scene `Assets/Gam
 | Guide | Purpose |
 |---|---|
 | [Architecture](Docs/ARCHITECTURE.md) | Composition root, boot pipeline order, MVP UI lifecycle, atomic saves, commerce recovery, shutdown, and threading rules. |
-| [Feature Cookbook](Docs/FEATURE_COOKBOOK.md) | End-to-end walkthrough building a `Score` screen from domain service to prefab, registration, and PlayMode tests. |
+| HCGF 1.0 design proposals | [Target](Docs/ARCHITECTURE_TARGET.md) · [Plan](Docs/ARCHITECTURE_ROADMAP.md) · [Rules](Docs/ARCHITECTURE_RULES.md) · [Acceptance](Docs/ARCHITECTURE_ACCEPTANCE.md) |
+| [Feature Cookbook](Docs/FEATURE_COOKBOOK.md) | Build a score screen with a one-time gift, diagnose a missing registration and verify restart and save recovery. |
 | [Config Pipeline](Docs/CONFIG_PIPELINE.md) | Authoring JSON or Excel/Luban tables and localization, exporting, validating bindings, and using Remote Config. |
 | [Assets & YooAsset](Docs/ASSET_AND_YOOASSET_GUIDE.md) | Asset backends, `AssetLease<T>`, object pools, scenes, migrating to YooAsset 2.3.x, and mini-game asset budgets. |
 | [Cheatsheet](Docs/CHEATSHEET.md) | One-page desk reference for Unity menus, CLI commands, DI registrations, and core service APIs. |

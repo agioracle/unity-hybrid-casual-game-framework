@@ -1,0 +1,200 @@
+// Installed only in a disposable Samples Development Player.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Cysharp.Threading.Tasks;
+using Game.Bootstrap;
+using Game.Core;
+using Game.Features.Home;
+using Game.Gameplay;
+using HCGF.Core.Events;
+using HCGF.Core.Identity;
+using HCGF.Core.Storage;
+using HCGF.Save;
+using HCGF.UI;
+using Unity.Profiling;
+using UnityEngine;
+using UnityEngine.Profiling;
+using VContainer;
+using VContainer.Unity;
+using Clock = System.Diagnostics.Stopwatch;
+
+internal static class PerformanceProbe
+{
+    [Serializable] private sealed class Data { public string text = ""; }
+    private sealed class Model : SaveableModel<Data>
+    {
+        [UnityEngine.Scripting.Preserve] public Model() { }
+        public override string SaveKey => "probe";
+        public string Text => Data.text;
+    }
+
+    [Serializable] private sealed class Series
+    {
+        public int kib;
+        public string backend;
+        public double[] ms = new double[100], edit = new double[100], nextFrame = new double[100];
+        public long[] bytes = new long[100];
+    }
+
+    [Serializable] private sealed class Report
+    {
+        public double readyMs, gameplayMs;
+        public double[] frames = new double[1000], windows = new double[100];
+        public long[] mainNs = new long[1000], frameBytes = new long[1000];
+        public long peak, afterRelease;
+        public bool allocationsAvailable, timingsEnabled, bootRecorded, writeRecorded;
+        public List<Series> commits = new List<Series>();
+    }
+
+    private static readonly Report Result = new Report();
+    private static readonly ProbeStorage Storage = new ProbeStorage();
+    private static IDisposable _scope;
+    private static double Now => Clock.GetTimestamp() * (1000.0 / Clock.Frequency);
+    private static void SampleMemory() => Result.peak = Math.Max(Result.peak, Profiler.GetTotalAllocatedMemoryLong());
+    private static void Require(bool ok) { if (!ok) throw new InvalidOperationException("Invalid benchmark state"); }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    private static void Install()
+    {
+        QualitySettings.vSyncCount = 0;
+        Application.targetFrameRate = -1;
+        _scope = LifetimeScope.Enqueue(b =>
+        {
+            b.RegisterInstance<IKeyValueStorage>(Storage);
+            b.RegisterInstance<ISaveSnapshotStore>(Storage);
+        });
+        Run().Forget();
+    }
+
+    private static async UniTask Run()
+    {
+        try
+        {
+            await UniTask.WaitUntil(() => UnityEngine.Object.FindObjectOfType<HomeView>()?.PlayButton?.IsInteractable() == true);
+            Result.readyMs = Time.realtimeSinceStartupAsDouble * 1000;
+            // Platform boot sets a display cap. Use a fixed simulation step so the 15 s
+            // sample level stays active through all 1,000 frames. Durations use wall time.
+            Application.targetFrameRate = -1;
+            Time.captureFramerate = 120;
+            var root = UnityEngine.Object.FindObjectOfType<GameLifetimeScope>().Container;
+            Require(ReferenceEquals(root.Resolve<IKeyValueStorage>(), Storage) &&
+                    ReferenceEquals(root.Resolve<ISaveSnapshotStore>(), Storage));
+            var ui = root.Resolve<IUIService>();
+            var flow = root.Resolve<IGameFlowNavigator>();
+            using var gc = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame");
+            await UniTask.NextFrame();
+            // Baseline packages may predate the switch. Check actual records, not just the flag.
+            var report = typeof(HCGF.Core.Log).GetMethod("TimingReport");
+            var boot = (string)report?.Invoke(null, null);
+            Result.bootRecorded = boot != null && boot.Contains(" Entry Ok ") && boot.Contains(" Boot Ok ");
+            await UniTask.NextFrame();
+            GC.KeepAlive(new byte[65536]);
+            await UniTask.NextFrame();
+            Result.allocationsAvailable = gc.Valid && gc.LastValue >= 65536;
+            // Cycle the real cached screen without including an intentional popup animation delay.
+            for (var i = -2; i < Result.windows.Length; i++)
+            {
+                var start = Now;
+                await ui.CloseAsync<HomePresenter>();
+                Require(!ui.IsOpen<HomePresenter>());
+                await ui.OpenAsync<HomePresenter>();
+                Require(ui.IsOpen<HomePresenter>());
+                var elapsed = Now - start;
+                SampleMemory();
+                if (i >= 0) Result.windows[i] = elapsed;
+                await UniTask.NextFrame();
+            }
+            var load = Now;
+            await flow.StartGameplayAsync();
+            await UniTask.WaitUntil(() => ui.IsOpen<GameplayHudPresenter>());
+            Result.gameplayMs = Now - load;
+            using (var main = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread"))
+            {
+                for (var i = -10; i < Result.frames.Length; i++)
+                {
+                    var start = Now;
+                    await UniTask.NextFrame();
+                    if (i < 0) continue;
+                    Result.frames[i] = Now - start;
+                    Require(ui.IsOpen<GameplayHudPresenter>());
+                    Result.frameBytes[i] = gc.Valid ? gc.LastValue : 0;
+                    Result.mainNs[i] = main.Valid ? main.LastValue : 0;
+                    SampleMemory();
+                }
+            }
+            Require(ui.IsOpen<GameplayHudPresenter>());
+            await flow.GoHomeAsync();
+            await root.Resolve<HCGF.Assets.IMemoryPressureService>().TrimMemoryAsync(1);
+            await UniTask.NextFrame();
+            Result.afterRelease = Profiler.GetTotalAllocatedMemoryLong();
+            SampleMemory();
+            var path = Environment.GetEnvironmentVariable("HCGF_PROBE_OUTPUT");
+            foreach (var kib in new[] { 64, 256 })
+            foreach (var file in new[] { false, true })
+                await Measure(root.Resolve<IPlayerSession>(), kib, file, path + "-" + kib, gc);
+            var toggle = typeof(HCGF.Core.Log).GetProperty("TimingsEnabled");
+            Result.timingsEnabled = toggle != null && (bool)toggle.GetValue(null);
+            var end = (string)report?.Invoke(null, null);
+            Result.writeRecorded = end != null && end.Contains(" Write Committed ") && end.Contains(" Notify Ok ");
+            File.WriteAllText(path, JsonUtility.ToJson(Result));
+            Application.Quit(0);
+        }
+        catch (Exception ex) { Debug.LogException(ex); Application.Quit(1); }
+        finally { _scope.Dispose(); }
+    }
+
+    private static async UniTask Measure(IPlayerSession session, int kib, bool file, string directory, ProfilerRecorder gc)
+    {
+        var storage = new ProbeStorage();
+        var row = new Series { kib = kib, backend = file ? "file" : "memory" };
+        Result.commits.Add(row);
+        using var bus = new EventBus();
+        SaveService Open() => new SaveService(storage, new JsonUtilitySerializer(), bus, new SaveSettings { autoSaveInterval = 0 },
+            file ? (ISaveSnapshotStore)new FileSnapshotStore(directory) : storage, session);
+        using var save = Open();
+        var model = new Model();
+        save.Register(model);
+        save.LoadAll();
+        var text = new[] { new string('a', kib * 1024), new string('b', kib * 1024) };
+        for (var i = -4; i < row.ms.Length; i++)
+        {
+            var start = Now;
+            var batch = save.BeginBatch();
+            batch.Edit(model).text = text[i & 1];
+            var edited = Now;
+            var result = save.Commit(batch);
+            var stop = Now;
+            Require(result.Status == SaveCommitStatus.Committed && model.Text == text[i & 1]);
+            await UniTask.NextFrame();
+            if (i < 0) continue;
+            row.nextFrame[i] = Now - start;
+            row.ms[i] = stop - start;
+            row.edit[i] = edited - start;
+            row.bytes[i] = gc.Valid ? gc.LastValue : 0;
+            SampleMemory();
+        }
+        // A green in-memory model is insufficient evidence of persistence. Reopen outside the timed loop.
+        var commit = save.CommittedSnapshot.commitId;
+        using var reopened = Open();
+        var restored = new Model();
+        reopened.Register(restored);
+        reopened.LoadAll();
+        Require(reopened.CommittedSnapshot.commitId == commit && restored.Text == text[1]);
+    }
+
+    private sealed class ProbeStorage : IKeyValueStorage, ISaveSnapshotStore
+    {
+        private readonly Dictionary<string,string> _values = new Dictionary<string,string>();
+        public SnapshotStoreCapabilities Capabilities => new SnapshotStoreCapabilities(850 * 1024, true, true);
+        public string Read(string key) => GetString(key);
+        public SaveCommitStatus Write(string key, string value) { SetString(key, value); return SaveCommitStatus.Committed; }
+        public bool HasKey(string key) => _values.ContainsKey(key);
+        public string GetString(string key, string defaultValue = null) => _values.TryGetValue(key, out var value) ? value : defaultValue;
+        public void SetString(string key, string value) => _values[key] = value;
+        public int GetInt(string key, int defaultValue = 0) => int.TryParse(GetString(key), out var value) ? value : defaultValue;
+        public void SetInt(string key, int value) => SetString(key, value.ToString());
+        public void Delete(string key) => _values.Remove(key);
+        public void Flush() { }
+    }
+}

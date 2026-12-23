@@ -83,7 +83,12 @@ namespace HCGF.Bootstrap
             builder.Register(r => new SafeAreaBootStep(r.Resolve<IPlatformService>().GetSafeArea), Lifetime.Singleton)
                 .As<HCGF.Core.Lifecycle.IBootStep>().As<System.IDisposable>();
 
-            // Wire default low-memory responders (inactive pool trim + SFX cache) and post-unload platform GC without cross-module coupling.
+            RegisterMemoryResponders(builder);
+        }
+
+        /// <summary>Call once when replacing the preset installation. Resolve only after ConfigureGame and overrides.</summary>
+        protected static void RegisterMemoryResponders(IContainerBuilder builder)
+        {
             builder.RegisterBuildCallback(r =>
             {
                 if (r.TryResolve<IMemoryPressureService>(out var mem))
@@ -93,7 +98,6 @@ namespace HCGF.Bootstrap
                     if (r.TryResolve<IPlatformService>(out var plat)) mem.SetGarbageCollector(plat.TriggerGC);
                 }
             });
-
         }
 
         /// <summary>Keep the combined preset unless the game selects independent installers.</summary>

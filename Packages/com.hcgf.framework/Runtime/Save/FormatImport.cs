@@ -56,6 +56,7 @@ namespace HCGF.Save
                     throw new InvalidOperationException("Completed import watermark has no matching snapshot. Never reimport legacy data.");
                 return journal;
             }
+            var resuming = record != null;
             if (record == null)
             {
                 journal.Load();
@@ -68,7 +69,7 @@ namespace HCGF.Save
             else if (HashSource(record.sourceKeys) != record.sourceHash)
                 throw new InvalidOperationException("Legacy sources changed after import preparation; recovery is required.");
 
-            var result = journal.ResumeInitialImport(record.candidate);
+            var result = journal.ResumeInitialImport(record.candidate, resuming);
             if (result.Status != SaveCommitStatus.Committed)
                 throw new InvalidOperationException("Initial snapshot persistence is " + result.Status + "; retry the same prepared import.");
             record.committed = true; record.candidate = null;

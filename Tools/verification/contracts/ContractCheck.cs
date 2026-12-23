@@ -39,15 +39,77 @@ static class ContractCheck
         if (name == "HCGF.Core.OperationResult" || name == "HCGF.Save.SaveCommitResult") return true;
         return type is INamedTypeSymbol n && n.Name == "UniTask" && n.TypeArguments.Any(Critical);
     }
-    static void Analyze(CSharpCompilation compilation, string assembly)
+    // A feature is owned by its source directory, not its namespace or C# visibility.
+    static string Feature(SyntaxTree tree)
     {
+        const string marker = "/Assets/Game/Features/";
+        var path = "/" + tree.FilePath.Replace('\\', '/');
+        int start = path.LastIndexOf(marker, StringComparison.Ordinal);
+        if (start < 0) return null;
+        var parts = path.Substring(start + marker.Length).Split('/');
+        if (parts.Length < 2 || parts.Contains("Generated") || parts.Contains("Tests") ||
+            path.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith(".generated.cs", StringComparison.OrdinalIgnoreCase)) return null;
+        return parts[0];
+    }
+
+    // Referenced assemblies expose metadata symbols without DeclaringSyntaxReferences.
+    // Match those symbols to their source owners after every selected assembly is bound.
+    sealed class FeatureCheck
+    {
+        readonly Dictionary<(string, string), string> _owners = new();
+        readonly List<((string assembly, string type) key, string caller, SimpleNameSyntax site)> _uses = new();
+
+        static (string, string) Key(INamedTypeSymbol type) =>
+            (type.ContainingAssembly.Name, type.OriginalDefinition.ToDisplayString());
+
+        public void Inspect(string caller, SyntaxNode node, ISymbol symbol, SemanticModel model)
+        {
+            if (node is BaseTypeDeclarationSyntax || node is DelegateDeclarationSyntax)
+            {
+                var key = Key((INamedTypeSymbol)model.GetDeclaredSymbol(node));
+                if (_owners.TryGetValue(key, out var other) && other != caller)
+                    Error("HCGF008", node, "Partial type is split between " + other + " and " + caller + ".");
+                else _owners[key] = caller;
+            }
+            if (!(node is SimpleNameSyntax name) || name.IsVar || symbol is ILocalSymbol ||
+                symbol is IParameterSymbol || symbol is INamespaceSymbol) return;
+            var type = symbol as INamedTypeSymbol ?? symbol?.ContainingType;
+            if (type?.ContainingAssembly == null || !type.ContainingAssembly.Name.StartsWith("Game.", StringComparison.Ordinal)) return;
+            if (type.TypeKind == TypeKind.Interface && type.DeclaredAccessibility == Accessibility.Public) return;
+            _uses.Add((Key(type), caller, name));
+        }
+
+        public void Validate()
+        {
+            foreach (var use in _uses)
+                if (_owners.TryGetValue(use.key, out var owner) && owner != use.caller)
+                    Error("HCGF008", use.site, use.caller + " references " + owner + " implementation " +
+                        use.key.type + ". Use a shared Game.Core contract or committed event.");
+        }
+    }
+
+    static void Analyze(CSharpCompilation compilation, string assembly, FeatureCheck features)
+    {
+        if (assembly == "Game.Core")
+        {
+            foreach (var reference in compilation.ReferencedAssemblyNames)
+                if (reference.Name == "Game.Features" || reference.Name == "Game.Bootstrap" ||
+                    reference.Name == "Game.Gameplay" || reference.Name.StartsWith("Game.Gameplay.", StringComparison.Ordinal) ||
+                    reference.Name.StartsWith("Game.Features.", StringComparison.Ordinal) ||
+                    reference.Name.StartsWith("HCGF.Template.", StringComparison.Ordinal))
+                    Diagnostics.Add(new { rule = "HCGF008", assembly, reference = reference.Name,
+                        message = "Remove the upward reference to " + reference.Name + " from Game.Core." });
+        }
         foreach (var tree in compilation.SyntaxTrees)
         {
+            var caller = Feature(tree);
             var model = compilation.GetSemanticModel(tree); var root = tree.GetRoot();
             foreach (var node in root.DescendantNodes())
             {
                 var symbol = model.GetSymbolInfo(node).Symbol;
                 if (symbol is IAliasSymbol alias) symbol = alias.Target;
+                if (caller != null) features.Inspect(caller, node, symbol, model);
                 if (node is InvocationExpressionSyntax || node is ObjectCreationExpressionSyntax || node is MemberAccessExpressionSyntax)
                 {
                     var owner = symbol?.ContainingType?.ToDisplayString() ?? "";
@@ -133,9 +195,46 @@ void LocalException() { Claim(); } // hcgf-allow HCGF004: Fixture exercises a re
         var refs = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")).Split(Path.PathSeparator).Select(x => MetadataReference.CreateFromFile(x));
         var compilation = CSharpCompilation.Create("Game.ContractFixture", new[] { CSharpSyntaxTree.ParseText(source, path: "fixed-rule-fixture.cs") }, refs, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         if (compilation.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error)) throw new Exception("Rule fixture did not compile.");
-        Analyze(compilation, "Game.ContractFixture");
+        var features = new FeatureCheck();
+        Analyze(compilation, "Game.ContractFixture", features);
         if (Diagnostics.Count != 11 || Exemptions.Count != 1) throw new Exception("Semantic rule regression: expected eleven invalid sites and one local exemption, got " + Diagnostics.Count + "/" + Exemptions.Count);
         Diagnostics.Clear(); Exemptions.Clear();
+
+        // Deliberately use unrelated namespaces and an extension call with no target type in the text.
+        const string game = "Assets/Game/";
+        SyntaxTree Unit(string path, string code) => CSharpSyntaxTree.ParseText(code, path: game + path);
+        var separate = compilation.RemoveAllSyntaxTrees().WithAssemblyName("Game.Combat").AddSyntaxTrees(
+            Unit("Features/Combat/Run.cs", "namespace Other { public class Run<T> { } }"));
+        var boundary = compilation.RemoveAllSyntaxTrees().AddReferences(separate.ToMetadataReference()).AddSyntaxTrees(
+            Unit("Features/Result/Model.cs", @"namespace Internal {
+                public class Model { }
+                public interface IContract { }
+                internal static class Helpers { public static int Secret(this int x) => x; }
+            }"),
+            Unit("Core/Contracts/IResult.cs", "namespace Shared { public interface IResult { } }"),
+            Unit("Features/Shop/Shop.cs", @"using Internal;
+                using Alias = Internal.Model;
+                class Shop {
+                    Shared.IResult Allowed; IContract PublicContract;
+                    Alias Bad;
+                    int Read() => 1.Secret();
+                    global::Other.Run<int> Leaked;
+                }"),
+            Unit("Features/Result/Other.cs", "class Same { Internal.Model Field; }"),
+            Unit("Features/Shop/Generated/Dto.cs", "class Generated { Internal.Model Field; }"),
+            Unit("Features/Shop/Tests/Probe.cs", "class Test { Internal.Model Field; }"),
+            Unit("Bootstrap/Installer.cs", "class Root { Internal.Model Field; }"));
+        if (boundary.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error))
+            throw new Exception("Feature boundary fixture did not compile.");
+        Analyze(boundary, "Game.Features", features);
+        Analyze(separate, "Game.Combat", features);
+        features.Validate();
+        var hits = JsonSerializer.SerializeToElement(Diagnostics).EnumerateArray().ToArray();
+        if (!hits.Select(h => h.GetProperty("line").GetInt32()).SequenceEqual(new[] { 2, 5, 6, 7 }) ||
+            hits.Any(h => h.GetProperty("rule").GetString() != "HCGF008" ||
+                h.GetProperty("path").GetString() != game + "Features/Shop/Shop.cs"))
+            throw new Exception("Feature boundary regression: " + JsonSerializer.Serialize(Diagnostics));
+        Diagnostics.Clear();
     }
     static int Main(string[] args)
     {
@@ -145,6 +244,8 @@ void LocalException() { Claim(); } // hcgf-allow HCGF004: Fixture exercises a re
             var request = JsonDocument.Parse(File.ReadAllText(args[0])).RootElement;
             var project = request.GetProperty("project").GetString();
             var api = new SortedSet<string>(StringComparer.Ordinal); var count = 0;
+            var core = new CoreInventory();
+            var features = new FeatureCheck();
             foreach (var entry in request.GetProperty("compilations").EnumerateArray())
             {
                 var name = entry.GetProperty("name").GetString();
@@ -157,11 +258,16 @@ void LocalException() { Claim(); } // hcgf-allow HCGF004: Fixture exercises a re
                 var compilation = CSharpCompilation.Create(name, trees, references, parsed.CompilationOptions);
                 var errors = compilation.GetDiagnostics().Where(x => x.Severity == DiagnosticSeverity.Error).ToArray();
                 if (errors.Length > 0) throw new InvalidOperationException(name + ": semantic compilation failed: " + string.Join("; ", errors.Take(5).Select(x => x.ToString())));
-                Analyze(compilation, name);
+                Analyze(compilation, name, features);
+                core.Inspect(compilation);
                 if (name.StartsWith("HCGF.")) Inventory(compilation.Assembly.GlobalNamespace, name, api);
                 count++;
             }
+            features.Validate();
             if (count == 0 || api.Count == 0) throw new InvalidOperationException("No contract assemblies inspected.");
+            var visible = core.Types.Where(pair => pair.Value.Source != null).ToDictionary(pair => pair.Key, pair => pair.Value);
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(args[0]), "core-inventory.json"),
+                JsonSerializer.Serialize(visible, new JsonSerializerOptions { WriteIndented = true }));
             File.WriteAllText(request.GetProperty("output").GetString(), JsonSerializer.Serialize(new { status = Diagnostics.Count == 0 ? "Passed" : "Failed", assemblies = count, diagnostics = Diagnostics, exemptions = Exemptions, selfTests = "Passed", api = api.ToArray() }, new JsonSerializerOptions { WriteIndented = true }));
             return Diagnostics.Count == 0 ? 0 : 1;
         }

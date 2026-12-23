@@ -31,7 +31,10 @@ builder.RegisterSaveable<PlayerProgressModel>();
 | 类型 | 用途 |
 |---|---|
 | `SaveableModel<TData>` | 持久化模型基类。重写 `SaveKey`，按需配置 `ModuleId`（默认 `"game"`）、`SchemaVersion`（`1`）、`ResetPolicy`（`Preserve`）、`SyncEligible`（`true`）以及 `Validate`、`Migrate`、`OnLoaded`、`OnBeforeSave`。 |
-| `ISaveService` / `SaveService` | 加载、保存与协调快照（`LoadAll`、`SaveDirty`、`SaveAll`、`BeginBatch`、`Commit`、`RecoverPending`、`ResetProgress`、`DeferLocalCommit`、`CommittedSnapshot`）。 |
+| `ISaveService` / `SaveService` | 加载、保存与协调快照（`LoadAll`、`SaveDirty`、`SaveAll`、`BeginBatch`、`Commit`、`RecoverPending`、`ResetProgress`、`CommittedSnapshot`）。 |
+| `ISaveCapacity` | 可选。报告已扣除预留的剩余字节估计。 |
+| `IDeferredLocalCommit` | 可选。`DeferLocalCommit` 在派发前捕获归属，关停排空时仍可结算。 |
+| `IAccountSaveService` | 登录或迁移需要。继承 `ISaveService`，负责目标预检、迁移记录与恢复、目标暂存以及会话重绑。 |
 | `SaveBatch` | 同步离体草稿，用于多模型原子提交（`Edit<T>`、`NotifyAfterCommit`）。 |
 | `SaveCommitResult` | 提交结果：`Status`（`Committed`、`NotCommitted`、`Indeterminate`）、`CommitId`、`CapacityExceeded` 及 `ToOperationResult()`。 |
 | `SnapshotJournal` | HMAC 签名的 A/B 双槽日志（`hcgf.snapshot.<storageId>.0` / `.1`），内置 `reservationBytes` 容量预算校验。 |

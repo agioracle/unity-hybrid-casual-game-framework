@@ -45,11 +45,17 @@ jobs:
           python3 Tools/verification/verify_cloud_protocol.py
           python3 Tools/verification/verify_combinations.py
           python3 Tools/verification/verify_sample.py
-          python3 Tools/verification/verify_creation.py --case config-menu --case modules --case remote-only
+          logs="IsolatedProjects/VerificationLogs/$HCGF_VERIFY_RUN"
+          combinations=("$logs"/combinations-*)
+          samples=("$logs"/sample-*)
+          test "${#combinations[@]}" = 1 && test "${#samples[@]}" = 1 || exit 1
+          python3 Tools/verification/verify_architecture.py --combinations "${combinations[0]}" --sample "${samples[0]}"
+          python3 Tools/verification/verify_creation.py --case config-menu --case modules --case remote-only --case tables-only --case localization-only --case ads-only --case hybrid --case authors --case score
           python3 Tools/verification/verify_creation.py --mac-player
           archive="$RUNNER_TEMP/hcgf-$HCGF_VERIFY_RUN.zip"
           git archive --format=zip --prefix="HCGF-$GITHUB_SHA/" --output="$archive" "$GITHUB_SHA"
           python3 Tools/verification/verify_creation.py --release-zip "$archive"
+          python3 Tools/verification/verify_creation.py --release-zip "$archive" --case onboarding --case upgrade
           python3 Tools/verification/verify_creation.py --case generated
           python3 Tools/verification/verify_creation.py --case workflow
           python3 Tools/verification/platforms/minigames.py export --fresh
@@ -61,4 +67,13 @@ jobs:
           path: |
             ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/${{ env.HCGF_VERIFY_RUN }}/**/report.json
             ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/${{ env.HCGF_VERIFY_RUN }}/**/*.xml
+            ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/${{ env.HCGF_VERIFY_RUN }}/**/core-inventory.json
+            ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/${{ env.HCGF_VERIFY_RUN }}/**/*-providers.json
+            ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/${{ env.HCGF_VERIFY_RUN }}/**/author-equivalence.json
+            ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/${{ env.HCGF_VERIFY_RUN }}/**/score-lifecycle.json
+            ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/${{ env.HCGF_VERIFY_RUN }}/**/*-composition.json
+            ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/${{ env.HCGF_VERIFY_RUN }}/**/upgrade-plan.json
+            ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/${{ env.HCGF_VERIFY_RUN }}/architecture-*/**/*.cs
+            ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/${{ env.HCGF_VERIFY_RUN }}/architecture-*/compiler.json
+            ${{ env.HCGF_VERIFICATION_ROOT }}/IsolatedProjects/VerificationLogs/${{ env.HCGF_VERIFY_RUN }}/architecture-*/*.txt
           if-no-files-found: error

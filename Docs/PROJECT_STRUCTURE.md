@@ -74,7 +74,7 @@ Dependencies flow strictly downward. Reference only the contracts a layer uses, 
 3. Move a widget or helper to `Assets/Game/Shared/` only when a second feature consumes it.
 4. Keep `Assets/Game/Scenes/Boot.unity` as the only enabled scene in Build Settings (camera + `GameLifetimeScope`). Load gameplay scenes through `ISceneService`.
 5. Keep imported art in `Assets/Game/Art/` and exported runtime tables in `Assets/Game/Data/`. Keep raw artwork in `Sources/ArtSource/` and table/localization sources in `Sources/ConfigSource/`, outside `Assets/`.
-6. Place tests in `Assets/Game/Tests/Editor/` (EditMode) and `Assets/Game/Tests/PlayMode/` (PlayMode). See [Samples/Assets/Game/README.md](../Samples/Assets/Game/README.md) for a full multi-feature layout.
+6. Place tests in `Assets/Game/Tests/Editor/` (EditMode) and `Assets/Game/Tests/PlayMode/` (PlayMode). See `Samples/Assets/Game/README.md` for a full multi-feature layout.
 
 ## 5. Tool boundaries
 

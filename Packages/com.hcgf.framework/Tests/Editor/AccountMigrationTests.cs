@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Cysharp.Threading.Tasks;
 using HCGF.Cloud;
+using HCGF.Core;
 using HCGF.Core.Events;
 using HCGF.Core.Identity;
 using HCGF.Core.Storage;
@@ -90,6 +91,230 @@ namespace HCGF.Tests
         private sealed class UnreconciledHistory : HCGF.Core.IPurchaseHistoryGuard
         { public HCGF.Core.CapabilityReadiness HistoryReadiness => new HCGF.Core.CapabilityReadiness(HCGF.Core.CapabilityState.RecoveryRequired, "legacy"); }
         [Test]
+        public void Migration_TargetPreflightFailureLeavesSourceWritableAndDoesNotImport()
+        {
+            using var f = new Fixture();
+            f.Model.Earn(21); f.Save.SaveDirty();
+            var before = f.Save.CommittedSnapshot.commitId;
+            f.Store.WriteResult = key => key.Contains(f.Target.Scope.StorageId) ? SaveCommitStatus.NotCommitted : SaveCommitStatus.Committed;
+            Assert.AreEqual(AccountMigrationStatus.Unavailable, f.Migration.BeginAsync(f.Source, f.Target).GetAwaiter().GetResult().Status);
+            Assert.Zero(f.Transport.Calls);
+            Assert.AreEqual(before, f.Save.CommittedSnapshot.commitId);
+            Assert.IsTrue(f.Session.Current.IsReady);
+            f.Model.Earn(1);
+            f.Store.WriteResult = null;
+            Assert.AreEqual(AccountMigrationStatus.AccountReady, f.Migration.BeginAsync(f.Source, f.Target).GetAwaiter().GetResult().Status);
+            Assert.AreEqual(22, f.Model.Coins);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Migration_ProtectsUnsyncedTargetAndPendingOrders(bool order)
+        {
+            using var f = new Fixture();
+            var target = new Session();
+            target.CompleteTransition(target.BeginTransition(), f.Target.Scope, true);
+            var settings = new SaveSettings { autoSaveInterval = 0 };
+            var model = new Model();
+            using var other = new SaveService(f.Store, new JsonUtilitySerializer(), new EventBus(), settings, f.Store, target);
+            other.Register(model);
+            other.LoadAll();
+            if (order)
+            {
+                var batch = other.BeginBatch();
+                batch.RecoveryRecords.Add(new ProtectedSaveRecord { kind = "order", id = "1", payload = "pending", blocksReset = true });
+                Assert.AreEqual(SaveCommitStatus.Committed, other.Commit(batch).Status);
+            }
+            else { model.Earn(42); other.SaveDirty(); }
+            var id = other.CommittedSnapshot.commitId;
+            f.Model.Earn(7);
+            Assert.AreEqual(AccountMigrationStatus.Unavailable, f.Migration.BeginAsync(f.Source, f.Target).GetAwaiter().GetResult().Status);
+            Assert.Zero(f.Transport.Calls);
+            Assert.AreEqual(7, f.Model.Coins);
+            var login = new AccountSessionCoordinator(f.Save, f.Session, f.Binding, new Authenticator());
+            Assert.IsTrue(login.LoginAsync().GetAwaiter().GetResult().Succeeded);
+            Assert.AreEqual(id, f.Save.CommittedSnapshot.commitId);
+            Assert.AreEqual(order ? 0 : 42, f.Model.Coins);
+            Assert.AreEqual(order, f.Save.CommittedSnapshot.recovery.Exists(r => r.blocksReset));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Migration_ConflictRequiresExplicitChoiceAndPreservesBothBalances(bool keepRemote)
+        {
+            using var f = new Fixture();
+            f.Model.Earn(12);
+            var remote = new CloudContent();
+            remote.entries.Add(new SnapshotEntry { moduleId = "game", saveKey = "coins", payload = "{\"coins\":53}" });
+            var document = new RemoteCloudDocument { scopeId = f.Target.Scope.StorageId, version = 2, exists = true,
+                contentId = new SaveSnapshot { entries = remote.entries }.ComputeContentId(), content = remote };
+            f.Transport.Handler = (action, request) => new AccountMigrationReceipt
+            {
+                migrationId = request.migrationId, sourceScope = f.Source.Scope.StorageId, targetScope = f.Target.Scope.StorageId,
+                contentId = request.contentId, remote = document,
+                status = action == AccountMigrationAction.Abort ? "Aborted" : request.resolution == "keep_remote" ? "Applied" : "Conflict"
+            };
+            var first = f.Migration.BeginAsync(f.Source, f.Target).GetAwaiter().GetResult();
+            Assert.AreEqual(AccountMigrationStatus.Conflict, first.Status);
+            Assert.AreEqual(12, f.Model.Coins);
+            Assert.Throws<InvalidOperationException>(() => f.Model.Earn(1));
+            var result = f.Migration.ContinueAsync(f.Source, f.Target,
+                keepRemote ? AccountMigrationAction.Import : AccountMigrationAction.Abort, keepRemote).GetAwaiter().GetResult();
+            Assert.AreEqual(first.MigrationId, result.MigrationId);
+            Assert.AreEqual(keepRemote ? AccountMigrationStatus.AccountReady : AccountMigrationStatus.GuestReady, result.Status);
+            Assert.AreEqual(keepRemote ? 53 : 12, f.Model.Coins);
+            Assert.AreEqual(53, JsonUtility.FromJson<Data>(document.content.entries[0].payload).coins);
+        }
+
+        [Test]
+        public void Migration_CannotRecoverUnrelatedAmbiguousWrite()
+        {
+            using var f = new Fixture();
+            f.Store.Next = SaveCommitStatus.Indeterminate;
+            var batch = f.Save.BeginBatch();
+            batch.Edit(f.Model).coins = 8;
+            var candidate = f.Save.Commit(batch);
+            Assert.AreEqual(SaveCommitStatus.Indeterminate, candidate.Status);
+            f.Store.Next = SaveCommitStatus.Committed;
+            Assert.AreEqual(AccountMigrationStatus.PendingRecovery, f.Migration.ContinueAsync(f.Source, f.Target).GetAwaiter().GetResult().Status);
+            Assert.IsTrue(f.Save.RecoveryRequired);
+            Assert.Zero(f.Model.Coins);
+            Assert.AreEqual(candidate.CommitId, f.Save.RecoverPending().CommitId);
+            Assert.AreEqual(8, f.Model.Coins);
+            Assert.Zero(f.Transport.Calls);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void Migration_RetryStagingOrBindingNeverReimports(bool pointer)
+        {
+            using var f = new Fixture();
+            f.Model.Earn(15);
+            var bindingId = new SaveScope(f.Source.Scope.GameId, f.Source.Scope.PlatformId, "binding:" + f.Source.Scope.StorageId).StorageId;
+            f.Store.WriteResult = key => f.Transport.Calls > 0 && key.Contains(pointer ? bindingId : f.Target.Scope.StorageId)
+                ? SaveCommitStatus.Indeterminate : SaveCommitStatus.Committed;
+            var first = f.Migration.BeginAsync(f.Source, f.Target).GetAwaiter().GetResult();
+            Assert.AreEqual(AccountMigrationStatus.PendingRecovery, first.Status);
+            Assert.AreEqual(f.Source.Scope, f.Session.Current.Scope);
+            Assert.Throws<InvalidOperationException>(() => f.Model.Earn(1));
+            f.Store.WriteResult = null;
+            var replay = f.Migration.ContinueAsync(f.Source, f.Target).GetAwaiter().GetResult();
+            Assert.AreEqual(first.MigrationId, replay.MigrationId);
+            Assert.AreEqual(AccountMigrationStatus.AccountReady, replay.Status);
+            Assert.AreEqual(1, f.Transport.Calls);
+            Assert.AreEqual(15, f.Model.Coins);
+            Assert.AreEqual(f.Target.Scope, f.Session.Current.Scope);
+        }
+
+        [Test]
+        public void Migration_RejectedPreparationHasNoPhantomRecovery()
+        {
+            using var f = new Fixture();
+            f.Store.WriteResult = key => key.Contains(f.Source.Scope.StorageId) ? SaveCommitStatus.NotCommitted : SaveCommitStatus.Committed;
+            var rejected = f.Migration.BeginAsync(f.Source, f.Target).GetAwaiter().GetResult();
+            Assert.AreEqual(AccountMigrationStatus.Unavailable, rejected.Status);
+            Assert.IsNull(rejected.MigrationId);
+            Assert.Zero(f.Transport.Calls);
+            f.Store.WriteResult = null;
+            f.Model.Earn(8);
+            Assert.AreEqual(AccountMigrationStatus.AccountReady, f.Migration.BeginAsync(f.Source, f.Target).GetAwaiter().GetResult().Status);
+            Assert.AreEqual(8, f.Model.Coins);
+        }
+
+        [Test]
+        public void Migration_UnapprovedRemoteDataCannotReplaceGuest()
+        {
+            using var f = new Fixture();
+            f.Model.Earn(14);
+            var other = new CloudContent();
+            other.entries.Add(new SnapshotEntry { moduleId = "game", saveKey = "coins", payload = "{\"coins\":999}" });
+            f.Transport.Handler = (_, request) => new AccountMigrationReceipt
+            {
+                migrationId = request.migrationId, sourceScope = f.Source.Scope.StorageId, targetScope = f.Target.Scope.StorageId,
+                contentId = request.contentId, status = "Applied",
+                remote = new RemoteCloudDocument { scopeId = f.Target.Scope.StorageId, version = 1, exists = true,
+                    contentId = new SaveSnapshot { entries = other.entries }.ComputeContentId(), content = other }
+            };
+            var first = f.Migration.BeginAsync(f.Source, f.Target).GetAwaiter().GetResult();
+            Assert.AreEqual(AccountMigrationStatus.PendingRecovery, first.Status);
+            Assert.AreEqual(f.Source.Scope, f.Session.Current.Scope);
+            Assert.AreEqual(14, f.Model.Coins);
+            f.Transport.Handler = null;
+            var result = f.Migration.ContinueAsync(f.Source, f.Target).GetAwaiter().GetResult();
+            Assert.AreEqual(first.MigrationId, result.MigrationId);
+            Assert.AreEqual(AccountMigrationStatus.AccountReady, result.Status);
+            Assert.AreEqual(14, f.Model.Coins);
+        }
+
+        [Test]
+        public void Migration_AbortedImportCannotTakeOverPendingLogin()
+        {
+            using var f = new Fixture();
+            f.Transport.Handler = (_, __) => throw new InvalidOperationException("offline");
+            Assert.AreEqual(AccountMigrationStatus.PendingRecovery, f.Migration.BeginAsync(f.Source, f.Target).GetAwaiter().GetResult().Status);
+            f.Transport.Handler = null;
+            Assert.AreEqual(AccountMigrationStatus.GuestReady, f.Migration.ContinueAsync(f.Source, f.Target, AccountMigrationAction.Abort).GetAwaiter().GetResult().Status);
+            var bindingId = new SaveScope(f.Source.Scope.GameId, f.Source.Scope.PlatformId, "binding:" + f.Source.Scope.StorageId).StorageId;
+            var accounts = new AccountSessionCoordinator(f.Save, f.Session, f.Binding, new Authenticator());
+            f.Store.WriteResult = key => key.Contains(bindingId) ? SaveCommitStatus.Indeterminate : SaveCommitStatus.Committed;
+            Assert.AreEqual(OperationStatus.PendingRecovery, accounts.LoginAsync().GetAwaiter().GetResult().Status);
+            var transition = f.Session.Current;
+            Assert.AreEqual(AccountMigrationStatus.Unavailable, f.Migration.ContinueAsync(f.Source, f.Target).GetAwaiter().GetResult().Status);
+            Assert.AreEqual(transition.Generation, f.Session.Current.Generation);
+            Assert.IsFalse(f.Session.Current.IsReady);
+            f.Store.WriteResult = null;
+            Assert.IsTrue(accounts.RecoverSwitch().Succeeded);
+            Assert.AreEqual(f.Target.Scope, f.Session.Current.Scope);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Migration_TargetEditedDuringImportIsNeverOverwritten(bool synced)
+        {
+            using var f = new Fixture();
+            f.Model.Earn(14);
+            f.Transport.Handler = (_, request) =>
+            {
+                var target = new Session();
+                target.CompleteTransition(target.BeginTransition(), f.Target.Scope, true);
+                using var other = new SaveService(f.Store, new JsonUtilitySerializer(), new EventBus(),
+                    new SaveSettings { autoSaveInterval = 0 }, f.Store, target);
+                var model = new Model();
+                other.Register(model);
+                other.LoadAll();
+                model.Earn(51);
+                other.SaveDirty();
+                if (synced)
+                {
+                    var updated = new SnapshotJournal(f.Store, f.Target.Scope, SaveSettings.DefaultIntegritySalt);
+                    updated.Load();
+                    var candidate = updated.CreateCandidate();
+                    candidate.sync.remoteVersion = "2";
+                    candidate.sync.baseContentId = candidate.sync.acknowledgedContentId = candidate.syncContentId;
+                    Assert.AreEqual(SaveCommitStatus.Committed, updated.Commit(candidate).Status);
+                }
+                return new AccountMigrationReceipt { status = "Applied", migrationId = request.migrationId, sourceScope = f.Source.Scope.StorageId,
+                    targetScope = f.Target.Scope.StorageId, contentId = request.contentId,
+                    remote = new RemoteCloudDocument { scopeId = f.Target.Scope.StorageId, exists = true, version = 1, contentId = request.contentId, content = request.content } };
+            };
+            Assert.AreEqual(AccountMigrationStatus.PendingRecovery, f.Migration.BeginAsync(f.Source, f.Target).GetAwaiter().GetResult().Status);
+            Assert.AreEqual(f.Source.Scope, f.Session.Current.Scope);
+            Assert.AreEqual(14, f.Model.Coins);
+            var journal = new SnapshotJournal(f.Store, f.Target.Scope, SaveSettings.DefaultIntegritySalt);
+            journal.Load();
+            Assert.AreEqual(51, JsonUtility.FromJson<Data>(journal.Committed.entries.Find(e => e.saveKey == "coins").payload).coins);
+        }
+
+        [Test]
+        public void Migration_StaleGuestEpochCannotImportResetProgress()
+        {
+            using var f = new Fixture();
+            Assert.AreEqual(SaveCommitStatus.Committed, f.Save.ResetProgress(f.Source.Scope, f.Source.Epoch).Status);
+            Assert.AreEqual(AccountMigrationStatus.Unavailable, f.Migration.BeginAsync(f.Source, f.Target).GetAwaiter().GetResult().Status);
+            Assert.Zero(f.Transport.Calls);
+        }
+
+        [Test]
         public void Migration_UnreconciledCommercialHistoryCannotBeBypassedByGuestBinding()
         {
             using var f = new Fixture(history: new UnreconciledHistory());
@@ -150,10 +375,14 @@ namespace HCGF.Tests
         [Test]
         public void Migration_UnknownPreparedWriteDoesNotCallNetworkAndRecoversSameId()
         {
-            using var f = new Fixture(); f.Save.SaveDirty(); f.Store.Next = SaveCommitStatus.Indeterminate;
+            using var f = new Fixture(); f.Save.SaveDirty();
+            f.Store.WriteResult = key => key.Contains(f.Source.Scope.StorageId) ? SaveCommitStatus.Indeterminate : SaveCommitStatus.Committed;
             Assert.AreEqual(AccountMigrationStatus.PendingRecovery, f.Migration.BeginAsync(f.Source, f.Target).GetAwaiter().GetResult().Status);
             Assert.AreEqual(0, f.Transport.Calls); Assert.IsTrue(f.Save.RecoveryRequired);
-            f.Store.Next = SaveCommitStatus.Committed;
+            f.Store.WriteResult = null;
+            var other = new CloudRequestContext(new PlayerSessionSnapshot(new SaveScope("migration-game", "test", "account:B"), 1, true, PlayerSessionState.Ready), 0, "other");
+            Assert.Throws<InvalidOperationException>(() => f.Migration.ContinueAsync(f.Source, other).GetAwaiter().GetResult());
+            Assert.IsTrue(f.Save.RecoveryRequired, "Wrong target must not retry the original prepared write");
             Assert.AreEqual(AccountMigrationStatus.GuestReady, f.Migration.ContinueAsync(f.Source, f.Target, AccountMigrationAction.Abort).GetAwaiter().GetResult().Status);
             Assert.AreEqual(1, f.Transport.Calls);
         }

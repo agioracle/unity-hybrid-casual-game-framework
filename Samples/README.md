@@ -12,6 +12,30 @@ Standalone playable Unity **2022.3.62f3** reference project demonstrating `com.h
 4. Exercise hero upgrades, 7-day check-in, daily quests, the shop (`remove_ads`), language switching (English / Chinese), and the GM debug overlay (**LiveOps → Toggle A/B RemoteCfg** switches in-memory energy cost and ad multiplier overrides).
 5. Restart Play Mode to confirm progress persists without duplicate rewards.
 
+### Post-level interstitials
+
+Level 1 is the sample tutorial. Wins and losses both skip interstitials. From level 2, Continue on the result screen can show one. A claimed reward for this result, ad removal, remote disablement, cooldown or an unavailable ad lets the player go straight home. Repeated taps cannot leave before the ad closes. Rewarded ads remain opt-in. If another level settles, the older screen skips the ad. A late close callback cannot navigate away from a reopened result.
+
+Adjust the tutorial range in `ProgressionModel.IsTutorialResult`. A win has already advanced the level, so the check subtracts one. `GameFeatureInstaller` connects the rule to `MonetizationSettings.interstitialGate` only for `post_level`. See [interstitial checks](../Docs/TESTING.md#post-level-interstitials).
+
+### Optional result entries
+
+- A win can offer a player-initiated reward. Ad removal still allows this choice. The base reward has already committed.
+- In the local account and store sandbox below, clear level 1 and lose level 2. If new purchases are ready and ad removal is unowned, Open Shop leads to the ad-removal offer. Only a separate tap on the product places an order. The ordinary offline game has no such entry.
+- After a tap on either entry, Continue skips the interstitial for this opening. A stopped, refused or failed choice never triggers another commercial action. See [decision checks](../Docs/TESTING.md#result-decisions).
+
+The bonus must be positive and fit in the wallet. A surviving claim receipt blocks both ads for the same result after reset. Reopen the shop after an account change or reset to confirm a fresh quote. Repeated taps cannot place another ad-removal order once ownership is confirmed.
+
+### Result ad multiplier
+
+At run start `ResultAdPolicy` reads the `default` row in `result_ads.json` (3), then an optional row named after a `PlatformKind` such as `WeChatMiniGame`, then `result_ad_multiplier`. The code default is 3 without a table. Valid rates are integers from 2 through 10. Publish `v1:positiveRevision:multiplier:expiryUnixSeconds`, for example `v1:7:5:2000000000`. Revision identifies a release and allows rollback. Legacy integers use revision 0 with no expiry.
+
+Switch the GM toggle to B to apply 5× starting next run for one hour. A clears the key. Invalid, expired or unreadable overrides fall back to valid local values. Inspect `AttemptAdPolicy` and `LastAdPolicy` for source, revision and fallback reason. Dispatch still checks `result.reward_enabled`.
+
+Progression v6 saves the base award, rate, revision, source, fallback and extra coins at settlement. The popup shows the base award and the ad button shows the potential total. Restart and replay preserve the price. Overflow disables the bonus only. Confirm a new external offer again if the price changes. Stock v5 and earlier saves lack both price and proof of no dispatch. Show only the status for prior claims and hold unresolved offers for reconciliation. Never infer historical terms from current rates or placement names.
+
+One extra local commit before dispatch records the operation ID, epoch and terms in `game.result_dispatches`. This player-scoped record survives progress reset and stays out of cloud sync. Ad success commits coins, quest progress, deduplication and removal of the pending record together. A definite refusal releases the reservation and retains the price. A provider returning `Failed`, throwing or losing its response leaves the operation pending. Never replay or infer a grant. The kit’s `IObservedRewardRecovery` retries a previously observed settlement by original ID even after a new result or an emergency stop. The mock retries observed successes within the process only. Cross-crash reconciliation requires a provider receipt. To roll back, clear overrides and retain the v6 reader and recovery path.
+
 ### Local account and store sandbox
 
 Stop Play Mode with `Assets/Game/Scenes/Boot.unity` open and run `HCGF → Samples → Play Local Account and Store`. This launches Play Mode with `DevelopmentAccountInstaller` and `DevelopmentStoreInstaller` active under a separate session game ID (`hcgf.showcase.sandbox`) so you can test `remove_ads`, **Simulation** debug commands (stop sales, recovery, sync), and local cloud sync without affecting normal offline Play Mode.
